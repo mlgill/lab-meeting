@@ -1,0 +1,12 @@
+{
+  "name": "thermonuclear-code-review",
+  "displayName": "Code Quality Reviews",
+  "version": "0.2.0",
+  "description": "Choose a pragmatic research-code review or a demanding structural audit backed by a local code graph.",
+  "author": {
+    "name": "Michelle Gill",
+    "url": "https://github.com/mlgill"
+  },
+  "repository": "https://github.com/mlgill/agent-plugins",
+  "keywords": ["code-review", "research-code", "maintainability", "architecture", "refactoring"]
+}

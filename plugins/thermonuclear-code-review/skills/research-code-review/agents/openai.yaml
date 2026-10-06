@@ -1,0 +1,9 @@
+interface:
+  display_name: "Research Code Review"
+  short_description: "Practical maintainability review for research code."
+  default_prompt: "Use $research-code-review to review this research code for serious maintainability risks."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "codebase-memory-mcp"
+      description: "Read-only structural code graph used to verify review findings."

@@ -1,0 +1,26 @@
+{
+  "name": "thermonuclear-code-review",
+  "version": "0.2.0",
+  "description": "Choose a pragmatic research-code review or a demanding structural audit backed by a local code graph.",
+  "author": {
+    "name": "Michelle Gill",
+    "url": "https://github.com/mlgill"
+  },
+  "repository": "https://github.com/mlgill/agent-plugins",
+  "keywords": ["code-review", "research-code", "maintainability", "architecture", "refactoring"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Code Quality Reviews",
+    "shortDescription": "Pragmatic or demanding code-quality reviews.",
+    "longDescription": "Choose a pragmatic research-code review or a thermonuclear structural audit. Both use a local read-only code graph to verify duplication, control flow, ownership, dependencies, and change impact.",
+    "developerName": "Michelle Gill",
+    "category": "Developer",
+    "capabilities": ["Read"],
+    "defaultPrompt": [
+      "Review this research code for serious maintainability risks.",
+      "Run a thermonuclear structural review of this branch.",
+      "Find a simpler design for this pull request."
+    ]
+  },
+  "mcpServers": "./.codex-mcp.json"
+}
