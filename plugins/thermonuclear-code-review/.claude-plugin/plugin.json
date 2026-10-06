@@ -1,7 +1,7 @@
 {
   "name": "thermonuclear-code-review",
   "displayName": "Code Quality Reviews",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Choose a pragmatic research-code review or a demanding structural audit backed by a local code graph.",
   "author": {
     "name": "Michelle Gill",
