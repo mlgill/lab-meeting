@@ -17,6 +17,7 @@ Prefer the design that feels inevitable once the domain rule is stated plainly.
 - Did the change extend the canonical path or create a second implementation?
 - Are conversion, validation, defaults, and error handling repeated at multiple boundaries?
 - Would moving the rule to its owning layer simplify every caller?
+- Did feature-specific logic land in a shared module that should not need to know the feature exists?
 
 Inspect actual implementations and call sites before claiming duplication. Similar names can encode different contracts.
 
@@ -52,7 +53,7 @@ Recommend stronger types or models only when they simplify control flow or preve
 
 ## 6. Check growth and decomposition
 
-Compare the changed file's size before and after the change and against nearby modules. Scrutinize:
+Compare the before/after line counts recorded while establishing the review boundary with the size of nearby modules. Scrutinize:
 
 - a file newly crossing roughly 1,000 lines;
 - a single function coordinating several distinct stages;
@@ -82,7 +83,7 @@ Tests should protect the simplified contract, not mirror private implementation 
 
 ## Finding strength
 
-Treat an issue as a blocker only when the current structure creates a concrete regression, substantial ongoing complexity, unsafe partial state, or a clearly avoidable architecture split. Use a strong improvement when the cost is real but the best boundary requires judgment. Label a suggestion as a judgment call when multiple designs are comparably sound.
+Treat an issue as a blocker only when the current structure creates a concrete regression, substantial ongoing complexity, unsafe partial state, or a clearly avoidable architecture split. Use a strong improvement when the cost is real but the best boundary requires judgment. Label a suggestion as a judgment call when multiple designs are comparably sound. In the findings block, these labels become the `severity` values `blocker`, `strong-improvement`, and `judgment-call`.
 
 Before reporting, try to disprove the finding:
 
@@ -93,3 +94,27 @@ Before reporting, try to disprove the finding:
 - Is the apparent duplication temporary migration code with a documented removal path?
 
 Drop findings that do not survive this check.
+
+## Worked examples
+
+A reported structural finding:
+
+> **`pipeline/ingest.py:88-214`, `run_ingest()` — blocker.**
+> The change adds `incremental: bool` beside the existing `dry_run: bool`, and both are now checked in `select_batches()`, `write_partitions()`, and `update_manifest()`: seven new branches and four flag combinations, one of which (`dry_run=True, incremental=True`) has no test.
+> Each of the three stages, and each test of them, must now account for four modes, and any later flag added the same way doubles that count.
+> The two flags answer separate questions: which batches to read, and where results go.
+> Pass `run_ingest()` a batch selector (`select_all` or `select_since(manifest)`) and an output sink (`ParquetSink` or `PlanRecorder`), and let it run one unconditional sequence.
+> Each flag is then interpreted once, in the CLI that builds the selector and sink. The existing `dry_run` branch in `update_manifest()` disappears because `PlanRecorder` never touches the manifest.
+> Behavior is unchanged: each of the four CLI flag combinations maps to one selector and one sink, and the existing `tests/test_ingest.py` cases run against that mapping.
+> Blocker because the flags thread through three stages that every future change to ingestion must edit, and the cross-product is already partly untested.
+
+A candidate dropped after the disproof check:
+
+> Candidate (section 2): `pipeline/normalize.py:normalize_plate()` and `qc/normalize.py:normalize_plate()` share a name and a signature, and the change edits both.
+> Disproof: the pipeline version scales raw intensities by the per-plate median and returns the modified frame for downstream writes.
+> The QC version computes z-scores against control wells, returns a report, and leaves its input untouched.
+> `tests/qc/test_normalize.py` pins the control-well behavior, and the external plate-review dashboard consumes the QC report schema.
+> Merging them would put two contracts behind one name and add a mode flag, which section 1 counts as added complexity, not removed complexity.
+> No other call site treats the two as interchangeable; the change edits each for its own reason.
+> Result: no finding. The reviewer writes one line in the inspection notes instead:
+> "Checked the two `normalize_plate()` functions for duplication; they implement different contracts (median scaling of raw intensities vs. control-well z-scores feeding an external report), so no finding."
