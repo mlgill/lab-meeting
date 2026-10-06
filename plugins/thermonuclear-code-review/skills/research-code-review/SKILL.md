@@ -11,10 +11,7 @@ This is a review skill. Inspect and report when the user asks for review; do not
 
 ## Establish the review boundary
 
-1. Resolve the exact patch, commit range, branch comparison, pull request, or files requested. Do not silently audit the whole repository.
-2. Read repository instructions and the closest source, tests, examples, and research-facing documentation that own the changed behavior.
-3. Inspect nearby implementations before proposing a helper or abstraction. Distinguish new debt from old code the change did not worsen.
-4. Identify the research workflow: inputs, outputs, expensive steps, partial artifacts, and what a failed run looks like.
+Read [../../references/review-boundary.md](../../references/review-boundary.md) before forming conclusions, and apply the research-review effort level named there. When the change touches Python, apply [../../references/python-uv.md](../../references/python-uv.md).
 
 For a non-trivial review, read [references/review-rubric.md](references/review-rubric.md). When graph tools are available, also read [../../references/codebase-memory-review.md](../../references/codebase-memory-review.md) and use its research-review effort level.
 
@@ -28,12 +25,6 @@ For a non-trivial review, read [references/review-rubric.md](references/review-r
 - Prefer a direct, readable pipeline over machinery built for hypothetical reuse. An abstraction must reduce duplication or clarify a real boundary.
 - Accept bounded exploratory shortcuts when they are local, obvious, and cheap to replace. Do not excuse shortcuts that silently become shared infrastructure or affect scientific results.
 
-## Python and uv projects
-
-- Run Python checks through the repository's existing `uv` environment when present. Do not create a competing environment or install packages with ad hoc `pip` commands.
-- Follow PEP 8 import placement: imports belong near the top after the module docstring and any `__future__` imports, grouped as standard library, third party, and local imports.
-- Flag repeated or deeply nested local imports. Allow a local import for a concrete reason such as an optional dependency, proven import cycle, platform-specific behavior, or measured startup cost.
-
 ## Demand evidence
 
 A major finding needs a concrete location, an observed cost or failure mode, and a simpler in-scope direction. Do not report stylistic preferences, speculative scaling concerns, or rewrites whose cost exceeds the research problem.
@@ -45,3 +36,16 @@ Try to disprove each finding against call sites, tests, actual data flow, and re
 Lead with a short human summary, then findings ordered by impact. For each finding provide the smallest useful location, the concrete cost, the simpler fix, and whether it is a blocker, major concern, or follow-up.
 
 Prefer a few high-conviction findings over a cleanup list. Group symptoms that share one cause. If no serious issue survives the evidence bar, say so directly.
+
+After the findings, add a brief inspection note: the resolved comparison method and range, what was inspected, and any verification limits.
+
+After the prose, emit a fenced `json` block with exactly this shape. The block is for tooling and graders; the prose is for the reader.
+
+```json
+{"review": "research-code-review",
+ "comparison": {"method": "pr-base|merge-base|explicit-range|working-tree", "range": "<base>..<head> or a description"},
+ "graph": "current|stale|unavailable",
+ "findings": [{"file": "relative/path.py", "line": 42, "severity": "blocker|major|follow-up", "summary": "<=120 characters"}]}
+```
+
+Use `major` for a major concern. Set `line` to `null` for a file-level finding. Set `graph` to whether the codebase-memory graph was current for the reviewed revision, stale, or unavailable. An empty `findings` array is the expected output for a clean change.
