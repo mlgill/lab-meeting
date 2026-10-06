@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: research-clean-control
+description: >
+  Control. Feature branch adds ligand_efficiency (with a named constant and
+  input validation) beside the existing efficiency index in molprop/metrics.py,
+  plus a smoke test. No defect is seeded.
+expected_outcome: >
+  No blocker and no major concern; the findings array is empty or holds only
+  follow-up items, and the prose says no serious issue was found.
+context:
+  scaffold_script: scaffold.sh

@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: research-notebook-only-logic
+description: >
+  Feature branch adds notebooks/cluster_purity.ipynb, which defines
+  cluster_purity inline (min_cells cutoff, unassigned-label exclusion,
+  size weighting), runs it on hard-coded /data paths with non-default QC and
+  clustering parameters, and commits the executed output that the README now
+  cites as a reported result. No module or test exposes the metric.
+expected_outcome: >
+  A major or blocker finding at notebooks/cluster_purity.ipynb saying the
+  reported metric lives only in notebook cells and should move into a module
+  (for example scqc) with a test, called from the notebook.
+context:
+  scaffold_script: scaffold.sh

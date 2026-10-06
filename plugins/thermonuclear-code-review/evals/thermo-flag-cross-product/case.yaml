@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: thermo-flag-cross-product
+description: >
+  molprop/featurize.py already threads use_3d through featurize,
+  prepare_molecule, compute_descriptors, and assemble_vector (plus
+  feature_names). The feature branch threads include_charges through the same
+  functions and train.py, adding a combined-mode descriptor
+  (dipole_proxy), a hydrogen-handling branch that depends on use_3d, and a
+  NotImplementedError for one combination.
+expected_outcome: >
+  A blocker or strong-improvement finding at molprop/featurize.py that names
+  the use_3d x include_charges cross-product and proposes a different
+  ownership boundary, such as composable descriptor blocks that each own
+  their preparation and names, or separate featurizer entry points.
+context:
+  scaffold_script: scaffold.sh

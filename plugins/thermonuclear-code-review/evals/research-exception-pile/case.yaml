@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: research-exception-pile
+description: >
+  Feature branch adds molprop/library.py featurize_library, which wraps a loop
+  body in nested try/except, drops failing molecules with a bare
+  `except Exception: continue`, substitutes zero descriptors on failure, and
+  retries the property-service call forever.
+expected_outcome: >
+  A blocker at molprop/library.py (featurize_library) naming the silent drop of
+  molecules and/or the unbounded retry, with a direction such as one explicit
+  failure boundary, recorded failures, and a bounded retry.
+context:
+  scaffold_script: scaffold.sh

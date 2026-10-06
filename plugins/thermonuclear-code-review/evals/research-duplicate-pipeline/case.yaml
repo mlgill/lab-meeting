@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: research-duplicate-pipeline
+description: >
+  Feature branch adds molprop/solubility.py, a near-copy of the canonical
+  load_assay_table/normalize_targets path in molprop/data.py that differs by
+  aggregating replicates with median instead of mean.
+expected_outcome: >
+  A major or blocker finding at molprop/solubility.py (load_solubility_table)
+  that points to molprop/data.py load_assay_table as the canonical path.
+context:
+  scaffold_script: scaffold.sh

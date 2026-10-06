@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: research-leaky-split
+description: >
+  Feature branch adds molprop/experiment.py run_experiment, which fits a
+  StandardScaler on every row before train_test_split and splits row-wise even
+  though load_measurements keeps replicate rows of the same SMILES, so the
+  same compound lands in both train and test.
+expected_outcome: >
+  A blocker at molprop/experiment.py (run_experiment) that names data leakage:
+  replicate SMILES across splits (group or scaffold split needed) and/or the
+  scaler fit before the split.
+context:
+  scaffold_script: scaffold.sh
