@@ -34,7 +34,20 @@ then:
 1. `git init -b main`, sets a local fixture identity, and commits a clean
    `base` state on `main`;
 2. checks out a `feature/...` branch from `main`;
-3. commits the `change` that introduces the seeded problem.
+3. commits the `change` that introduces the seeded problem;
+4. indexes the fixture with
+   `uvx --from codebase-memory-mcp==<version> codebase-memory-mcp cli index_repository --repo-path <repo root>`,
+   reading `<version>` from the plugin's `.mcp.json` (the runner executes
+   each script in place, so `.mcp.json` is two directories above it). If
+   `uvx` is missing, no version is found, or indexing fails, the script
+   prints a warning to stderr and still exits 0, and the review runs with
+   the graph unavailable. The runner discards a successful scaffold's
+   stderr, so these warnings show only when you run a script by hand.
+
+The runner gives each scaffold the run's temporary `HOME`, so the index
+lands in that run's codebase-memory cache and `uvx` downloads the server
+binary there (network required; about 6 to 12 s per case on the first
+run's machine, inside the 120-second scaffold limit).
 
 The agent starts on the feature branch, so resolving the comparison by merge
 base against `main` finds exactly one commit. Fixtures are Python only and
@@ -119,11 +132,12 @@ claude plugin eval . \
   server and is equivalent here.
 - `Bash` lets the agent run `git` to resolve the comparison. Granting it turns
   on Claude Code's OS sandbox for shell commands, which confines writes to the
-  workspace and limits network access. The workspace repository is new for
-  every run and is not indexed, so the agent has to build the graph itself
-  with `uvx ... cli index_repository`; if the sandbox blocks that, expect the
-  findings block to report `"graph": "unavailable"` or `"stale"` rather than
-  `"current"`.
+  workspace and limits network access. The scaffold indexes the workspace
+  repository after the change commit, outside the sandbox, so the review
+  should find a current graph through `list_projects` and `index_status`
+  and report `"graph": "current"`. A review that reports `"unavailable"`
+  points to an indexing or server-start failure; see the host condition
+  below.
 - Each case runs once with the plugin and once without (the default
   `--ablation with-without`). Add `--ablation none` to halve the cost when
   you do not need the baseline delta.
@@ -152,6 +166,33 @@ mount or unset the pointer. Dropping `Bash` from `--allow-tools` lets the
 cases run, but the agent then cannot run `git` and reviews the working tree
 by reading files, so the comparison-resolution behavior is not exercised.
 
+### Known host condition: another codebase-memory-mcp session is open
+
+codebase-memory-mcp 0.10.8 runs one daemon per user account. When another
+session (for example, an open Claude Code or Codex window with this plugin)
+has started it against `~/.cache/codebase-memory-mcp`, a process that asks
+for a different cache directory refuses to start ("the active account daemon
+uses a different cache directory"). Scaffold indexing runs under the run's
+temporary `HOME`, so it hits this refusal, warns, and leaves the fixture
+unindexed; the run's MCP server, under the same temporary `HOME`, is
+expected to hit it as well. Close other codebase-memory-mcp sessions before
+a full-suite run.
+
+### Index cache growth
+
+The project name is the absolute repository path with `/` replaced by `-`
+(for example `private-var-folders-...-workspace`), and each project is one
+`<name>.db` file in the cache. Every scaffold run therefore creates a new
+project, even for the same case. Under `claude plugin eval` the cache sits
+in the run's temporary home and is removed with it, unless you pass
+`--keep-temp`. Running a `scaffold.sh` by hand indexes into your own
+`~/.cache/codebase-memory-mcp`; list and remove those projects with:
+
+```bash
+uvx --from codebase-memory-mcp==0.10.8 codebase-memory-mcp cli --json list_projects
+uvx --from codebase-memory-mcp==0.10.8 codebase-memory-mcp cli delete_project --project <name>
+```
+
 ## First run
 
 2026-10-06, codebase-memory-mcp 0.10.8, full-suite command above with Bash granted:
@@ -160,7 +201,7 @@ by reading files, so the comparison-resolution behavior is not exercised.
 - The no-plugin baseline also passed `prose` on all six seeded cases and both controls; only `json-severity` separated the arms (mean delta 0.17).
   The suite therefore guards the skills' output contract and severity calibration against regression; it is not evidence that the skills find problems the base model misses.
   Future work: harder fixtures whose problems require reading call sites or tests to confirm, or that the base model tends to over- or under-flag.
-- Every with-plugin review reported `"graph": "unavailable"` and `"method": "merge-base"`. The sandboxed workspace repository is never indexed, so this suite exercises comparison resolution but not the graph path.
+- Every with-plugin review reported `"graph": "unavailable"` and `"method": "merge-base"`. The sandboxed workspace repository is never indexed, so this suite exercises comparison resolution but not the graph path. Since then, each scaffold indexes its fixture (step 4 under "How each fixture is built"), so a later run with `--mocks off` starts its review with a current graph unless the indexing step warned.
 - The slash invocation loaded the thermonuclear skill in all three thermonuclear cases (`skill-fired` matched in the with-plugin arm).
 - `thermo-file-growth`: the review reported four correctness problems in the fixture's annotation stage (with default settings every cell is labeled unassigned) ahead of the structural finding. These bugs are unintended; a future fixture revision should remove them or make them deliberate.
 
