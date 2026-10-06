@@ -8,9 +8,9 @@ The plugin launches the version pinned in [`.mcp.json`](../.mcp.json) through `u
 
 The installed plugin starts the MCP server automatically when Codex or Claude Code opens a session. No cron job, systemd service, or permanently running daemon is required. Start a new agent session after installing or updating the plugin so its skills and MCP server load.
 
-At the start of a review:
+At the start of every review, whatever status the session reported for the server at startup:
 
-1. Call `list_projects`, then `index_status` for the project matching the exact repository root.
+1. Call `list_projects`, then `index_status` for the project matching the exact repository root. A `pending` server status means the server is still starting; the call itself resolves it. Do not skip the check because the server is listed as `pending`.
 2. If the repository is missing or materially stale, build or refresh only its local graph cache. Replace `<pinned-version>` with the version pinned in `.mcp.json` so the index matches the server:
 
    ```bash
@@ -25,7 +25,12 @@ Index only the repository under review. Never index a home directory, shared par
 
 If `uvx` or the MCP server is unavailable, continue with normal repository search and state that graph-assisted checks were unavailable.
 
-Report the graph state in the findings block defined in each skill's Output section: `current` when `index_status` matched the reviewed revision, `stale` when the review relied on an out-of-date graph, and `unavailable` when no graph was used.
+Report one graph state in the findings block defined in each skill's Output section:
+
+- `current`: `index_status` matched the reviewed revision, and graph tools were used for at least one claim.
+- `not-used`: the graph was current, but the review needed no graph call beyond the status check, for example a small change whose claims were all verified from source.
+- `stale`: the review relied on a graph behind the reviewed revision.
+- `unavailable`: `list_projects` or `index_status` failed, the project was missing and could not be indexed, or the server did not respond.
 
 ## Gather review evidence
 

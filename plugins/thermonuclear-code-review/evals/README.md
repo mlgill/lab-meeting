@@ -101,7 +101,11 @@ across graders.
     `Skill` call naming it. It is marked `arm: with-only`.
 
 Both skills end their output with a findings block (`"review"`,
-`"comparison"`, `"graph"`, `"findings"`). If a review omits the block,
+`"comparison"`, `"graph"`, `"findings"`). `"graph"` is one of `current`,
+`not-used`, `stale`, or `unavailable`, as defined in
+[`references/codebase-memory-review.md`](../references/codebase-memory-review.md).
+No grader checks the `"graph"` value; read it from the results when
+checking the graph path. If a review omits the block,
 `json-severity` fails and a seeded case scores at most 0.75 (one regex name
 check) or 0.8 (two); controls still pass their `not_contains` check.
 
@@ -135,9 +139,10 @@ claude plugin eval . \
   workspace and limits network access. The scaffold indexes the workspace
   repository after the change commit, outside the sandbox, so the review
   should find a current graph through `list_projects` and `index_status`
-  and report `"graph": "current"`. A review that reports `"unavailable"`
-  points to an indexing or server-start failure; see the host condition
-  below.
+  and report `"graph": "current"` or `"not-used"`. A review that reports
+  `"unavailable"` points to an indexing or server-start failure (see the
+  host condition below) or to a skipped start-of-review check (see
+  "Reading results").
 - Each case runs once with the plugin and once without (the default
   `--ablation with-without`). Add `--ablation none` to halve the cost when
   you do not need the baseline delta.
@@ -205,6 +210,13 @@ uvx --from codebase-memory-mcp==<pinned-version> codebase-memory-mcp cli delete_
 - The slash invocation loaded the thermonuclear skill in all three thermonuclear cases (`skill-fired` matched in the with-plugin arm).
 - `thermo-file-growth`: the review reported four correctness problems in the fixture's annotation stage (with default settings every cell is labeled unassigned) ahead of the structural finding. These bugs are unintended; a future fixture revision should remove them or make them deliberate.
 
+2026-10-06, codebase-memory-mcp 0.11.0, runs 2 and 3 with `--mocks off` and the scaffold indexing each fixture:
+
+- All three thermonuclear reviews called `list_projects`, `index_status`, `detect_changes`, and `check_index_coverage` and reported `"graph": "current"`.
+- All five research reviews made no graph calls and reported `"graph": "unavailable"`, although the same server was running and the scaffold had indexed the fixture.
+- Both sessions listed the MCP server as `pending` at session start. The research SKILL.md said to read the graph guidance "when graph tools are available", and `codebase-memory-review.md` placed the start-of-review check under the same condition, so the research reviewer treated `pending` as absent, never checked, and misreported the graph state.
+- Fix: both skills now read `codebase-memory-review.md` and run its start-of-review check (`list_projects`, then `index_status`) in every review, whatever the startup status; the effort level stays per skill. The graph states are defined once in that reference, and `not-used` was added for a current graph that the review needed only for the status check.
+
 ## Reading results
 
 `results/<timestamp>/report.html` and `aggregate-result.json` hold per-run
@@ -226,3 +238,8 @@ What a failing case means:
   cases, check that the slash name still matches the skill directory.
 - A run error of `scaffold failed`: the fixture script exited non-zero or ran
   past the 120-second scaffold limit.
+- A research review reports `"graph": "unavailable"` while the scaffold
+  indexed the fixture: the review skipped the start-of-review check in
+  `codebase-memory-review.md`. Check the trace for `list_projects` and
+  `index_status` calls. No grader scores this; read it from the findings
+  block.

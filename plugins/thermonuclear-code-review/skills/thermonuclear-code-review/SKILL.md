@@ -14,7 +14,7 @@ This is a review skill. Inspect and report when the user asks for review; do not
 
 Read [../../references/review-boundary.md](../../references/review-boundary.md) before forming conclusions, and apply the thermonuclear audit effort level named there. When the change touches Python, apply [../../references/python-uv.md](../../references/python-uv.md).
 
-For a non-trivial change, read [references/review-rubric.md](references/review-rubric.md) before forming conclusions. When graph tools are available, also read [../../references/codebase-memory-review.md](../../references/codebase-memory-review.md) and use its thermonuclear audit effort level.
+For a non-trivial change, read [references/review-rubric.md](references/review-rubric.md) before forming conclusions. Also read [../../references/codebase-memory-review.md](../../references/codebase-memory-review.md) and run its start-of-review graph check in every review, even when the session lists the graph server as `pending`; use its thermonuclear audit effort level.
 
 ## Review standard
 
@@ -54,11 +54,11 @@ After the prose, emit a fenced `json` block with exactly this shape. The block i
 ```json
 {"review": "thermonuclear-code-review",
  "comparison": {"method": "pr-base|merge-base|explicit-range|working-tree", "range": "<base>..<head> or a description"},
- "graph": "current|stale|unavailable",
+ "graph": "current|not-used|stale|unavailable",
  "findings": [{"file": "relative/path.py", "line": 42, "severity": "blocker|strong-improvement|judgment-call", "summary": "<=120 characters"}]}
 ```
 
-Set `line` to `null` for a file-level finding. Set `graph` to whether the codebase-memory graph was current for the reviewed revision, stale, or unavailable. An empty `findings` array is the expected output for a clean change.
+Set `line` to `null` for a file-level finding. Set `graph` to the graph state defined in [../../references/codebase-memory-review.md](../../references/codebase-memory-review.md): `current`, `not-used` (current but needed only for the status check), `stale`, or `unavailable`. An empty `findings` array is the expected output for a clean change.
 
 ## Tone
 
