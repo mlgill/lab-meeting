@@ -186,11 +186,11 @@ The project name is the absolute repository path with `/` replaced by `-`
 project, even for the same case. Under `claude plugin eval` the cache sits
 in the run's temporary home and is removed with it, unless you pass
 `--keep-temp`. Running a `scaffold.sh` by hand indexes into your own
-`~/.cache/codebase-memory-mcp`; list and remove those projects with:
+`~/.cache/codebase-memory-mcp`; list and remove those projects with the following commands, reading `<pinned-version>` from `.mcp.json`:
 
 ```bash
-uvx --from codebase-memory-mcp==0.10.8 codebase-memory-mcp cli --json list_projects
-uvx --from codebase-memory-mcp==0.10.8 codebase-memory-mcp cli delete_project --project <name>
+uvx --from codebase-memory-mcp==<pinned-version> codebase-memory-mcp cli --json list_projects
+uvx --from codebase-memory-mcp==<pinned-version> codebase-memory-mcp cli delete_project --project <name>
 ```
 
 ## First run

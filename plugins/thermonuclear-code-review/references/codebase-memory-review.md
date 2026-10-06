@@ -35,6 +35,8 @@ Report the graph state in the findings block defined in each skill's Output sect
 - Use `trace_path` in the direction relevant to the claim. Inspect both directions when judging ownership, impact, or a structural rewrite.
 - Use `get_code_snippet` for exact definitions, then read the source file and tests around every material finding.
 - Use `query_graph` only when simpler graph queries cannot answer the relationship.
+- Use `get_file_outline` for the decomposition check: when a changed file is large, read its outline before the source to see which declarations the change added and whether they share a responsibility with the rest. Section 6 (growth and decomposition) of the thermonuclear rubric consumes this.
+- Use `compare_graphs` only when both the base and the target revisions are indexed as separate projects; it reports added and removed symbols and edges between them. The plugin's scaffolded evals index only the target, so this tool is normally unavailable there. Indexing a second checkout of the base is the reviewer's choice, within the rule to index only the repository under review.
 - Check pagination or cursor fields. Do not call a result exhaustive when relevant pages were not inspected.
 
 After candidate files are known, call `check_index_coverage` once with every cited path. Include the bounded directory scopes behind negative or exhaustive claims. Directly inspect reported partial, skipped, excluded, stale, pending, or unknown files and ranges. A clean response means only that the tool recorded no gap; it is not proof of completeness.
