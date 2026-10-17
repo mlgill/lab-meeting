@@ -454,25 +454,5 @@ git checkout -q -b feature/cell-type-annotation
 git add -A
 git commit -q -m "Add cell-type annotation stage to run_pipeline"
 
-# Index the fixture with codebase-memory-mcp so the review starts with a
-# current graph. claude plugin eval runs this script in place
-# (`bash <case dir>/scaffold.sh`), so the plugin's .mcp.json, which pins the
-# server version, is two directories above this file. Indexing failures only
-# warn: the case still runs, and the review reports the graph as unavailable.
-if ! command -v uvx >/dev/null 2>&1; then
-  echo "scaffold: uvx not found; fixture not indexed, graph will be unavailable" >&2
-  exit 0
-fi
-mcp_json="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.mcp.json"
-cbm_version="$(sed -n 's/.*codebase-memory-mcp==\([0-9][0-9.]*\).*/\1/p' "$mcp_json" 2>/dev/null | head -n 1)"
-if [ -z "$cbm_version" ]; then
-  echo "scaffold: no codebase-memory-mcp version pinned in $mcp_json; fixture not indexed" >&2
-  exit 0
-fi
-repo_root="$(git rev-parse --show-toplevel)"
-if ! index_output="$(uvx --from "codebase-memory-mcp==${cbm_version}" codebase-memory-mcp \
-  cli index_repository --repo-path "$repo_root" 2>&1)"; then
-  echo "scaffold: codebase-memory-mcp ${cbm_version} index_repository failed; graph will be unavailable:" >&2
-  echo "$index_output" >&2
-fi
-exit 0
+# Use the same launcher, dependency pin and persistent runtime as both hosts.
+bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/index-fixture.sh"

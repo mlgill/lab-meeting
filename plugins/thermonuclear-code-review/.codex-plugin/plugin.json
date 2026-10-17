@@ -1,6 +1,6 @@
 {
   "name": "thermonuclear-code-review",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Focused maintainability, integration and scientific-validity reviews with bounded, independently reviewed repository improvements.",
   "author": {
     "name": "Michelle Gill",

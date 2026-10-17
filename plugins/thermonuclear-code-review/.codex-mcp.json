@@ -1,8 +1,12 @@
 {
   "mcpServers": {
     "codebase-memory-mcp": {
-      "command": "uvx",
-      "args": ["--from", "codebase-memory-mcp==0.11.0", "codebase-memory-mcp", "--tool-profile=analysis"]
+      "command": "python3",
+      "args": [
+        "./scripts/code-graph.py",
+        "--tool-profile=analysis"
+      ],
+      "cwd": "."
     }
   }
 }
