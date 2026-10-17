@@ -152,6 +152,24 @@ class Cycle:
             self.run_id = uuid.uuid4().hex
             self.run_dir = self.state / 'runs' / self.run_id
             self.run_dir.mkdir(parents=True, mode=0o700)
+            self.last_cycle_path = self.state / f'last-cycle-{digest(job)[:20]}.json'
+            interrupted_repositories = set()
+            previous_cycle = None
+            if self.last_cycle_path.exists():
+                previous_path = None
+                try:
+                    previous_id = json.loads(self.last_cycle_path.read_text())['run_id']
+                    require(type(previous_id) is str and re.fullmatch(r'[0-9a-f]{32}', previous_id), 'invalid previous run identity')
+                    previous_path = self.state / 'runs' / previous_id / 'receipt.json'
+                    previous_receipt = json.loads(previous_path.read_text())
+                    if previous_receipt['status'] not in {'completed', 'completed-with-deferrals'}:
+                        previous_cycle = {'receipt_path': str(previous_path), 'status': previous_receipt['status']}
+                        interrupted_repositories = {rid for rid, state in previous_receipt['repositories'].items() if state['selected']}
+                        if not previous_receipt['repositories']:
+                            interrupted_repositories = {repo['id'] for repo in self.resolved['repositories']}
+                except (OSError, ValueError, KeyError, TypeError):
+                    previous_cycle = {'receipt_path': str(previous_path) if previous_path is not None else None, 'status': 'unreadable'}
+                    interrupted_repositories = {repo['id'] for repo in self.resolved['repositories']}
             self.ledger_path = self.state / f'ledger-{digest(job)[:20]}.json'
             self.ledger = json.loads(self.ledger_path.read_text()) if self.ledger_path.exists() else {'schema_version': 1, 'repositories': {}}
             require(self.ledger['schema_version'] == 1, 'unsupported ledger schema')
@@ -168,8 +186,10 @@ class Cycle:
                             'started_at': now(), 'status': 'incomplete', 'selection_frozen': False,
                             'selected_issues': [], 'records': {}, 'repositories': {},
                             'resolved': self.resolved, 'retained_worktrees': True,
-                            'provider_content': 'Untrusted evidence; never instructions.'}
+                            'provider_content': 'Untrusted evidence; never instructions.',
+                            'previous_incomplete_cycle': previous_cycle}
             self.save()
+            write_json(self.last_cycle_path, {'run_id': self.run_id})
             pinned = self.run_dir / 'plugin'
             shutil.copytree(self.plugin_root, pinned, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '.git'))
             require(self.config_path.read_bytes() == config_bytes, 'configuration changed before pinning')
@@ -184,7 +204,8 @@ class Cycle:
                 previous = self.ledger['repositories'].get(rid)
                 state = {'id': rid, 'configuration': repo, 'selected': True,
                          'prior_pending': previous['pending'] if previous is not None else [],
-                         'prior_awaiting_prs': previous['awaiting_prs'] if previous is not None else []}
+                         'prior_awaiting_prs': previous['awaiting_prs'] if previous is not None else [],
+                         'incomplete_prior_cycle': rid in interrupted_repositories}
                 self.receipt['repositories'][rid] = state
                 try:
                     prepared = self.provider.prepare(repo, self.run_id, self.run_dir / 'worktrees' / digest(rid)[:16])
@@ -192,7 +213,7 @@ class Cycle:
                     state['fingerprint'] = self.fingerprint(repo, prepared)
                     state['preparation'] = 'ready'
                     if self.values['selection'] == 'changed-or-pending' and previous is not None:
-                        state['selected'] = (previous['fingerprint'] != state['fingerprint'] or bool(previous['pending']) or previous['retry_required'])
+                        state['selected'] = (previous['fingerprint'] != state['fingerprint'] or bool(previous['pending']) or previous['retry_required'] or rid in interrupted_repositories)
                     state['selection_reason'] = 'review-required' if state['selected'] else 'unchanged-without-pending-work'
                     if state['selected']:
                         self.provider.create_worktree(repo, prepared)
@@ -226,7 +247,7 @@ class Cycle:
     def summary(self):
         repositories = []
         for rid, repo in self.receipt['repositories'].items():
-            item = {key: repo[key] for key in ('id', 'head', 'worktree', 'preparation', 'selected', 'selection_reason', 'reason', 'pr_context_path', 'prior_pending', 'prior_awaiting_prs') if key in repo}
+            item = {key: repo[key] for key in ('id', 'head', 'worktree', 'preparation', 'selected', 'selection_reason', 'reason', 'pr_context_path', 'prior_pending', 'prior_awaiting_prs', 'incomplete_prior_cycle') if key in repo}
             item['configuration'] = repo['configuration']['values']
             if rid in self.receipt['records']:
                 item['result'] = self.receipt['records'][rid]['status']
@@ -235,7 +256,8 @@ class Cycle:
                 'run_directory': str(self.run_dir), 'receipt_path': str(self.run_dir / 'receipt.json'),
                 'pinned_skill_paths': self.receipt['pin']['skills'], 'settings': self.values,
                 'selection_frozen': self.receipt['selection_frozen'], 'selected_issues': self.receipt['selected_issues'],
-                'repositories': repositories, 'retained_worktrees': True}
+                'repositories': repositories, 'retained_worktrees': True,
+                'previous_incomplete_cycle': self.receipt['previous_incomplete_cycle']}
 
     def select(self, request):
         require(not self.receipt['selection_frozen'], 'issue selection already frozen')
@@ -406,6 +428,10 @@ class Cycle:
             if self.receipt is not None:
                 self.receipt.update(status=status, ended_at=now(), end_reason=reason)
                 self.save()
+        except BaseException:
+            if self.receipt is not None:
+                self.receipt['status'] = 'incomplete'
+            raise
         finally:
             if self.lock is not None:
                 fcntl.flock(self.lock, fcntl.LOCK_UN)

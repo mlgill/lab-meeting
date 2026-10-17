@@ -263,6 +263,7 @@ class CycleTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, 'disk failure'):
                 cycle.finish()
         self.assertTrue(cycle.closed)
+        self.assertEqual(cycle.receipt['status'], 'incomplete')
         self.assertIsNone(cycle.lock)
         self.assertEqual(json.loads((cycle.run_dir / 'receipt.json').read_text())['status'], 'incomplete')
         second = self.start()
@@ -336,6 +337,31 @@ class CycleTests(unittest.TestCase):
         with patch.object(self.provider, 'open_prs', side_effect=snapshot):
             cycle.finish()
         self.assertEqual(calls.count('https://github.com/owner/a.git'), 1)
+
+
+    def test_incomplete_cycle_forces_only_covered_repositories_to_retry(self):
+        first = self.start()
+        self.complete_clean(first)
+        self.provider.add_pr()
+        original = self.provider.open_prs
+        with patch.object(self.provider, 'open_prs', side_effect=lambda remote: original(remote) if '/a.git' in remote else []):
+            interrupted = self.start()
+        self.assertTrue(interrupted.receipt['repositories']['a']['selected'])
+        self.assertFalse(interrupted.receipt['repositories']['b']['selected'])
+        interrupted.close('incomplete', 'agent disconnected')
+        self.provider.prs = []
+        resumed = self.start()
+        self.assertTrue(resumed.receipt['repositories']['a']['selected'])
+        self.assertFalse(resumed.receipt['repositories']['b']['selected'])
+        self.assertEqual(resumed.summary()['previous_incomplete_cycle']['receipt_path'], str(interrupted.run_dir / 'receipt.json'))
+
+    def test_unreadable_previous_receipt_forces_safe_reevaluation(self):
+        first = self.start()
+        self.complete_clean(first)
+        (first.run_dir / 'receipt.json').write_text('corrupt')
+        resumed = self.start()
+        self.assertTrue(all(repo['selected'] for repo in resumed.receipt['repositories'].values()))
+        self.assertEqual(resumed.summary()['previous_incomplete_cycle']['status'], 'unreadable')
 
 
 class RealGitTests(unittest.TestCase):
