@@ -56,7 +56,10 @@ uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" intake --config "$CON
 
 `--repository` must be an explicit member of the configured job. All configured
 identities are verified before network access; only the chosen owner gets a
-worktree and investigator report. The cycle owns its shared lock, pinned source,
+worktree and investigator report. Start at most one intake cycle per source
+invocation: do not create successive owner cycles to multiply the shared repair
+or filing allowance. Defer other owner work to a later authorized invocation or
+periodic review. The cycle owns its shared lock, pinned source,
 provider snapshots, one selection allowance and receipts. A busy lock defers
 intake; do not investigate or file through an ad-hoc unlocked path. Preserve the
 original source operation's outcome. This is a targeted incident pass, never a
