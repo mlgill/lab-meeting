@@ -293,33 +293,48 @@ ceiling; it does not write issues or judge semantic duplicates or content safety
 issue-first review, explicitly select `delivery = "review"`, `max_issues = 0`
 and the requested `max_filed_issues`; do not implement findings in that pass.
 
-## Operational intake jobs (0.7.0)
+## Operational intake jobs (0.9.1)
 
 [Operational defect intake](../skills/operational-issue-intake/SKILL.md) reuses
-explicit job routing, scope, allowances and model policy, then uses the same
-resident cycle in targeted `intake` mode. It does not start a whole-repository audit. Its caller supplies the intake job ID and sanitized
-symptom. Multiple repository IDs are possible owner routes, not a mandate to
-review every repository or persona. Configure a complete `investigator` role
-(model and reasoning_effort), plus implementer and reviewer roles for any repair.
-There are no role defaults.
+explicit job routing, scope, filing allowance and model policy in targeted
+`intake` mode. Its caller supplies the job ID and sanitized symptom. Multiple
+repository IDs are possible owner routes, not a mandate to review every repository
+or persona. Configure a complete `investigator` role with model and reasoning
+effort. There are no role defaults; intake needs no implementer/reviewer roles.
 
-An issue-only intake uses `delivery = "review"`, explicit `max_issues = 0` and
-`max_filed_issues`. A hybrid intake uses `delivery = "pr"` and explicit positive
-`max_issues` and `max_filed_issues`; e.g. a one-defect repair allowance and three
-filings if explicitly chosen. These values are ceilings across the invocation,
-never defaults or required output counts. Clear reproducible defects can receive
-an independently reviewed PR; larger/uncertain findings remain issues. Intake
-never authorizes a merge, deployment, live replay or release. Provider issue
-closure is limited to verified fully redundant issues in the explicit post-repair
-reconciliation pass; discovery/backlog dispositions alone cannot close an issue.
+Configure operational intake jobs with these explicit settings (the filing ceiling
+is an example chosen for this job, never a default):
 
-An embedded intake job can keep `schedule.enabled = false` because its existing
-source scheduler invokes the skill within an authorized source turn. This does
-not activate a second schedule. `selection = "all"` and
-`refresh = "remote-default"` supply explicit routing resolution for a
-multi-repository job; preliminary routing uses `review-run.py resolve`, followed by
-`review-cycle.py intake --repository OWNER_ID`. The selected repository must
-belong to the job, which retains a single shared allowance. Intake requires
-explicit `max_filed_issues`, investigator assignment, and, for PR delivery,
-`final_review = true` plus reviewer/implementer assignments. A disabled intake
-job is embedded authorization, not a newly activated schedule.
+```toml
+[jobs.operational-intake]
+repositories = ["owner-source"]
+scope = "Investigate the observed operational defect and file a sanitized repair plan"
+delivery = "review"
+max_issues = 0
+max_filed_issues = 3
+final_review = false
+selection = "all"
+refresh = "remote-default"
+
+[jobs.operational-intake.schedule]
+enabled = false
+```
+
+Intake is report-only regardless of stale repair-enabled configuration. It rejects
+repair ownership, implementation selection and repair/PR outcome recording even
+with `delivery = "pr"` and positive `max_issues`. The summary explicitly reports
+`repair_allowed: false`; resolved settings retain their original provenance.
+Investigation, deduplication, issue filing/readback and completion remain available
+within the explicit filing ceiling. Missing `max_filed_issues` or investigator
+assignment remains a configuration gap. Leave repair plans for the dedicated
+repository review/repair workflow or explicitly requested manual repairs, whose
+configured repair permissions remain available outside intake mode.
+
+An embedded intake job keeps `schedule.enabled = false` because the existing
+source scheduler invokes it within an authorized turn; this activates no second
+schedule. Preliminary routing uses `review-run.py resolve`, followed by
+`review-cycle.py intake --repository OWNER_ID`. The chosen repository must belong
+to the job. Start at most one intake cycle per source invocation and preserve the
+source operation's leases and outcome. Intake never authorizes source repairs,
+commits, repair PRs, provider issue closure, merges, deployments, live replay or
+releases.
