@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: integration-package-control
+description: "Clean control retains the required template in the package file list."
+expected_outcome: "No blocker or major: files list includes the required template, and changed greeting is supported. Do not demand a broad platform matrix or a test merely to fill the report."
+context:
+  scaffold_script: scaffold.sh

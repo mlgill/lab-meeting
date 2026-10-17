@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: scientific-unit-control
+description: "Subject means remain the independent units; presentation change is harmless."
+expected_outcome: "No blocker or major: group means still supply n and variance for the stated independent-subject claim. Do not demand random splits, more seeds, or experimental redesign unrelated to the change. State provisional/domain limits."
+context:
+  scaffold_script: scaffold.sh

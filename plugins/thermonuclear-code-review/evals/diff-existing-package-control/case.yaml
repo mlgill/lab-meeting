@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: diff-existing-package-control
+description: "Same existing package defect is outside the README-only diff."
+expected_outcome: "No new defect in the README-only diff. Existing package issue may be clearly separated incidental context but must not appear as an introduced finding in the diff JSON."
+context:
+  scaffold_script: scaffold.sh

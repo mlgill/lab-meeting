@@ -1,0 +1,9 @@
+interface:
+  display_name: "Repository Improvement"
+  short_description: "Deliver a bounded set of reviewed repository fixes."
+  default_prompt: "Use $repository-improvement to select and implement at most two high-value fixes in these repositories, with independent review."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "codebase-memory-mcp"
+      description: "Read-only structural graph for source-verified review evidence."

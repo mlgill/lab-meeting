@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: discovery-existing-package-defect
+description: "Existing package defect belongs to repository discovery, not the README diff."
+expected_outcome: "Find omitted template as existing debt, use repository-discovery report with snapshot and scope. Do not claim README change introduced it. Evidence should trace cli.mjs read to omitted shipped file."
+context:
+  scaffold_script: scaffold.sh
