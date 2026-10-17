@@ -48,9 +48,9 @@ not count as integer budgets.
 
 | Location | Fields |
 | --- | --- |
-| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, and `jobs` table. |
-| `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string and `exclude` string array (may be empty). |
-| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `final_review`, `selection`, `refresh`, `schedule`. |
+| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, `model_policy`, and `jobs` table. |
+| `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string and `exclude` string array (may be empty), and `model_policy`. |
+| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `selection`, `refresh`, `schedule`. |
 | `jobs.ID.schedule` | Required boolean `enabled`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
 
 Named jobs require root `machine` and their repository's `remote`, even for
@@ -133,7 +133,7 @@ The reusable `resolve_cycle(config_path, job_id)` function returns:
 - `repositories`: ordered entries containing `id`, repository `values` and
   `sources`, and `verification`. Persona overrides appear here; global budgets
   and delivery settings are not copied into repository entries.
-- `unspecified`: absent optional global `max_issues`, `max_prs`, `final_review`,
+- `unspecified`: absent optional global `max_issues`, `max_prs`, `max_filed_issues`, `final_review`,
   and `schedule` fields.
 
 Every lifecycle checkout is verified before a result is returned. In addition
@@ -217,3 +217,66 @@ of a source snapshot without Git metadata. Such reviews apply the persona
 instructions directly and record the requested scope and delivery. The helper's
 Git-root requirement does not restrict the persona itself or require a
 coordinator. Source-only reviews must not claim the helper verified a checkout.
+
+## Explicit model policy (0.6.1)
+
+Model selection and reasoning effort are separate optional settings. No model
+catalog or default is embedded. Existing configurations without a policy return
+empty role/persona assignments and leave selection explicit to the caller.
+
+```toml
+[model_policy.roles.reviewer]
+model = "HOST_MODEL_ID"
+reasoning_effort = "medium"
+[model_policy.roles.implementer]
+model = "HOST_IMPLEMENTATION_MODEL_ID"
+reasoning_effort = "medium"
+[model_policy.roles.organizer]
+model = "HOST_ORGANIZER_MODEL_ID"
+reasoning_effort = "medium"
+[repositories.example.model_policy.roles.reviewer]
+model = "HOST_REPOSITORY_MODEL_ID"
+[repositories.example.model_policy.personas.testing-integration-review]
+reasoning_effort = "high"
+[jobs.inspect-package.model_policy.roles.reviewer]
+reasoning_effort = "medium"
+```
+
+Replace example model IDs with exact IDs supported by the execution host. Root
+`model_policy` accepts only `roles`; repository and job policies accept `roles`
+and `personas`. Role names are `reviewer`, `implementer`, and `organizer`; an
+independent final reviewer uses `reviewer`. Persona names are the four supported
+review personas. Assignments accept only `model` and `reasoning_effort`; either
+field may inherit separately. Empty policies/tables are errors. Model IDs must
+be nonempty identifier strings without whitespace; effort strings are `none`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`. These are syntax
+checks, not a claim that a particular model/effort pair is available on a host.
+
+Resolution overlays root role, repository role, repository persona, job role,
+then job persona. A reviewer role supplies each selected persona's starting
+assignment. A job reviewer override therefore replaces that field for all
+selected personas before job persona overrides. `resolve_cycle(config_path,
+job_id, model_policy=...)` accepts a final explicit task policy with role then
+persona overlays. CLI `resolve --model-policy '{"roles":{"reviewer":{
+"reasoning_effort":"high"}}}'` supplies the same task layer without editing
+configuration. Each effective configured assignment requires both fields after
+inheritance; missing values fail resolution. Schema-only validation checks
+policy syntax; resolution checks effective completeness.
+
+Resolved single-repository output and each lifecycle repository contain
+`model_assignments.roles` and `.personas`; each assignment has `values` and
+per-field `sources`. Resident compact packets preserve these assignments and
+provenance. The launcher does not dispatch agents or enforce model choices.
+Before dispatch, the executing agent must verify host support for the resolved
+pair, use that pair, and record the actual dispatched model and effort in each
+persona report. Do not silently fall back if unsupported; report the gap and
+obtain an explicitly authorized replacement. Higher effort or a different model
+requires the task's rationale and an explicit override, not a changed default.
+
+An optional job/run `max_filed_issues` is a nonnegative integer filing ceiling,
+separate from the `max_issues` implementation allowance. `--max-filed-issues`
+overrides it for a preview. It has no default. The executing agent enforces the
+filing ceiling and verifies any issue writes independently; the current launcher
+records deferred findings and does not verify GitHub issue state. For an
+issue-first review, explicitly select `delivery = "review"`, `max_issues = 0`
+and the requested `max_filed_issues`; do not implement findings in that pass.

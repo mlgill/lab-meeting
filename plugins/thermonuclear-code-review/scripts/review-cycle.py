@@ -229,7 +229,7 @@ class Cycle:
     def fingerprint(self, repo, prepared):
         identities = [{key: pr[key] for key in ('number', 'head', 'head_ref', 'head_repository', 'base', 'base_ref', 'base_repository')}
                       for pr in prepared['open_prs']]
-        return digest({'repository': repo['values'], 'policy': self.values,
+        return digest({'repository': repo['values'], 'model_assignments': repo['model_assignments'], 'policy': self.values,
                        'head': prepared['head'], 'open_prs': identities,
                        'plugin': self.receipt['pin']['plugin_sha256']})
 
@@ -249,6 +249,7 @@ class Cycle:
         for rid, repo in self.receipt['repositories'].items():
             item = {key: repo[key] for key in ('id', 'head', 'worktree', 'preparation', 'selected', 'selection_reason', 'reason', 'pr_context_path', 'prior_pending', 'prior_awaiting_prs', 'incomplete_prior_cycle') if key in repo}
             item['configuration'] = repo['configuration']['values']
+            item['model_assignments'] = repo['configuration']['model_assignments']
             if rid in self.receipt['records']:
                 item['result'] = self.receipt['records'][rid]['status']
             repositories.append(item)

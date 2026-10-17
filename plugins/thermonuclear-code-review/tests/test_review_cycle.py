@@ -63,7 +63,7 @@ class CycleTests(unittest.TestCase):
         self.resolved = {'values': {'state_dir': str(self.root / 'state'), 'delivery': 'pr', 'max_issues': 5,
                                     'selection': 'changed-or-pending', 'refresh': 'remote-default',
                                     'schedule': {'enabled': False}},
-                         'repositories': [{'id': rid, 'values': {'path': str(self.root / rid),
+                         'repositories': [{'id': rid, 'model_assignments': {'roles': {}, 'personas': {}}, 'values': {'path': str(self.root / rid),
                              'remote': f'https://github.com/owner/{rid}.git', 'personas': [PERSONA]}}
                              for rid in ('a', 'b')]}
         self.provider = FakeProvider()
@@ -283,6 +283,21 @@ class CycleTests(unittest.TestCase):
         second = self.start()
         self.assertTrue(all(repo['worktree'] is None for repo in second.receipt['repositories'].values()))
         self.assertFalse((second.run_dir / 'worktrees').exists())
+
+    def test_model_assignments_reach_compact_packet_and_change_selection(self):
+        assignment = {'values': {'model': 'review-model', 'reasoning_effort': 'medium'},
+                      'sources': {'model': 'config:model_policy.roles.reviewer.model',
+                                  'reasoning_effort': 'config:model_policy.roles.reviewer.reasoning_effort'}}
+        self.resolved['repositories'][0]['model_assignments'] = {
+            'roles': {'reviewer': assignment}, 'personas': {PERSONA: assignment}}
+        first = self.start()
+        self.assertEqual(first.summary()['repositories'][0]['model_assignments'],
+                         self.resolved['repositories'][0]['model_assignments'])
+        self.complete_clean(first)
+        self.resolved['repositories'][0]['model_assignments']['roles']['reviewer']['values']['reasoning_effort'] = 'high'
+        second = self.start()
+        self.assertTrue(second.receipt['repositories']['a']['selected'])
+        self.assertFalse(second.receipt['repositories']['b']['selected'])
 
     def test_config_race_and_state_checkout_overlap_fail_before_network(self):
         def racing(path, job):

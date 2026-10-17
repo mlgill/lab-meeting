@@ -166,6 +166,84 @@ refresh = "remote-default"''')
         self.config.write_text(source)
         return source, second
 
+    def test_model_hierarchy_and_task_overrides(self):
+        source, _ = self.cycle_config()
+        source += '''
+[model_policy.roles.reviewer]
+model = "review-model"
+reasoning_effort = "medium"
+[model_policy.roles.implementer]
+model = "implementation-model"
+reasoning_effort = "medium"
+[repositories.example.model_policy.roles.reviewer]
+model = "repo-model"
+[repositories.example.model_policy.personas.thermonuclear-code-review]
+reasoning_effort = "high"
+[jobs.inspect.model_policy.roles.organizer]
+model = "organizer-model"
+reasoning_effort = "medium"
+'''
+        self.config.write_text(source)
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        first, second = [repo["model_assignments"] for repo in output["repositories"]]
+        assignment = first["personas"][PERSONA]
+        self.assertEqual(assignment["values"], {"model": "repo-model", "reasoning_effort": "high"})
+        self.assertTrue(assignment["sources"]["model"].endswith("repositories.example.model_policy.roles.reviewer.model"))
+        self.assertTrue(assignment["sources"]["reasoning_effort"].endswith("personas.thermonuclear-code-review.reasoning_effort"))
+        self.assertEqual(second["personas"]["research-code-review"]["values"]["model"], "review-model")
+        self.assertEqual(first["roles"]["implementer"]["values"]["model"], "implementation-model")
+        override = {"roles": {"reviewer": {"reasoning_effort": "low"}},
+                    "personas": {PERSONA: {"model": "task-model"}}}
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect", model_policy=override)
+        assignment = output["repositories"][0]["model_assignments"]["personas"][PERSONA]
+        self.assertEqual(assignment["values"], {"model": "task-model", "reasoning_effort": "low"})
+        self.assertEqual(assignment["sources"]["reasoning_effort"], "invocation:model_policy.roles.reviewer.reasoning_effort")
+        cli = self.success(self.resolve("--model-policy", json.dumps(override), "--persona", PERSONA))
+        self.assertEqual(cli["repositories"][0]["model_assignments"]["personas"][PERSONA], assignment)
+        self.assertEqual(list(cli["repositories"][1]["model_assignments"]["personas"]), [PERSONA])
+
+    def test_filing_ceiling_is_separate_and_optional(self):
+        self.config.write_text(self.base + "max_issues = 0\nmax_filed_issues = 3\n")
+        output = self.success(self.resolve())
+        self.assertEqual(output["values"]["max_issues"], 0)
+        self.assertEqual(output["values"]["max_filed_issues"], 3)
+        output = self.success(self.resolve("--max-filed-issues", "1"))
+        self.assertEqual(output["values"]["max_filed_issues"], 1)
+        self.failure(self.resolve("--max-filed-issues", "-1"), "nonnegative integer")
+        source, _ = self.cycle_config()
+        self.config.write_text(source + "max_filed_issues = 2\n")
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(output["values"]["max_filed_issues"], 2)
+        self.assertNotIn("max_filed_issues", output["repositories"][0]["values"])
+
+    def test_models_optional_and_single_or_direct_overrides(self):
+        output = self.success(self.resolve())
+        self.assertEqual(output["model_assignments"], {"roles": {}, "personas": {}})
+        policy = {"roles": {"reviewer": {"model": "task-model", "reasoning_effort": "high"}}}
+        output = self.success(self.resolve("--model-policy", json.dumps(policy)))
+        self.assertEqual(output["model_assignments"]["personas"][PERSONA]["values"], policy["roles"]["reviewer"])
+        output = self.success(self.call("resolve", "--path", str(self.repo), "--persona", PERSONA,
+            "--scope", "all", "--delivery", "review", "--model-policy", json.dumps(policy)))
+        self.assertEqual(output["model_assignments"]["roles"]["reviewer"]["values"], policy["roles"]["reviewer"])
+
+    def test_model_policy_rejects_invalid_or_incomplete_assignments(self):
+        for policy, error in [({}, "nonempty policy"), ({"roles": {}}, "nonempty assignments"),
+                ({"roles": {"unknown": {"model": "x"}}}, "unknown keys"),
+                ({"roles": {"reviewer": {}}}, "expected model"),
+                ({"roles": {"reviewer": {"model": "bad model"}}}, "model identifier"),
+                ({"roles": {"reviewer": {"reasoning_effort": "mystery"}}}, "reasoning string"),
+                ({"roles": {"reviewer": {"model": "x"}}}, "after inheritance"),
+                ({"personas": {"unknown": {"model": "x"}}}, "unknown keys")]:
+            with self.subTest(policy=policy):
+                self.failure(self.resolve("--model-policy", json.dumps(policy)), error)
+        self.failure(self.resolve("--model-policy", "not json"), "review-run:")
+        self.config.write_text(self.base + '''
+[model_policy.personas.thermonuclear-code-review]
+model = "x"
+reasoning_effort = "medium"
+''')
+        self.failure(self.call("validate", "--config", str(self.config)), "unknown keys")
+
     def test_cycle_global_budget_and_repository_personas(self):
         self.cycle_config()
         original = self.config.read_bytes()
