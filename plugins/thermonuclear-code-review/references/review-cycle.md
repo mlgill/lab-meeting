@@ -105,7 +105,7 @@ The scheduler stores cadence through its native scheduling tool. The central fil
 
 `review-cycle.py intake --config CONFIG --job JOB --repository OWNER_ID` uses
 this same resident protocol, private run lease, pinned instructions/source, provider snapshots,
-selection limits, PR readback and ledger. `OWNER_ID` must be an explicit member
+filing limits, issue readback and ledger. `OWNER_ID` must be an explicit member
 of the resolved job; all job identities are verified first. Only that owner is
 prepared; other repository baselines/pending work are preserved. This mode is
 for an authorized source operation invoking the
@@ -115,8 +115,12 @@ scheduler invocation. It does not activate the intake job's schedule.
 The packet's `required_reports` is `["investigator"]` in intake mode and the
 configured personas in manual/scheduled review mode. The report uses the resolved
 investigator role and targets the observed defect; configured personas do not
-force a whole-repository audit. PR delivery requires explicit independent final
-review and reviewer/implementer roles. Both modes keep the same issue/PR caps.
+force a whole-repository audit. Intake is always report-only. The runtime rejects
+`acquire-repair`, nonempty implementation selection and repair/PR outcome records,
+even with stale `delivery = "pr"`, positive `max_issues`, or repair role assignments.
+Its packet reports `repair_allowed: false` and repair permission `report-only`;
+resolved settings remain visible as configuration provenance. No repair worktree
+is created. Manual/scheduled review retains its configured repair permissions.
 
 Start the resident run before final investigation or filing; neither waits for repair ownership. Refresh provider
 context immediately before a write and again afterward. `issue_backlog` accounts
@@ -127,10 +131,12 @@ startup. The combined `max_filed_issues` ceiling applies. The launcher never
 writes issues; the agent still enforces semantic deduplication, privacy and
 ambiguous-create recovery from [shared issue preparation](issue-preparation.md).
 
-Pending unrelated provider issues can be deferred without investigation. A
-selected clear defect can reach an independently reviewed repair PR. Record and
-finish before the source invocation closes out; intake never changes its active
-runtime, replays its operations, merges or deploys. Provider issue closure is permitted only in the explicit post-repair reconciliation contract below.
+Pending unrelated provider issues can be deferred without investigation. Freeze
+an empty implementation selection, retain repair plans as pending/deferred, and
+record issue readback plus the investigator report before finishing. Intake does
+not modify repair source, commit fixes, deliver PRs, close provider issues, change
+its source runtime, replay operations, merge or deploy. Separately authorized
+repair cycles use the post-repair reconciliation contract below.
 
 
 ## One post-repair pass

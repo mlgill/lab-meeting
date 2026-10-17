@@ -249,10 +249,6 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.provider.prepared, [])
         with self.assertRaisesRegex(CYCLE.CycleError, 'other modes reject'):
             self.start('manual', 'a')
-        self.resolved['values']['final_review'] = False
-        with self.assertRaisesRegex(CYCLE.CycleError, 'independent final_review'):
-            self.start('intake', 'a')
-        self.resolved['values']['final_review'] = True
         cycle = self.start('intake', 'a')
         concurrent = self.start('intake', 'b')
         self.assertEqual(self.provider.prepared, ['a', 'b'])
@@ -260,32 +256,80 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(set(cycle.receipt['repositories']), {'a'})
         self.assertEqual(cycle.summary()['repositories'][0]['required_reports'], ['investigator'])
 
-    def test_intake_shared_cap_new_issue_and_pr_readback_finish(self):
+    def test_stale_repair_enabled_intake_rejects_all_repair_paths(self):
         self.intake_config()
         cycle = self.start('intake', 'a')
+        self.assertEqual(cycle.values['delivery'], 'pr')
+        self.assertEqual(cycle.values['max_issues'], 1)
+        self.assertFalse(cycle.summary()['repair_allowed'])
+        self.assertEqual(cycle.summary()['repair']['permission'], 'report-only')
         issue = {'id': 'a:synthetic-defect', 'repository': 'a', 'summary': 'Synthetic code failure'}
-        with self.assertRaisesRegex(CYCLE.CycleError, 'global max_issues'):
-            self.select(cycle, [issue, {**issue, 'id': 'a:second'}])
-        self.select(cycle, [issue])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
+            cycle.acquire_repair()
+        self.assertEqual(self.provider.prepared, ['a'])
+        self.assertEqual(cycle.repair_locks, [])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
+            cycle.select({'issues': [issue]})
+        self.assertFalse(cycle.receipt['selection_frozen'])
+        self.select(cycle)
+        # A forged owner/selection cannot bypass the independent outcome guard.
+        cycle.receipt['repair']['owner'] = True
+        cycle.receipt['selected_issues'] = [issue]
+        for status in ('pr-open', 'deferred'):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
+                self.record(cycle, status=status, issues=[{'id': issue['id'], 'status': 'pr-open'}],
+                            prs=[{'number': 1}])
+        cycle.receipt['selected_issues'] = []
+        with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
+            self.record(cycle, status='pr-open', prs=[{'number': 1}])
+        self.assertEqual(cycle.receipt['records'], {})
+
+    def test_stale_intake_files_issue_and_finishes_without_repair_roles(self):
+        self.intake_config()
+        self.resolved['values']['final_review'] = False
+        for repo in self.resolved['repositories']:
+            del repo['model_assignments']['roles']['reviewer']
+            del repo['model_assignments']['roles']['implementer']
+        cycle = self.start('intake', 'a')
+        self.select(cycle)
         self.provider.add_issue()
-        self.provider.add_pr()
         packet = cycle.refresh_prs({'repository': 'a'})
         self.assertEqual(packet['issue_count'], 1)
-        review = cycle.run_dir / 'final-review.md'
-        review.write_text('Independent fixture reviewer approves exact synthetic patch')
-        self.record(cycle, status='pr-open', issues=[{'id': issue['id'], 'status': 'pr-open'}],
-                    filed_issues=[7], issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Synthetic patch regression proves coverage', 'pr_number': 1}],
-                    prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': [issue['id']],
-                          'final_review': {'head': 'b' * 40, 'approved': True, 'report': str(review)}}])
-        self.reconcile_deferred(cycle)
+        self.record(cycle, status='deferred', reason='Repair plan filed for separately authorized review',
+                    filed_issues=[7], issue_backlog=[{'number': 7, 'status': 'pending',
+                        'reason': 'Repair plan available for dedicated review'}])
         result = cycle.finish()
         self.assertEqual(result['status'], 'completed-with-deferrals')
-        recorded = json.loads(Path(result['receipt_path']).read_text())['records']['a']
+        receipt = json.loads(Path(result['receipt_path']).read_text())
+        recorded = receipt['records']['a']
         self.assertEqual(recorded['filed_issues'], [7])
         self.assertEqual(recorded['filed_issue_count'], 1)
-        self.assertEqual(cycle.summary()['filed_issue_count'], 1)
-        self.assertEqual(recorded['prs'][0]['head'], 'b' * 40)
+        self.assertEqual(recorded['prs'], [])
         self.assertEqual(set(recorded['reports']), {'investigator'})
+        self.assertNotIn('reconciliation', receipt)
+        self.assertEqual(self.provider.prepared, ['a'])
+
+    def test_stale_intake_deduplicates_existing_issue_without_repair(self):
+        self.intake_config()
+        self.provider.add_issue()
+        cycle = self.start('intake', 'a')
+        self.select(cycle)
+        self.record(cycle, status='deferred', reason='Existing issue already has repair plan',
+                    issue_backlog=[{'number': 7, 'status': 'pending', 'reason': 'Verified duplicate; retain plan'}])
+        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+        self.assertEqual(cycle.summary()['filed_issue_count'], 0)
+
+    def test_manual_and_scheduled_review_keep_repair_permissions(self):
+        self.intake_config()
+        self.resolved['values']['schedule']['enabled'] = True
+        for mode in ('manual', 'scheduled'):
+            cycle = self.start(mode)
+            self.assertTrue(cycle.summary()['repair_allowed'])
+            self.assertEqual(cycle.acquire_repair()['permission'], 'authorized')
+            issue = {'id': 'a:repair', 'repository': 'a', 'summary': 'Authorized fixture repair'}
+            cycle.select({'issues': [issue]})
+            self.assertEqual(cycle.receipt['selected_issues'], [issue])
+            cycle.close('incomplete', 'Fixture permission verified')
 
     def test_intake_new_issue_must_be_read_back_and_within_filing_cap(self):
         self.intake_config()

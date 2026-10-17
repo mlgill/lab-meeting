@@ -26,7 +26,7 @@ compare source/merge/deployment evidence without replaying operations.
 If existing work represents the same underlying defect, reuse its verified link
 rather than filing again. This is successful deduplication. An existing issue
 alone does not imply active PR ownership: a well-supported issue that remains
-valid in current source can enter the explicitly authorized bounded repair pass
+valid in current source can enter a separately authorized repository review or manual repair pass
 when no active owner/PR covers it. Covered work is deduplicated/deferred instead;
 coordinate with an active owner before contributions. Do not add a gratuitous
 comment or repeat an
@@ -83,8 +83,12 @@ Read back the exact provider issue number, URL, title and body after creation an
 check destination and sanitized content; command success alone is not completion.
 
 Investigation and issue publication continue while other reviews or repairs run.
-Only an explicitly authorized immediate repair requests exclusive `acquire-repair`
-ownership. A busy response ends repair consideration for this invocation; finish
-issue-only work without waiting. Source-operation leases and provider no-replay
-protections remain separate and unchanged. Occasional concurrent duplicate issues
-are acceptable; a repair owner reconciles them in one finite final pass.
+Operational intake is always report-only: never request `acquire-repair`, select
+implementation work, change repair source, commit a fix or deliver a repair PR,
+even if older configuration or source prompts enable repairs. Leave verified
+issues and repair plans for the dedicated repository review/repair workflow or
+an explicitly requested manual repair. Only those separately authorized repair
+runs request exclusive ownership; a busy response ends their repair consideration
+without waiting. Source-operation leases and provider no-replay protections remain
+separate and unchanged. A repair owner can reconcile concurrent duplicate issues
+in one finite final pass; intake preserves the issue backlog.
