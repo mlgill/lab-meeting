@@ -5,6 +5,7 @@
 """Black-box contract checks against isolated real Git checkouts."""
 
 import json
+import importlib.util
 from pathlib import Path
 import platform
 import subprocess
@@ -16,6 +17,9 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review-run.py"
 PERSONA = "thermonuclear-code-review"
 REMOTE = "https://example.invalid/owner/repository.git"
+SPEC = importlib.util.spec_from_file_location("review_run", SCRIPT)
+REVIEW_RUN = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(REVIEW_RUN)
 
 
 class ReviewRunTests(unittest.TestCase):
@@ -104,7 +108,7 @@ delivery = "review"
             (self.base.replace(f'machine = {json.dumps(platform.node())}\n', ''), "machine binding"),
             (self.base.replace(f'remote = {json.dumps(REMOTE)}\n', ''), "repository remote"),
             (self.base + '[jobs.inspect.schedule]\nenabled = false\nextra = 1\n', "unknown keys"),
-            (self.base + '[jobs.inspect.schedule]\nenabled = true\n', "only false"),
+            (self.base + '[jobs.inspect.schedule]\nenabled = "true"\n', "expected boolean"),
             (self.base + '[jobs.inspect.schedule]\nenabled = false\ntimezone = "Made/Up"\n', "unknown timezone"),
         ]
         for source, message in cases:
@@ -142,6 +146,128 @@ delivery = "review"
         self.failure(self.resolve("--machine", platform.node()), "cannot override")
         self.failure(self.resolve("--max-issues", "-1"), "nonnegative integer")
         self.failure(self.resolve("--persona", PERSONA, "--persona", PERSONA), "duplicate values")
+
+    def cycle_config(self):
+        second = self.root / "second checkout"
+        subprocess.run(["git", "clone", str(self.repo), str(second)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(second), "remote", "set-url", "origin", REMOTE + "-second"],
+                       check=True, capture_output=True)
+        source = self.base.replace("schema_version = 1", f'schema_version = 1\nstate_dir = {json.dumps(str(self.root / "state"))}')
+        source = source.replace('[jobs.inspect]', f'''[repositories.second]
+path = {json.dumps(str(second))}
+remote = {json.dumps(REMOTE + "-second")}
+personas = ["research-code-review"]
+[jobs.inspect]''')
+        source = source.replace('repository = "example"', 'repositories = ["example", "second"]')
+        source = source.replace('delivery = "review"', '''delivery = "pr"
+max_issues = 5
+selection = "changed-or-pending"
+refresh = "remote-default"''')
+        self.config.write_text(source)
+        return source, second
+
+    def test_cycle_global_budget_and_repository_personas(self):
+        self.cycle_config()
+        original = self.config.read_bytes()
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(output["values"]["max_issues"], 5)
+        self.assertEqual(output["values"]["delivery"], "pr")
+        self.assertNotIn("max_prs", output["values"])
+        self.assertIn("max_prs", output["unspecified"])
+        self.assertEqual([repo["id"] for repo in output["repositories"]], ["example", "second"])
+        self.assertEqual(output["repositories"][1]["values"]["personas"], ["research-code-review"])
+        for repo in output["repositories"]:
+            self.assertNotIn("max_issues", repo["values"])
+            self.assertNotIn("delivery", repo["values"])
+            self.assertEqual(repo["verification"]["push_origin"], repo["values"]["remote"])
+        self.assertEqual(self.success(self.resolve()), output)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse((self.root / "state").exists())
+
+    def test_cycle_shared_persona_and_global_cli_overrides(self):
+        source, _ = self.cycle_config()
+        self.config.write_text(source + 'personas = ["scientific-validity-review"]\nfinal_review = true\nmax_prs = 2\n')
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertTrue(output["values"]["final_review"])
+        self.assertEqual(output["values"]["max_prs"], 2)
+        for repo in output["repositories"]:
+            self.assertEqual(repo["values"]["personas"], ["scientific-validity-review"])
+            self.assertTrue(repo["sources"]["personas"].endswith("jobs.inspect.personas"))
+            self.assertNotIn("final_review", repo["values"])
+            self.assertNotIn("max_prs", repo["values"])
+        output = self.success(self.resolve("--max-issues", "0", "--max-prs", "0", "--persona", PERSONA))
+        self.assertEqual(output["values"]["max_issues"], 0)
+        self.assertEqual(output["values"]["max_prs"], 0)
+        for repo in output["repositories"]:
+            self.assertEqual(repo["values"]["personas"], [PERSONA])
+            self.assertNotIn("max_prs", repo["values"])
+        self.failure(self.resolve("--remote", REMOTE), "cannot override")
+
+    def test_cycle_schema_rejects_invalid_selection_and_policy(self):
+        source, _ = self.cycle_config()
+        cases = [
+            (source + 'repository = "example"\n', "exactly one"),
+            (source.replace('repositories = ["example", "second"]', ''), "exactly one"),
+            (source.replace('["example", "second"]', '[]'), "at least one"),
+            (source.replace('["example", "second"]', '["example", "example"]'), "duplicate values"),
+            (source.replace('["example", "second"]', '["example", "missing"]'), "unknown repository"),
+            (source.replace('selection = "changed-or-pending"', 'selection = "random"'), "expected all or"),
+            (source.replace('refresh = "remote-default"', 'refresh = "local"'), "expected remote-default"),
+            (source.replace('refresh = "remote-default"', 'refresh = "remote-default"\nunknown = 1'), "unknown keys"),
+            (source.replace(f'state_dir = {json.dumps(str(self.root / "state"))}', 'state_dir = "relative"'), "absolute path"),
+            (source.replace('max_issues = 5', ''), "explicit max_issues"),
+            (source.replace(f'machine = {json.dumps(platform.node())}\n', ''), "machine binding"),
+            (source.replace(f'remote = {json.dumps(REMOTE + "-second")}\n', ''), "repository remote"),
+        ]
+        for value, message in cases:
+            with self.subTest(message=message, source=value):
+                self.config.write_text(value)
+                self.failure(self.call("validate", "--config", str(self.config)), message)
+
+    def test_cycle_requires_explicit_lifecycle_fields(self):
+        for source, field in [(self.base, "state_dir"),
+                              (self.base.replace("schema_version = 1", f'schema_version = 1\nstate_dir = {json.dumps(str(self.root / "state"))}'), "selection")]:
+            self.config.write_text(source)
+            with self.assertRaisesRegex(REVIEW_RUN.ConfigError, field):
+                REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        source, _ = self.cycle_config()
+        self.config.write_text(source.replace('refresh = "remote-default"', ''))
+        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "refresh"):
+            REVIEW_RUN.resolve_cycle(self.config, "inspect")
+
+    def test_single_repository_job_supports_cycle_without_changing_legacy_preview(self):
+        source = self.base.replace("schema_version = 1", f'schema_version = 1\nstate_dir = {json.dumps(str(self.root / "state"))}')
+        self.config.write_text(source + 'selection = "all"\nrefresh = "remote-default"\n')
+        cycle = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(cycle["selection"]["repositories"], ["example"])
+        self.assertNotIn("max_issues", cycle["values"])
+        legacy = self.success(self.resolve())
+        self.assertEqual(legacy["selection"]["repository"], "example")
+        self.assertNotIn("repositories", legacy)
+        self.assertNotIn("push_origin", legacy["verification"])
+
+    def test_cycle_verifies_all_machine_fetch_and_push_identities(self):
+        source, second = self.cycle_config()
+        for value, message in [
+            (source.replace(json.dumps(platform.node()), '"wrong-machine"'), "does not match this host"),
+            (source.replace(REMOTE + "-second", REMOTE + "-wrong"), "configured URL"),
+        ]:
+            self.config.write_text(value)
+            with self.assertRaisesRegex(REVIEW_RUN.ConfigError, message):
+                REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.config.write_text(source)
+        subprocess.run(["git", "-C", str(second), "remote", "set-url", "--push", "origin", REMOTE + "-wrong"],
+                       check=True, capture_output=True)
+        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "push URL"):
+            REVIEW_RUN.resolve_cycle(self.config, "inspect")
+
+    def test_enabled_schedule_metadata_does_not_register_or_run(self):
+        source, _ = self.cycle_config()
+        self.config.write_text(source + '[jobs.inspect.schedule]\nenabled = true\n')
+        output = self.success(self.resolve())
+        self.assertTrue(output["values"]["schedule"]["enabled"])
+        self.assertEqual(output["execution"], "preview_only")
+        self.assertFalse((self.root / "state").exists())
 
 
 if __name__ == "__main__":

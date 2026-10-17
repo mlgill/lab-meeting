@@ -20,6 +20,7 @@ PERSONAS = {
 }
 DELIVERIES = {"review", "fix", "commit", "pr", "merge"}
 RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "final_review"}
+CYCLE_KEYS = {"selection", "refresh"}
 
 
 class ConfigError(ValueError):
@@ -76,15 +77,28 @@ def run_fields(value, label, complete):
                 f"{label}: merge requires explicit final_review = true")
 
 
+def job_repositories(job, label):
+    require(("repository" in job) != ("repositories" in job),
+            f"{label}: provide exactly one of repository or repositories")
+    if "repository" in job:
+        string(job["repository"], f"{label}.repository")
+        return [job["repository"]]
+    strings(job["repositories"], f"{label}.repositories")
+    return job["repositories"]
+
+
 def read_config(path):
     with path.open("rb") as stream:
         config = tomllib.load(stream)
-    table(config, {"schema_version", "machine", "repositories", "jobs"},
+    table(config, {"schema_version", "machine", "state_dir", "repositories", "jobs"},
           {"schema_version", "repositories"}, "config")
     require(type(config["schema_version"]) is int and config["schema_version"] == 1,
             "schema_version: expected integer 1")
     if "machine" in config:
         string(config["machine"], "machine")
+    if "state_dir" in config:
+        string(config["state_dir"], "state_dir")
+        require(Path(config["state_dir"]).is_absolute(), "state_dir: expected absolute path")
     repos = config["repositories"]
     require(type(repos) is dict and bool(repos), "repositories: expected nonempty table")
     for name, repo in repos.items():
@@ -103,17 +117,24 @@ def read_config(path):
         for name, job in config["jobs"].items():
             string(name, "job ID")
             label = f"jobs.{name}"
-            table(job, RUN_KEYS | {"repository", "schedule"}, {"repository", "scope", "delivery"}, label)
-            string(job["repository"], f"{label}.repository")
-            require(job["repository"] in repos, f"{label}: unknown repository {job['repository']}")
+            table(job, RUN_KEYS | CYCLE_KEYS | {"repository", "repositories", "schedule"},
+                  {"scope", "delivery"}, label)
+            repo_ids = job_repositories(job, label)
+            for repo_id in repo_ids:
+                require(repo_id in repos, f"{label}: unknown repository {repo_id}")
+                require("remote" in repos[repo_id], f"{label}: named jobs require repository remote: {repo_id}")
             require("machine" in config, f"{label}: named jobs require machine binding")
-            require("remote" in repos[job["repository"]], f"{label}: named jobs require repository remote")
             run_fields(job, label, complete=True)
+            if "selection" in job:
+                require(job["selection"] in ("all", "changed-or-pending"),
+                        f"{label}.selection: expected all or changed-or-pending")
+            if "refresh" in job:
+                require(job["refresh"] == "remote-default", f"{label}.refresh: expected remote-default")
             if "schedule" in job:
                 schedule = job["schedule"]
                 table(schedule, {"enabled", "cadence", "timezone"}, {"enabled"}, f"{label}.schedule")
-                require(type(schedule["enabled"]) is bool and schedule["enabled"] is False,
-                        f"{label}.schedule.enabled: only false is supported; scheduling is not implemented")
+                require(type(schedule["enabled"]) is bool,
+                        f"{label}.schedule.enabled: expected boolean")
                 for key in ("cadence", "timezone"):
                     if key in schedule:
                         string(schedule[key], f"{label}.schedule.{key}")
@@ -147,6 +168,46 @@ def verify_checkout(values):
     return verified
 
 
+def resolve_cycle(config_path, job_id):
+    """Resolve an explicit lifecycle job without fetching, creating state, or executing work."""
+    path = Path(config_path).expanduser().resolve()
+    return _resolve_cycle(read_config(path), path, job_id)
+
+
+def _resolve_cycle(config, path, job_id):
+    require("jobs" in config and job_id in config["jobs"], f"unknown job: {job_id}")
+    job = config["jobs"][job_id]
+    for key in ("machine", "state_dir"):
+        require(key in config, f"cycle: missing explicit {key}")
+    for key in ("selection", "refresh"):
+        require(key in job, f"cycle: missing explicit {key}")
+    repo_ids = job_repositories(job, f"jobs.{job_id}")
+    values = {key: config[key] for key in ("machine", "state_dir")}
+    sources = {key: f"{path}:{key}" for key in values}
+    for key in (RUN_KEYS - {"personas"}) | CYCLE_KEYS | {"schedule"}:
+        if key in job:
+            values[key] = job[key]
+            sources[key] = f"{path}:jobs.{job_id}.{key}"
+    repositories = []
+    for repo_id in repo_ids:
+        repo_values = dict(config["repositories"][repo_id])
+        repo_sources = {key: f"{path}:repositories.{repo_id}.{key}" for key in repo_values}
+        if "personas" in job:
+            repo_values["personas"] = job["personas"]
+            repo_sources["personas"] = f"{path}:jobs.{job_id}.personas"
+        verification = verify_checkout({**repo_values, "machine": values["machine"]})
+        push_urls = git(repo_values["path"], "remote", "get-url", "--push", "--all", "origin").splitlines()
+        require(push_urls == [repo_values["remote"]],
+                f"remote: origin push URL must equal configured URL: {repo_id}")
+        verification["push_origin"] = push_urls[0]
+        repositories.append({"id": repo_id, "values": repo_values,
+                             "sources": repo_sources, "verification": verification})
+    return {"status": "resolved", "execution": "preview_only",
+            "selection": {"config": str(path), "job": job_id, "repositories": repo_ids},
+            "values": values, "sources": sources, "repositories": repositories,
+            "unspecified": sorted({"max_issues", "max_prs", "final_review", "schedule"} - set(values))}
+
+
 def resolve(args):
     values, sources = {}, {}
 
@@ -164,6 +225,24 @@ def resolve(args):
         if args.job is not None:
             require("jobs" in config and args.job in config["jobs"], f"unknown job: {args.job}")
             job = config["jobs"][args.job]
+            if "repositories" in job:
+                require(args.machine is None and args.remote is None,
+                        "--machine and --remote cannot override configured identity")
+                result = _resolve_cycle(config, config_path, args.job)
+                for key in RUN_KEYS:
+                    value = getattr(args, key)
+                    if value is None:
+                        continue
+                    flag = "persona" if key == "personas" else key.replace("_", "-")
+                    targets = result["repositories"] if key == "personas" else [result]
+                    for target in targets:
+                        target["values"][key] = value
+                        target["sources"][key] = f"invocation:--{flag}"
+                run_fields(result["values"], "run", complete=True)
+                for repo in result["repositories"]:
+                    personas(repo["values"]["personas"], "run.personas")
+                result["unspecified"] = sorted(set(result["unspecified"]) - set(result["values"]))
+                return result
             repo_id = job["repository"]
         else:
             job = None
