@@ -276,8 +276,10 @@ requires the task's rationale and an explicit override, not a changed default.
 An optional job/run `max_filed_issues` is a nonnegative integer filing ceiling,
 separate from the `max_issues` implementation allowance. `--max-filed-issues`
 overrides it for a preview. It has no default. The executing agent enforces the
-filing ceiling and verifies any issue writes independently; the current launcher
-records deferred findings and does not verify GitHub issue state. For an
+filing ceiling before publication and verifies authored issue content and exact
+provider readback. The resident launcher reads issue snapshots and verifies
+reported new issue numbers against refreshed provider state and the shared filing
+ceiling; it does not write issues or judge semantic duplicates or content safety. For an
 issue-first review, explicitly select `delivery = "review"`, `max_issues = 0`
 and the requested `max_filed_issues`; do not implement findings in that pass.
 
