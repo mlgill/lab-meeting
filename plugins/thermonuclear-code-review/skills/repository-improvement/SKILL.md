@@ -7,6 +7,8 @@ description: Implement explicitly authorized review findings with configurable i
 
 Choose changes worth the user's attention, then carry the authorized ones through implementation and review. A well-supported no-op is a successful outcome.
 
+For a configured recurring job, use the [review cycle](../repository-review-cycle/SKILL.md) launcher to own setup and durable outcomes. This skill supplies the review and implementation judgment; ordinary direct invocations still need no resident launcher or scheduler.
+
 ## Bound the pass
 
 Record the repository, exact starting commit, chosen personas, bounded scope, issue allowance and authorized stopping point. For a configured run, use the shared [configuration helper](../../references/review-configuration.md) and retain its resolved settings and sources. A fully specified direct request needs no saved configuration. Reuse established authorization; missing merge authorization does not prevent preparing an authorized local patch, commit or PR.

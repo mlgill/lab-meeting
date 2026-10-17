@@ -48,10 +48,10 @@ not count as integer budgets.
 
 | Location | Fields |
 | --- | --- |
-| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string and `jobs` table. |
+| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, and `jobs` table. |
 | `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string and `exclude` string array (may be empty). |
-| `jobs.ID` | Required `repository` ID, `scope` string, `delivery`. Optional `personas`, `max_issues`, `max_prs`, `final_review`, `schedule`. Each job selects one repository. |
-| `jobs.ID.schedule` | Required `enabled = false`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
+| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `final_review`, `selection`, `refresh`, `schedule`. |
+| `jobs.ID.schedule` | Required boolean `enabled`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
 
 Named jobs require root `machine` and their repository's `remote`, even for
 review-only jobs. A configured repository selected directly with `--repo` may
@@ -61,8 +61,9 @@ job may use an unbound machine or remote.
 Supported personas are `thermonuclear-code-review`, `research-code-review`,
 `scientific-validity-review`, and `testing-integration-review`. The helper
 validates these names; it does not decide whether a persona is appropriate or
-scientifically calibrated. Jobs inherit the repository's personas unless an
-explicit job list replaces them. The list is never automatically expanded.
+scientifically calibrated. Each repository retains its own personas unless an
+explicit job list replaces them for every selected repository. The list is
+never automatically expanded.
 
 Delivery values express the authorized stopping point: `review` (findings only),
 `fix` (local changes), `commit`, `pr`, or `merge`. A non-review run requires an
@@ -71,7 +72,11 @@ nonnegative integer ceiling, covering new and existing PRs worked on. Zero is
 valid. These are ceilings, never required finding counts. Omitting `max_prs`
 means no separate numeric PR ceiling was supplied. It never creates a default
 or overrides the issue ceiling. The helper previews these limits; the executing
-agent enforces them when selecting work.
+agent enforces them when selecting work. For a job selecting several repositories,
+`scope`, `delivery`, `max_issues`, `max_prs`, and `final_review` apply once to the
+whole run. A five-issue allowance permits at most five issues across all selected
+repositories, not five in each. There is no quota to fill. Repository entries
+cannot define separate budgets or stopping points.
 
 `final_review` is an optional boolean for an independent review of the resulting
 patch. `merge` delivery requires an explicitly supplied `true`; omission or
@@ -83,10 +88,60 @@ successful configuration resolution is not permission to merge.
 interpret patterns or filter files. Keep exclusion meaning unambiguous in the
 scope and follow existing repository instructions.
 
-Schedule metadata is a disabled planning record only. `enabled = true` is
-rejected. Cadence text is not parsed as a scheduler expression, no schedule is
-registered or synchronized, and resolving such a job is only a manual preview.
-Later scheduling requires an explicit implementation and separate activation.
+Schedule metadata does not register or synchronize a schedule. Both boolean
+values validate, but the runtime must reject scheduled invocation unless
+`schedule.enabled` is explicitly `true`. A disabled job can still be previewed
+or invoked manually. Cadence text is not parsed as a scheduler expression.
+Changing metadata alone does not activate a scheduler; activation is separate.
+
+## Reproducible lifecycle jobs
+
+A lifecycle job supplies root `machine` and absolute `state_dir`, every selected
+repository's `remote`, and explicit job `selection` and `refresh`. Selection is
+`all` or `changed-or-pending`; refresh is `remote-default`. The configuration
+helper validates these policies without performing refresh or selection itself.
+There are no implicit policy values or state locations. Legacy single-repository
+previews do not require these lifecycle-only fields.
+
+For example, after defining `example` and `another` repository entries:
+
+```toml
+# At the root, before repository/job tables:
+state_dir = "/absolute/path/to/review-state"
+
+[jobs.weekly]
+repositories = ["example", "another"]
+scope = "maintainability and correctness of the configured repositories"
+delivery = "pr"
+max_issues = 5
+selection = "changed-or-pending"
+refresh = "remote-default"
+
+[jobs.weekly.schedule]
+enabled = false
+```
+
+This example authorizes opening PRs for human review and supplies one global
+five-issue ceiling. It supplies no separate PR cap, shared persona override,
+final-review setting, or cadence. It does not enable recurring execution.
+
+The reusable `resolve_cycle(config_path, job_id)` function returns:
+
+- `selection`: absolute config path, job ID, and ordered repository IDs.
+- `values` and `sources`: global settings and their exact config origins,
+  including machine, state directory, policies, and only supplied optional values.
+- `repositories`: ordered entries containing `id`, repository `values` and
+  `sources`, and `verification`. Persona overrides appear here; global budgets
+  and delivery settings are not copied into repository entries.
+- `unspecified`: absent optional global `max_issues`, `max_prs`, `final_review`,
+  and `schedule` fields.
+
+Every lifecycle checkout is verified before a result is returned. In addition
+to the identity checks below, its origin push URL must be exactly the configured
+remote and is returned as `verification.push_origin`. The helper performs no
+network access, state creation, discovery, cloning, or source writes. The result
+remains `status: resolved` and `execution: preview_only`. A runtime consumes this
+resolved contract to execute its separately implemented lifecycle.
 
 ## Validate and preview
 
@@ -101,7 +156,7 @@ uv run --no-project /absolute/plugin/path/scripts/review-run.py resolve \
 
 `validate` checks all schema entries and references, without reading checkouts.
 Its output says `valid_schema` and `checkout_verified: false`. `resolve` first
-validates the complete file, then checks only the selected checkout. The path
+validates the complete file, then checks the selected checkout(s). The path
 must be an existing Git checkout root with a valid HEAD. Symlinks are resolved
 for the root comparison. If configured, the machine must match `platform.node()`
 exactly and origin must expose exactly the configured URL via
@@ -112,11 +167,14 @@ covers fetch URLs only; separate push URLs can exist. Before pushing or opening
 a PR, the executing agent must verify the actual delivery remote and provider
 owner/repository, along with authorization for that destination.
 
-The JSON includes `selection`, effective `values`, per-field `sources`,
+For direct requests and jobs using `repository`, JSON includes `selection`, effective `values`, per-field `sources`,
 `unspecified` optional fields, and `verification` containing checkout, host,
 HEAD, and checked origin when present. `execution: preview_only` distinguishes
 resolution from running a review. Errors go to stderr and exit with status 2;
-successful validation or preview exits 0.
+successful validation or preview exits 0. Jobs using `repositories` return the
+multi-repository lifecycle shape described above, requiring its explicit fields
+even when the array contains one repository. `resolve_cycle` accepts either job
+selection spelling and always returns the lifecycle shape.
 
 ## Explicit invocation overrides
 

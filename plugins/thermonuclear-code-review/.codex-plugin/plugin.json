@@ -1,7 +1,7 @@
 {
   "name": "thermonuclear-code-review",
-  "version": "0.5.0",
-  "description": "Composable maintainability, integration and scientific reviews with explicit improvement allowances and shared run configuration.",
+  "version": "0.6.0",
+  "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
   "author": {
     "name": "Michelle Gill",
     "url": "https://github.com/mlgill"
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Code Quality Reviews",
     "shortDescription": "Focused reviews and bounded repository improvements.",
-    "longDescription": "Run one review persona directly or combine their findings before selecting improvements. Share one explicit run configuration across hosts, deliver authorized fixes within supplied allowances, and require independent patch review with exact-head checks before merging.",
+    "longDescription": "Run one review persona directly or combine findings in a configured review cycle. Scripts prepare isolated source snapshots and record verified outcomes; skills handle judgment and fixes within shared allowances. Scheduled prompts only identify the configured job. Merges retain independent review and exact-head checks.",
     "developerName": "Michelle Gill",
     "category": "Developer",
     "capabilities": [
@@ -33,7 +33,8 @@
       "Run a thermonuclear structural review of this branch.",
       "Find a simpler design for this pull request.",
       "Review installation and integration failures that the tests could miss.",
-      "Apply repository-improvement using the issue allowance and delivery stage I specify."
+      "Apply repository-improvement using the issue allowance and delivery stage I specify.",
+      "Run the configured repository review cycle with the job and invocation mode I specify."
     ]
   },
   "mcpServers": "./.codex-mcp.json"
