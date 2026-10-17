@@ -71,11 +71,21 @@ explicit nonnegative integer `max_issues`. Optional `max_prs` is a separate
 nonnegative integer ceiling, covering new and existing PRs worked on. Zero is
 valid. These are ceilings, never required finding counts. Omitting `max_prs`
 means no separate numeric PR ceiling was supplied. It never creates a default
-or overrides the issue ceiling. The helper previews these limits; the executing
+or overrides the new-finding issue ceiling. The helper previews these limits; the executing
 agent enforces them when selecting work. For a job selecting several repositories,
 `scope`, `delivery`, `max_issues`, `max_prs`, and `final_review` apply once to the
-whole run. A five-issue allowance permits at most five issues across all selected
-repositories, not five in each. There is no quota to fill. Repository entries
+whole run. A five-issue allowance permits at most five newly discovered underlying fixes
+across all selected repositories, not five in each. Verified external backlog
+issues present in each repository's startup snapshot are tracked separately and
+excluded from `max_issues`. Retain provider issue numbers and origin evidence
+through semantic deduplication; do not infer provenance from IDs, titles or
+authorship. A mixed-origin duplicate of the same startup issue is one existing
+repair; unrelated new causes remain separate and count against the ceiling.
+Post-start arrivals, including this run's filings, are new until a later run
+starts. Legacy candidates without explicit verified references count as new.
+There is no separate total-issue work bound; state this explicitly when reporting
+existing and new repair counts. `max_prs`, when supplied, still limits all PRs
+worked on. `max_issues = 0` disables all implementation, including backlog repairs. There is no quota to fill. Repository entries
 cannot define separate budgets or stopping points.
 
 `final_review` is an optional boolean for an independent review of the resulting
@@ -122,7 +132,7 @@ enabled = false
 ```
 
 This example authorizes opening PRs for human review and supplies one global
-five-issue ceiling. It supplies no separate PR cap, shared persona override,
+five-new-finding ceiling, with verified startup backlog repairs tracked separately. It supplies no separate PR cap, shared persona override,
 final-review setting, or cadence. It does not enable recurring execution.
 
 The reusable `resolve_cycle(config_path, job_id)` function returns:

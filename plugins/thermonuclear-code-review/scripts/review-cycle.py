@@ -404,6 +404,8 @@ class Cycle:
                 'repair': {key: value for key, value in self.receipt['repair'].items() if key != 'start_issues'},
                 'reconciliation': {'status': self.receipt['reconciliation']['status'], 'recorded_repositories': list(self.receipt['reconciliation']['records'])} if 'reconciliation' in self.receipt else None,
                 'selection_frozen': self.receipt['selection_frozen'], 'selected_issues': self.receipt['selected_issues'],
+                'selection_counts': self.selection_counts(self.receipt['selected_issues']),
+                'filed_issue_count': sum(len(record['filed_issues']) for record in self.receipt['records'].values()),
                 'repositories': repositories, 'retained_worktrees': True,
                 'previous_incomplete_cycle': self.receipt['previous_incomplete_cycle']}
 
@@ -454,27 +456,53 @@ class Cycle:
         if self.receipt is not None:
             self.receipt['repair']['owner'] = False
 
+    @staticmethod
+    def selection_counts(issues):
+        existing = sum('existing_issue_numbers' in issue for issue in issues)
+        return {'total': len(issues), 'existing_backlog': existing,
+                'new_findings': len(issues) - existing}
+
     def select(self, request):
         require(not self.receipt['selection_frozen'], 'issue selection already frozen')
         issues = request['issues']
         require(type(issues) is list, 'invalid issue list')
         if self.values['delivery'] == 'review':
             require(not issues, 'review-only cycle cannot select implementation issues')
-        else:
-            require(len(issues) <= self.values['max_issues'], 'global max_issues exceeded')
         seen = set()
+        referenced = set()
         for issue in issues:
-            require(type(issue) is dict and set(issue) == {'id', 'repository', 'summary'}, 'issue requires id, repository, summary only')
-            require(all(type(value) is str and value.strip() for value in issue.values()), 'issue fields must be nonempty strings')
+            required = {'id', 'repository', 'summary'}
+            require(type(issue) is dict and required <= set(issue)
+                    and set(issue) <= required | {'existing_issue_numbers'},
+                    'issue requires id, repository, summary and optional existing_issue_numbers')
+            require(all(type(issue[key]) is str and issue[key].strip() for key in required),
+                    'issue fields must be nonempty strings')
             require(issue['id'] not in seen, 'duplicate global issue ID')
             seen.add(issue['id'])
             repo = self.repository(issue['repository'])
             require(repo['preparation'] == 'ready', 'cannot select issues for unprepared repository')
+            if 'existing_issue_numbers' in issue:
+                numbers = issue['existing_issue_numbers']
+                require(type(numbers) is list and numbers
+                        and all(type(number) is int and number > 0 for number in numbers),
+                        'existing_issue_numbers requires a nonempty list of positive provider issue numbers')
+                require(len(set(numbers)) == len(numbers), 'duplicate existing issue reference')
+                require(set(numbers) <= {item['number'] for item in repo['open_issues']},
+                        'existing issue reference must belong to repository startup snapshot')
+                identities = {(issue['repository'], number) for number in numbers}
+                require(not referenced & identities, 'existing issue reference reused across findings; deduplicate first')
+                referenced.update(identities)
+        counts = self.selection_counts(issues)
+        if self.values['delivery'] != 'review':
+            require(not issues or self.values['max_issues'] > 0,
+                    'repair requires a positive max_issues allowance')
+            require(counts['new_findings'] <= self.values['max_issues'], 'global max_issues exceeded')
         require(not issues or self.receipt['repair']['owner'], 'implementation selection requires authorized repair ownership')
         self.receipt['selected_issues'] = issues
         self.receipt['selection_frozen'] = True
         self.save()
-        return {'status': 'selected', 'count': len(issues), **({'max_issues': self.values['max_issues']} if 'max_issues' in self.values else {})}
+        return {'status': 'selected', 'count': len(issues), 'selection_counts': counts,
+                **({'max_issues': self.values['max_issues']} if 'max_issues' in self.values else {})}
 
     def repository(self, rid):
         require(rid in self.receipt['repositories'], 'unknown repository')
@@ -608,6 +636,7 @@ class Cycle:
                 verified_prs.append(entry)
         require(delivered == {item['id'] for item in outcomes if item['status'] == 'pr-open'}, 'missing PR verification for delivered issue')
         record = {'status': status, 'recorded_at': now(), 'issues': outcomes, 'prs': verified_prs,
+                  'selection_counts': self.selection_counts(issues), 'filed_issue_count': len(filed),
                   'reports': report_hashes, 'issue_backlog': backlog, 'issue_snapshot': source_issues, 'filed_issues': filed, 'pending': retained, 'pending_resolutions': resolutions, 'deferred_findings': deferred_findings}
         if 'reason' in request:
             record['reason'] = request['reason']

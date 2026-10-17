@@ -282,6 +282,8 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(result['status'], 'completed-with-deferrals')
         recorded = json.loads(Path(result['receipt_path']).read_text())['records']['a']
         self.assertEqual(recorded['filed_issues'], [7])
+        self.assertEqual(recorded['filed_issue_count'], 1)
+        self.assertEqual(cycle.summary()['filed_issue_count'], 1)
         self.assertEqual(recorded['prs'][0]['head'], 'b' * 40)
         self.assertEqual(set(recorded['reports']), {'investigator'})
 
@@ -327,6 +329,110 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(artifact.stat().st_mode & 0o777, 0o600)
         self.assertEqual(cycle.state.stat().st_mode & 0o777, 0o700)
         self.assertIn('PRIVATE-SYNTHETIC-CONTENT', artifact.read_text())
+
+    def test_five_existing_backlog_plus_new_and_separate_counts(self):
+        self.resolved['values']['max_issues'] = 1
+        for number in range(1, 6):
+            self.provider.add_issue(number)
+        cycle = self.start()
+        cycle.acquire_repair()
+        existing = [{'id': f'a:existing-{number}', 'repository': 'a',
+                     'summary': 'Validated existing external defect',
+                     'existing_issue_numbers': [number]} for number in range(1, 6)]
+        fresh = {'id': 'a:new', 'repository': 'a', 'summary': 'New underlying defect'}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'global max_issues'):
+            cycle.select({'issues': existing + [fresh, {**fresh, 'id': 'a:second'}]})
+        result = cycle.select({'issues': existing + [fresh]})
+        expected = {'total': 6, 'existing_backlog': 5, 'new_findings': 1}
+        self.assertEqual(result['selection_counts'], expected)
+        self.assertEqual(cycle.summary()['selection_counts'], expected)
+        self.assertEqual(cycle.summary()['filed_issue_count'], 0)
+        self.assertEqual(cycle.receipt['selected_issues'][0]['existing_issue_numbers'], [1])
+        self.record(cycle, status='deferred', reason='Fixture delivery deferred',
+                    issues=[{'id': issue['id'], 'status': 'deferred'} for issue in existing + [fresh]],
+                    issue_backlog=[{'number': n, 'status': 'pending', 'reason': 'Awaiting repair'} for n in range(1, 6)])
+        self.assertEqual(cycle.receipt['records']['a']['selection_counts'], expected)
+        self.assertEqual(cycle.receipt['records']['a']['filed_issue_count'], 0)
+
+    def test_mixed_origin_deduplicated_candidate_is_one_existing_repair(self):
+        self.provider.add_issue(7)
+        self.provider.add_issue(8)
+        cycle = self.start()
+        cycle.acquire_repair()
+        issue = {'id': 'a:mixed', 'repository': 'a',
+                 'summary': 'Existing reports #7/#8 and current persona independently confirm same cause',
+                 'existing_issue_numbers': [7, 8]}
+        cycle.select({'issues': [issue]})
+        self.assertEqual(cycle.summary()['selection_counts'],
+                         {'total': 1, 'existing_backlog': 1, 'new_findings': 0})
+        self.assertEqual(cycle.receipt['selected_issues'], [issue])
+
+    def test_existing_references_validate_repository_snapshot_and_uniqueness(self):
+        self.provider.add_issue(7)
+        cycle = self.start()
+        # Only a had #7 at startup. A matching ID or title is not provenance.
+        cycle.receipt['repositories']['b']['open_issues'] = []
+        cycle.acquire_repair()
+        issue = {'id': 'a:reported-7', 'repository': 'a', 'summary': 'Issue #7'}
+        for fields, message in [
+                ({'existing_issue_numbers': [999]}, 'startup snapshot'),
+                ({'repository': 'b', 'existing_issue_numbers': [7]}, 'startup snapshot'),
+                ({'existing_issue_numbers': [7, 7]}, 'duplicate existing'),
+                ({'existing_issue_numbers': []}, 'nonempty list'),
+                ({'existing_issue_numbers': [True]}, 'positive provider'),
+                ({'existing_issue_numbers': ['7']}, 'positive provider')]:
+            with self.subTest(fields=fields), self.assertRaisesRegex(CYCLE.CycleError, message):
+                cycle.select({'issues': [{**issue, **fields}]})
+        referenced = {**issue, 'existing_issue_numbers': [7]}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'reused across findings'):
+            cycle.select({'issues': [referenced, {**referenced, 'id': 'a:duplicate-cause'}]})
+        cycle.select({'issues': [issue]})
+        self.assertEqual(cycle.summary()['selection_counts']['new_findings'], 1)
+
+    def test_same_provider_number_in_distinct_repositories_is_not_duplicate(self):
+        self.provider.add_issue(7)
+        cycle = self.start()
+        cycle.acquire_repair()
+        cycle.select({'issues': [{'id': f'{rid}:existing', 'repository': rid,
+                                 'summary': 'Distinct repository defect',
+                                 'existing_issue_numbers': [7]} for rid in ('a', 'b')]})
+        self.assertEqual(cycle.summary()['selection_counts'],
+                         {'total': 2, 'existing_backlog': 2, 'new_findings': 0})
+
+    def test_concurrent_arrival_not_exempt_until_next_startup(self):
+        cycle = self.start()
+        self.provider.add_issue(7)
+        cycle.acquire_repair()
+        cycle.refresh_prs({'repository': 'a'})
+        issue = {'id': 'a:arrival', 'repository': 'a', 'summary': 'Concurrent issue',
+                 'existing_issue_numbers': [7]}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'startup snapshot'):
+            cycle.select({'issues': [issue]})
+        cycle.close('incomplete', 'Fixture restart')
+        next_cycle = self.start()
+        next_cycle.acquire_repair()
+        next_cycle.select({'issues': [issue]})
+        self.assertEqual(next_cycle.summary()['selection_counts']['existing_backlog'], 1)
+
+    def test_existing_backlog_preserves_zero_review_and_ownership_gates(self):
+        self.provider.add_issue(7)
+        issue = {'id': 'a:existing', 'repository': 'a', 'summary': 'Existing defect',
+                 'existing_issue_numbers': [7]}
+        cycle = self.start()
+        with self.assertRaisesRegex(CYCLE.CycleError, 'repair ownership'):
+            cycle.select({'issues': [issue]})
+        cycle.close('incomplete', 'Fixture restart')
+        self.resolved['values']['max_issues'] = 0
+        zero = self.start()
+        with self.assertRaisesRegex(CYCLE.CycleError, 'positive max_issues'):
+            zero.acquire_repair()
+        with self.assertRaisesRegex(CYCLE.CycleError, 'positive max_issues'):
+            zero.select({'issues': [issue]})
+        zero.close('incomplete', 'Fixture restart')
+        self.resolved['values']['delivery'] = 'review'
+        review = self.start()
+        with self.assertRaisesRegex(CYCLE.CycleError, 'review-only'):
+            review.select({'issues': [issue]})
 
     def test_global_cap_duplicates_and_selection_freeze(self):
         cycle = self.start()
