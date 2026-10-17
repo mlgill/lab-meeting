@@ -8,10 +8,14 @@ import copy
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import pty
+import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import unittest
 from unittest.mock import patch
 
@@ -90,10 +94,14 @@ class IssueProviderTests(unittest.TestCase):
 
 
 class CycleTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name).resolve()
+    def setUp(self, root=None):
+        if root is None:
+            self.temp = tempfile.TemporaryDirectory()
+            self.addCleanup(self.temp.cleanup)
+            self.root = Path(self.temp.name).resolve()
+        else:
+            self.root = Path(root).resolve()
+            self.root.mkdir(parents=True)
         self.plugin = self.root / 'plugin'
         (self.plugin / 'skills' / PERSONA).mkdir(parents=True)
         (self.plugin / 'skills' / PERSONA / 'SKILL.md').write_text('Review instructions')
@@ -586,6 +594,197 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(resumed.summary()['previous_incomplete_cycle']['status'], 'unreadable')
 
 
+class TransportTests(unittest.TestCase):
+    """Exercise the real main/Cycle contract over an OS PTY, with local providers."""
+
+    def setUp(self):
+        self.fixture = CycleTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+
+    def assert_terminal_restored(self, slave, original):
+        restored = termios.tcgetattr(slave)
+        expected = original[:]
+        # Darwin may set this kernel input-reprocessing bit when ICANON returns.
+        restored[3] &= ~termios.PENDIN
+        expected[3] &= ~termios.PENDIN
+        self.assertEqual(restored, expected)
+
+    def launch(self):
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        read_fd, write_fd = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(master)
+            os.close(read_fd)
+            sys.stdin = os.fdopen(os.dup(slave), encoding='utf-8')
+            sys.stdout = os.fdopen(write_fd, 'w', encoding='utf-8')
+            try:
+                cycle = self.fixture.start()
+                with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv',
+                        ['review-cycle', 'manual', '--config', str(self.fixture.config), '--job', 'weekly']):
+                    result = CYCLE.main()
+            except BaseException:
+                import traceback
+                traceback.print_exc()
+                result = 99
+            sys.stdout.flush()
+            os._exit(result)
+        os.close(write_fd)
+        output = os.fdopen(read_fd, encoding='utf-8')
+        reaped = []
+
+        def cleanup():
+            if not reaped:
+                waited, status = os.waitpid(pid, os.WNOHANG)
+                if not waited:
+                    os.kill(pid, signal.SIGKILL)
+                    waited, status = os.waitpid(pid, 0)
+                reaped.append(status)
+            output.close()
+            os.close(master)
+            os.close(slave)
+        self.addCleanup(cleanup)
+
+        def wait():
+            if not reaped:
+                reaped.append(os.waitpid(pid, 0)[1])
+            self.assert_terminal_restored(slave, original)
+            return os.waitstatus_to_exitcode(reaped[0])
+
+        def receive():
+            line = output.readline()
+            self.assertTrue(line, 'resident exited without an acknowledgment')
+            return json.loads(line)
+
+        ready = receive()
+        # Fail before writing a long line if a regression leaves canonical input on.
+        current = termios.tcgetattr(slave)
+        self.assertFalse(current[3] & (termios.ICANON | termios.ECHO | termios.ECHONL))
+        self.assertEqual(current[3] & termios.ISIG, original[3] & termios.ISIG)
+        return master, pid, ready, receive, wait
+
+    def send(self, master, request, chunks=None):
+        data = (json.dumps(request, ensure_ascii=False) + '\n').encode('utf-8')
+        step = len(data) if chunks is None else chunks
+        for offset in range(0, len(data), step):
+            part = memoryview(data[offset:offset + step])
+            while part:
+                part = part[os.write(master, part):]
+
+    def test_long_record_multibyte_chunks_malformed_recovery_and_finish(self):
+        master, pid, ready, receive, wait = self.launch()
+        run_dir = Path(ready['run_directory'])
+        os.write(master, b'{bad json}\n')
+        self.assertEqual(receive()['status'], 'error')
+        self.send(master, {'op': 'select', 'issues': []})
+        self.assertEqual(receive()['status'], 'selected')
+        report = run_dir / 'full-report.md'
+        report.write_text('Full fixture report\n' + 'evidence 漢🙂' * 2000)
+        reason = 'Verified fixture disproof 漢🙂 ' * 600
+        for rid in ('a', 'b'):
+            request = {'op': 'record', 'repository': rid, 'status': 'no-op', 'reviewed_head': SHA,
+                       'reports': {PERSONA: str(report)}, 'issues': [], 'prs': [], 'pending': [],
+                       'pending_resolutions': [], 'deferred_findings': [], 'issue_backlog': [],
+                       'filed_issues': [], 'reason': reason}
+            self.assertGreater(len(json.dumps(request).encode()), 4096)
+            self.send(master, request, chunks=None if rid == 'a' else 7)
+            self.assertEqual(receive()['status'], 'recorded')
+            receipt = json.loads(Path(ready['receipt_path']).read_text())
+            self.assertEqual(receipt['records'][rid]['reason'], reason)
+        self.send(master, {'op': 'finish'})
+        self.assertEqual(receive()['status'], 'completed')
+        self.assertEqual(wait(), 0)
+        receipt = json.loads(Path(ready['receipt_path']).read_text())
+        self.assertEqual(receipt['status'], 'completed')
+        self.assertEqual(report.read_text(), 'Full fixture report\n' + 'evidence 漢🙂' * 2000)
+
+    def test_interrupted_partial_finish_and_abort_restore_terminal_and_lock(self):
+        for ending in ('abort', signal.SIGINT, signal.SIGTERM):
+            with self.subTest(ending=ending):
+                master, pid, ready, receive, wait = self.launch()
+                if ending == 'abort':
+                    self.send(master, {'op': 'abort'})
+                    self.assertEqual(receive()['status'], 'incomplete')
+                    self.assertEqual(wait(), 1)
+                else:
+                    self.send(master, {'op': 'select', 'issues': []})
+                    self.assertEqual(receive()['status'], 'selected')
+                    report = Path(ready['run_directory']) / 'review.md'
+                    report.write_text('Complete fixture review')
+                    for rid in ('a', 'b'):
+                        self.send(master, {'op': 'record', 'repository': rid, 'status': 'no-op',
+                                  'reviewed_head': SHA, 'reports': {PERSONA: str(report)},
+                                  'issues': [], 'prs': [], 'pending': [], 'pending_resolutions': [],
+                                  'deferred_findings': [], 'issue_backlog': [], 'filed_issues': []})
+                        self.assertEqual(receive()['status'], 'recorded')
+                    os.write(master, b'{"op":"finish"}')
+                    os.kill(pid, ending)
+                    self.assertEqual(receive()['status'], 'error')
+                    self.assertEqual(wait(), 2)
+                receipt = json.loads(Path(ready['receipt_path']).read_text())
+                self.assertEqual(receipt['status'], 'incomplete')
+                self.assertFalse(list((self.fixture.root / 'state').glob('ledger-*.json')))
+                replacement = self.fixture.start()
+                replacement.close('incomplete', 'lock verified released')
+
+    def test_pipe_eof_and_unterminated_finish_fail_closed(self):
+        for data, expected in (('', 1), ('{"op":"finish"}', 2), ('{"op":', 2)):
+            with self.subTest(data=data):
+                cycle = self.fixture.start()
+                self.fixture.select(cycle)
+                for rid in ('a', 'b'):
+                    self.fixture.record(cycle, rid)
+                output = io.StringIO()
+                read_fd, write_fd = os.pipe()
+                os.write(write_fd, data.encode())
+                os.close(write_fd)
+                input_stream = os.fdopen(read_fd, encoding='utf-8')
+                self.addCleanup(input_stream.close)
+                with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv',
+                        ['review-cycle', 'manual', '--config', str(self.fixture.config), '--job', 'weekly']), \
+                        patch.object(sys, 'stdin', input_stream), patch.object(sys, 'stdout', output), \
+                        patch.object(CYCLE.termios, 'tcgetattr') as terminal:
+                    self.assertEqual(CYCLE.main(), expected)
+                terminal.assert_not_called()
+                self.assertEqual(json.loads((cycle.run_dir / 'receipt.json').read_text())['status'], 'incomplete')
+                self.assertFalse(cycle.ledger_path.exists())
+
+    def test_pipe_newline_finish_and_tty_setup_failure(self):
+        cycle = self.fixture.start()
+        self.fixture.select(cycle)
+        for rid in ('a', 'b'):
+            self.fixture.record(cycle, rid)
+        with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv',
+                ['review-cycle', 'manual', '--config', str(self.fixture.config), '--job', 'weekly']), \
+                patch.object(sys, 'stdin', io.StringIO('{"op":"finish"}\n')), patch.object(sys, 'stdout', io.StringIO()):
+            self.assertEqual(CYCLE.main(), 0)
+        cycle = self.fixture.start()
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        original = termios.tcgetattr(slave)
+        real_setattr = termios.tcsetattr
+        calls = []
+
+        def fail_setup(fd, when, settings):
+            calls.append(settings)
+            real_setattr(fd, when, settings)
+            if len(calls) == 1:
+                raise termios.error('fixture setup failure after applying attributes')
+
+        with os.fdopen(os.dup(slave), encoding='utf-8') as input_stream, \
+                patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv',
+                ['review-cycle', 'manual', '--config', str(self.fixture.config), '--job', 'weekly']), \
+                patch.object(sys, 'stdin', input_stream), patch.object(sys, 'stdout', io.StringIO()) as output, \
+                patch.object(CYCLE.termios, 'tcsetattr', side_effect=fail_setup):
+            self.assertEqual(CYCLE.main(), 2)
+        self.assert_terminal_restored(slave, original)
+        self.assertEqual(json.loads(output.getvalue())['status'], 'error')
+        self.assertIsNone(cycle.lock)
+
+
 class RealGitTests(unittest.TestCase):
     def test_remote_refresh_preserves_dirty_source_and_fetch_head(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -630,4 +829,17 @@ class RealGitTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    if len(sys.argv) == 4 and sys.argv[1] == '--resident-fixture':
+        # Host-transport acceptance can run an installed runner with isolated
+        # fixtures. Keep evidence at the explicitly supplied new directory.
+        spec = importlib.util.spec_from_file_location('installed_review_cycle', sys.argv[2])
+        CYCLE = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(CYCLE)
+        fixture = CycleTests()
+        fixture.setUp(root=sys.argv[3])
+        cycle = fixture.start()
+        with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv',
+                ['review-cycle', 'manual', '--config', str(fixture.config), '--job', 'weekly']):
+            sys.exit(CYCLE.main())
+    else:
+        unittest.main()

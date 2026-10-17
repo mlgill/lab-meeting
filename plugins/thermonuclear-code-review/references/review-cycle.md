@@ -12,13 +12,15 @@ Use `scheduled` only on a scheduler-fired turn with that job explicitly enabled.
 
 With Codex terminal tools, start `exec_command` with `tty: true` and retain its returned session ID. Use `write_stdin` to collect the initial response and send each newline-terminated JSON request. A short output-yield interval is not an execution timeout. A client that cannot maintain interactive stdin cannot run this resident workflow; report that capability gap rather than substituting disconnected invocations. Direct reviewer skills remain usable independently.
 
+Before its initial response, the launcher switches terminal stdin to noncanonical, non-echoing machine input so long JSON records bypass terminal keyboard-editing limits. It preserves terminal signal handling and restores the original settings on normal exit, abort, EOF, setup failure or interruption. Terminal setup failure ends the run with an error; it never falls back to a size-limited input mode. Pipe stdin receives no terminal changes.
+
 The launcher verifies all local machine, checkout and fetch/push identities before any network access. It resolves each remote's advertised default branch and exact commit, fetches into a unique run ref, obtains open PRs and open issue descriptions/comments, and prepares a detached worktree only when review is needed. It preserves the source branch, index, tracked edits and untracked files. Checkout hooks and recursive submodule setup are disabled for preparation. Repository installation and tests remain deliberate agent actions under that repository's instructions.
 
 The private state directory cannot overlap a configured source checkout. One OS lock prevents overlapping cycles using that directory. Instruction/configuration snapshots and hashes make the receipt reproducible. Completed baselines compare source, configured review policy, plugin revision, PR identities and issue content; failed or interrupted runs cannot establish a clean baseline. Deferred work remains eligible. PRs awaiting human review do not force repeated review while unchanged.
 
 ## Resident protocol
 
-Send one JSON object per stdin line and inspect each reply. The operation key is `op`.
+Send one JSON object per stdin line and inspect each reply. Requests may span multiple writes, including UTF-8 character boundaries, but each complete request must end with a newline. An unterminated tail at EOF is rejected before dispatch, even if it contains valid JSON; EOF or interruption leaves the run incomplete. Preserve full report artifacts and wait for the record and finish acknowledgments before reporting success. The operation key is `op`.
 
 | Operation | Purpose |
 | --- | --- |
