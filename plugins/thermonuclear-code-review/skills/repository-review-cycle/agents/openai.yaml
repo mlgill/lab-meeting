@@ -1,0 +1,4 @@
+interface:
+  display_name: "Repository Review Cycle"
+  short_description: "Run a configured review job with a scripted lifecycle."
+  default_prompt: "Use $repository-review-cycle to run the named job with the configuration and invocation mode I specify."

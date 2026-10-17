@@ -2,6 +2,8 @@
 
 Use one Markdown record for a combined review or improvement pass. A direct review-only response can remain its record. Store output in the task's artifact location; this is evidence, not another configuration source. Link existing persona reports rather than copying their complete prose or changing their report schemas.
 
+For a scripted [review cycle](../skills/repository-review-cycle/SKILL.md), the launcher receipt owns configuration, snapshot, selection and delivery bookkeeping. Link that receipt and persona reports from any human summary instead of maintaining a second copy of those fields. The Markdown reports still contain the source evidence and judgment that a mechanical receipt cannot establish.
+
 Record only what the run uses:
 
 - **Run:** repository and starting SHA/dirty-patch identity, scope and exclusions, requested personas, delivery authority, resolved settings/overrides and source configuration path when used. Keep the helper's JSON preview as an artifact or link; no credentials.
