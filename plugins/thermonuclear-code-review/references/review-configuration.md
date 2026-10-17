@@ -1,0 +1,161 @@
+# Repository review configuration
+
+`scripts/review-run.py` validates one explicitly selected TOML file and prints a
+resolved run as JSON. It does not invoke reviewers, change repositories, contact
+remotes, open or merge PRs, or register schedules. Both hosts use this same helper.
+
+Use `uv run --no-project /absolute/plugin/path/scripts/review-run.py ...`.
+The PEP 723 script needs Python 3.11+ and no external Python dependencies. Resolve
+also needs Git. Paths below are examples, not automatically discovered locations.
+
+## One configuration source
+
+The recommended machine-local file is
+`~/.config/mlgill-agent-plugins/repository-review.toml`. Always pass `--config`;
+the helper never searches the home directory, current repository, environment,
+or other files for settings. An alternate explicit file replaces this selection;
+it is never layered over it. Do not put credentials in this file.
+
+```toml
+schema_version = 1
+machine = "your-machine-name"
+
+[repositories.example]
+path = "/absolute/path/to/checkout"
+remote = "https://github.com/owner/repository.git"
+personas = ["thermonuclear-code-review", "testing-integration-review"]
+exclude = ["vendor/"]
+
+[jobs.inspect-package]
+repository = "example"
+scope = "package entry points and integration tests"
+delivery = "review"
+
+[jobs.inspect-package.schedule]
+enabled = false
+```
+
+The example contains no fix budget. Repository entries without any jobs are
+valid. Replace the machine value with the exact result of `platform.node()` on
+the execution machine, and use existing durable checkouts. The helper never
+creates, clones, discovers substitutes for, or updates a checkout.
+
+### Schema version 1
+
+Unknown keys are rejected at every level, including unused repositories/jobs.
+Strings must be nonempty. Arrays cannot contain duplicate values. Booleans do
+not count as integer budgets.
+
+| Location | Fields |
+| --- | --- |
+| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string and `jobs` table. |
+| `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string and `exclude` string array (may be empty). |
+| `jobs.ID` | Required `repository` ID, `scope` string, `delivery`. Optional `personas`, `max_issues`, `max_prs`, `final_review`, `schedule`. Each job selects one repository. |
+| `jobs.ID.schedule` | Required `enabled = false`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
+
+Named jobs require root `machine` and their repository's `remote`, even for
+review-only jobs. A configured repository selected directly with `--repo` may
+omit these identity checks; their absence is visible in the output. No named
+job may use an unbound machine or remote.
+
+Supported personas are `thermonuclear-code-review`, `research-code-review`,
+`scientific-validity-review`, and `testing-integration-review`. The helper
+validates these names; it does not decide whether a persona is appropriate or
+scientifically calibrated. Jobs inherit the repository's personas unless an
+explicit job list replaces them. The list is never automatically expanded.
+
+Delivery values express the authorized stopping point: `review` (findings only),
+`fix` (local changes), `commit`, `pr`, or `merge`. A non-review run requires an
+explicit nonnegative integer `max_issues`. Optional `max_prs` is a separate
+nonnegative integer ceiling, covering new and existing PRs worked on. Zero is
+valid. These are ceilings, never required finding counts. Omitting `max_prs`
+means no separate numeric PR ceiling was supplied. It never creates a default
+or overrides the issue ceiling. The helper previews these limits; the executing
+agent enforces them when selecting work.
+
+`final_review` is an optional boolean for an independent review of the resulting
+patch. `merge` delivery requires an explicitly supplied `true`; omission or
+`false` is an error. Other delivery modes leave it unspecified when absent.
+Repository-specific checks and the user's approval requirements still apply;
+successful configuration resolution is not permission to merge.
+
+`scope` and `exclude` are instructions to the reviewer; the helper does not
+interpret patterns or filter files. Keep exclusion meaning unambiguous in the
+scope and follow existing repository instructions.
+
+Schedule metadata is a disabled planning record only. `enabled = true` is
+rejected. Cadence text is not parsed as a scheduler expression, no schedule is
+registered or synchronized, and resolving such a job is only a manual preview.
+Later scheduling requires an explicit implementation and separate activation.
+
+## Validate and preview
+
+```sh
+uv run --no-project /absolute/plugin/path/scripts/review-run.py validate \
+  --config ~/.config/mlgill-agent-plugins/repository-review.toml
+
+uv run --no-project /absolute/plugin/path/scripts/review-run.py resolve \
+  --config ~/.config/mlgill-agent-plugins/repository-review.toml \
+  --job inspect-package
+```
+
+`validate` checks all schema entries and references, without reading checkouts.
+Its output says `valid_schema` and `checkout_verified: false`. `resolve` first
+validates the complete file, then checks only the selected checkout. The path
+must be an existing Git checkout root with a valid HEAD. Symlinks are resolved
+for the root comparison. If configured, the machine must match `platform.node()`
+exactly and origin must expose exactly the configured URL via
+`git remote get-url --all origin`. URL rewriting in Git therefore applies;
+SSH and HTTPS spellings are not treated as equivalent. These are local checks,
+not proof of remote accessibility or up-to-date branches. Origin verification
+covers fetch URLs only; separate push URLs can exist. Before pushing or opening
+a PR, the executing agent must verify the actual delivery remote and provider
+owner/repository, along with authorization for that destination.
+
+The JSON includes `selection`, effective `values`, per-field `sources`,
+`unspecified` optional fields, and `verification` containing checkout, host,
+HEAD, and checked origin when present. `execution: preview_only` distinguishes
+resolution from running a review. Errors go to stderr and exit with status 2;
+successful validation or preview exits 0.
+
+## Explicit invocation overrides
+
+Select a repository without a named job by supplying both scope and delivery:
+
+```sh
+uv run --no-project /absolute/plugin/path/scripts/review-run.py resolve \
+  --config ~/.config/mlgill-agent-plugins/repository-review.toml \
+  --repo example --scope 'selected parser and its callers' --delivery review
+```
+
+For a job or repository selection, `--persona NAME` (repeatable), `--scope`,
+`--delivery`, `--max-issues`, `--max-prs`, and `--final-review` /
+`--no-final-review` replace just those values for the current invocation. A
+persona override replaces the whole list. Every override is shown with its CLI
+source and never edits the file. Supply only overrides authorized by the user;
+the helper cannot authenticate an instruction. A saved invalid job cannot be
+repaired by an override: correct the central file first. Configured paths,
+machine bindings, and remotes cannot be overridden by CLI flags.
+
+## Fully explicit direct requests
+
+No configuration file is needed for a standalone invocation:
+
+```sh
+uv run --no-project /absolute/plugin/path/scripts/review-run.py resolve \
+  --path /absolute/path/to/checkout \
+  --persona scientific-validity-review \
+  --scope 'independence assumptions in the statistical analysis' \
+  --delivery review
+```
+
+Direct fixing uses `--delivery fix` (or the requested later stopping point) and
+`--max-issues` with the user's chosen allowance. Optional `--max-prs` uses the
+user's separate allowance. Direct invocations may also supply `--machine` and
+`--remote` to verify identity. No example allowance is built in.
+
+The helper is optional for a fully explicit direct request, including review
+of a source snapshot without Git metadata. Such reviews apply the persona
+instructions directly and record the requested scope and delivery. The helper's
+Git-root requirement does not restrict the persona itself or require a
+coordinator. Source-only reviews must not claim the helper verified a checkout.
