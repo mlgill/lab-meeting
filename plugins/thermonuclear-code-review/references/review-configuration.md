@@ -299,7 +299,9 @@ An issue-only intake uses `delivery = "review"`, explicit `max_issues = 0` and
 filings if explicitly chosen. These values are ceilings across the invocation,
 never defaults or required output counts. Clear reproducible defects can receive
 an independently reviewed PR; larger/uncertain findings remain issues. Intake
-never authorizes a merge, deployment, live replay, release or issue closure.
+never authorizes a merge, deployment, live replay or release. Provider issue
+closure is limited to verified fully redundant issues in the explicit post-repair
+reconciliation pass; discovery/backlog dispositions alone cannot close an issue.
 
 An embedded intake job can keep `schedule.enabled = false` because its existing
 source scheduler invokes the skill within an authorized source turn. This does

@@ -129,6 +129,8 @@ class CycleTests(unittest.TestCase):
         return cycle
 
     def select(self, cycle, issues=None):
+        if issues and cycle.values['delivery'] == 'pr' and cycle.receipt['repair']['permission'] == 'not-requested':
+            cycle.acquire_repair()
         cycle.select({'issues': [] if issues is None else issues})
 
     def record(self, cycle, rid='a', status='no-op', issues=None, prs=None, **extra):
@@ -139,6 +141,16 @@ class CycleTests(unittest.TestCase):
                    'pending': [], 'pending_resolutions': [], 'deferred_findings': [], 'issue_backlog': [], 'filed_issues': []}
         request.update(extra)
         return cycle.record(request)
+
+    def reconcile_deferred(self, cycle):
+        if not cycle.receipt['selected_issues'] or 'reconciliation' in cycle.receipt:
+            return
+        CYCLE.reconciliation.snapshot(cycle)
+        report = cycle.run_dir / 'reconciliation.md'
+        report.write_text('Fixture final pass; changed issues retained for future work')
+        for rid, frozen in cycle.receipt['reconciliation']['repositories'].items():
+            CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(report),
+                'decisions': [{'number': issue['number'], 'status': 'deferred', 'reason': 'Fixture scope; leave future work', 'write_status': 'not-attempted'} for issue in frozen['issues']]})
 
     def complete_clean(self, cycle):
         self.select(cycle)
@@ -242,9 +254,9 @@ class CycleTests(unittest.TestCase):
             self.start('intake', 'a')
         self.resolved['values']['final_review'] = True
         cycle = self.start('intake', 'a')
-        with self.assertRaises(CYCLE.Busy):
-            self.start('intake', 'b')
-        self.assertEqual(self.provider.prepared, ['a'])
+        concurrent = self.start('intake', 'b')
+        self.assertEqual(self.provider.prepared, ['a', 'b'])
+        self.assertIsNone(concurrent.summary()['previous_incomplete_cycle'])
         self.assertEqual(set(cycle.receipt['repositories']), {'a'})
         self.assertEqual(cycle.summary()['repositories'][0]['required_reports'], ['investigator'])
 
@@ -265,8 +277,9 @@ class CycleTests(unittest.TestCase):
                     filed_issues=[7], issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Synthetic patch regression proves coverage', 'pr_number': 1}],
                     prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': [issue['id']],
                           'final_review': {'head': 'b' * 40, 'approved': True, 'report': str(review)}}])
+        self.reconcile_deferred(cycle)
         result = cycle.finish()
-        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['status'], 'completed-with-deferrals')
         recorded = json.loads(Path(result['receipt_path']).read_text())['records']['a']
         self.assertEqual(recorded['filed_issues'], [7])
         self.assertEqual(recorded['prs'][0]['head'], 'b' * 40)
@@ -300,6 +313,7 @@ class CycleTests(unittest.TestCase):
         cycle = self.start('intake', 'a')
         self.select(cycle)
         self.record(cycle, filed_issues=[])
+        self.reconcile_deferred(cycle)
         cycle.finish()
         self.assertEqual(json.loads(cycle.ledger_path.read_text())['repositories']['b'], prior)
 
@@ -327,8 +341,8 @@ class CycleTests(unittest.TestCase):
 
     def test_lock_eof_and_baseline_not_advanced(self):
         cycle = self.start()
-        with self.assertRaises(CYCLE.Busy):
-            self.start()
+        concurrent = self.start()
+        self.assertIsNone(concurrent.summary()['previous_incomplete_cycle'])
         self.assertFalse(cycle.ledger_path.exists())
         with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv', ['review-cycle', 'manual', '--config', str(self.config), '--job', 'weekly']), patch.object(sys, 'stdin', io.StringIO('')), patch.object(sys, 'stdout', io.StringIO()):
             self.assertEqual(CYCLE.main(), 1)
@@ -407,6 +421,7 @@ class CycleTests(unittest.TestCase):
         pr['expected_head'] = 'b' * 40
         self.record(cycle, status='pr-open', issues=outcomes, prs=[pr])
         self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
         cycle.finish()
         ledger = json.loads(cycle.ledger_path.read_text())
         self.assertEqual(ledger['repositories']['a']['pending'], [])
@@ -425,6 +440,7 @@ class CycleTests(unittest.TestCase):
         self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}],
                     prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}])
         self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
         self.provider.prs[0]['head'] = 'c' * 40
         with self.assertRaisesRegex(CYCLE.CycleError, 'changed after recording'):
             cycle.finish()
@@ -435,6 +451,7 @@ class CycleTests(unittest.TestCase):
         self.select(cycle, [{'id': 'later', 'repository': 'a', 'summary': 'needs work'}])
         self.record(cycle, status='deferred', reason='unable to fix now', issues=[{'id': 'later', 'status': 'deferred'}])
         self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
         cycle.finish()
         second = self.start()
         self.select(second)
@@ -462,6 +479,7 @@ class CycleTests(unittest.TestCase):
         self.record(cycle, 'a', status='deferred', reason='No implementation allowance',
                     deferred_findings=[{'id': 'backlog', 'summary': 'Worthwhile bug outside allowance'}])
         self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
         cycle.finish()
         second = self.start()
         self.assertEqual(second.receipt['repositories']['a']['prior_pending'][0]['id'], 'backlog')
@@ -531,6 +549,7 @@ class CycleTests(unittest.TestCase):
         self.select(cycle, [{'id': 'false-alarm', 'repository': 'a', 'summary': 'suspected bug'}])
         self.record(cycle, issues=[{'id': 'false-alarm', 'status': 'not-actionable', 'reason': 'Regression fixture disproves claim'}])
         self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
         self.assertEqual(cycle.finish()['status'], 'completed')
         self.assertEqual(json.loads(cycle.ledger_path.read_text())['repositories']['a']['pending'], [])
 
@@ -539,6 +558,7 @@ class CycleTests(unittest.TestCase):
         self.select(cycle)
         self.record(cycle, status='deferred', reason='allowance', deferred_findings=[{'id': 'old', 'summary': 'older bug'}])
         self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
         cycle.finish()
         second = self.start()
         self.select(second)
@@ -564,6 +584,7 @@ class CycleTests(unittest.TestCase):
         def snapshot(remote):
             calls.append(remote)
             return original(remote)
+        self.reconcile_deferred(cycle)
         with patch.object(self.provider, 'open_prs', side_effect=snapshot):
             cycle.finish()
         self.assertEqual(calls.count('https://github.com/owner/a.git'), 1)
