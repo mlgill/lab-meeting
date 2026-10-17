@@ -2,7 +2,7 @@
 
 Use `codebase-memory-mcp` to find structural evidence that is expensive to recover file by file. The graph is a discovery aid; exact source, tests, and repository instructions remain authoritative.
 
-The plugin launches the version pinned in [`.mcp.json`](../.mcp.json) through `uvx` with the read-only `analysis` tool profile. It deliberately does not install the project's global settings, hooks, skills, or reviewer agents.
+Both host configs use the [shared launcher](../scripts/code-graph.py), which pins the package and starts it through `uvx` with the read-only `analysis` tool profile. The launcher keeps daemon coordination under a private persistent runtime parent. See [runtime and migration](graph-runtime.md) for prerequisites and the one-time transition from older sessions. It deliberately does not install the project's global settings, hooks, skills, or reviewer agents.
 
 ## Start and index
 
@@ -11,10 +11,10 @@ The installed plugin starts the MCP server automatically when Codex or Claude Co
 At the start of every review, whatever status the session reported for the server at startup:
 
 1. Call `list_projects`, then `index_status` for the project matching the exact repository root. A `pending` server status means the server is still starting; the call itself resolves it. Do not skip the check because the server is listed as `pending`.
-2. If the repository is missing or materially stale, build or refresh only its local graph cache. Replace `<pinned-version>` with the version pinned in `.mcp.json` so the index matches the server:
+2. If the repository is missing or materially stale, build or refresh only its local graph cache. Use the absolute path to this installed plugin's launcher so CLI and MCP share the pin and runtime:
 
    ```bash
-   uvx --from codebase-memory-mcp==<pinned-version> codebase-memory-mcp cli index_repository --repo-path <absolute-repository-root>
+   python3 <absolute-plugin-root>/scripts/code-graph.py cli index_repository --repo-path <absolute-repository-root>
    ```
 
 3. Recheck `index_status` before relying on the graph.

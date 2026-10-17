@@ -36,16 +36,16 @@ then:
 2. checks out a `feature/...` branch from `main`;
 3. commits the `change` that introduces the seeded problem;
 4. indexes the fixture with
-   `uvx --from codebase-memory-mcp==<version> codebase-memory-mcp cli index_repository --repo-path <repo root>`,
-   reading `<version>` from the plugin's `.mcp.json` (the runner executes
-   each script in place, so `.mcp.json` is two directories above it). If
-   `uvx` is missing, no version is found, or indexing fails, the script
+   `python3 <absolute-plugin-root>/scripts/code-graph.py cli index_repository --repo-path <repo root>`,
+   through the shared `index-fixture.sh` helper. The launcher owns the single
+   package pin and persistent runtime policy used by both host frontends. If
+   Python, `uvx`, or a safe runtime is unavailable, or indexing fails, the script
    prints a warning to stderr and still exits 0, and the review runs with
    the graph unavailable. The runner discards a successful scaffold's
    stderr, so these warnings show only when you run a script by hand.
 
 The runner gives each scaffold the run's temporary `HOME`, so the index
-lands in that run's codebase-memory cache and `uvx` downloads the server
+and runtime are isolated under that home, and `uvx` downloads the server
 binary there (network required; about 6 to 12 s per case on the first
 run's machine, inside the 120-second scaffold limit).
 
@@ -171,17 +171,19 @@ mount or unset the pointer. Dropping `Bash` from `--allow-tools` lets the
 cases run, but the agent then cannot run `git` and reviews the working tree
 by reading files, so the comparison-resolution behavior is not exercised.
 
-### Known host condition: another codebase-memory-mcp session is open
+### Runtime isolation and existing sessions
 
-codebase-memory-mcp 0.10.8 runs one daemon per user account. When another
-session (for example, an open Claude Code or Codex window with this plugin)
-has started it against `~/.cache/codebase-memory-mcp`, a process that asks
-for a different cache directory refuses to start ("the active account daemon
-uses a different cache directory"). Scaffold indexing runs under the run's
-temporary `HOME`, so it hits this refusal, warns, and leaves the fixture
-unindexed; the run's MCP server, under the same temporary `HOME`, is
-expected to hit it as well. Close other codebase-memory-mcp sessions before
-a full-suite run.
+Version 0.4.1 routes fixture indexing and both host frontends through the same
+launcher. Its runtime parent is `HOME/.local/state/cbm`; an eval with its own
+HOME uses its own runtime and ordinary cache location. Do not point independent
+runtimes at the same graph cache. Long temporary home paths can exceed the
+Unix socket limit; the launcher refuses them rather than falling back to `/tmp`.
+Keep a fixture home canonical, owned, and short enough for its socket.
+
+Older plugin sessions used a shared temporary runtime and could refuse a
+different cache or lose coordination markers to system cleanup. Migrating live
+sessions is a separate operation: follow [runtime and migration](../references/graph-runtime.md).
+Scaffolds never stop another session, delete its markers or bypass its locks.
 
 ### Index cache growth
 
@@ -191,11 +193,11 @@ The project name is the absolute repository path with `/` replaced by `-`
 project, even for the same case. Under `claude plugin eval` the cache sits
 in the run's temporary home and is removed with it, unless you pass
 `--keep-temp`. Running a `scaffold.sh` by hand indexes into your own
-`~/.cache/codebase-memory-mcp`; list and remove those projects with the following commands, reading `<pinned-version>` from `.mcp.json`:
+`~/.cache/codebase-memory-mcp`; list and remove only your disposable fixture projects with the installed plugin's shared launcher:
 
 ```bash
-uvx --from codebase-memory-mcp==<pinned-version> codebase-memory-mcp cli --json list_projects
-uvx --from codebase-memory-mcp==<pinned-version> codebase-memory-mcp cli delete_project --project <name>
+python3 <absolute-plugin-root>/scripts/code-graph.py cli --json list_projects
+python3 <absolute-plugin-root>/scripts/code-graph.py cli delete_project --project <name>
 ```
 
 ## First run
