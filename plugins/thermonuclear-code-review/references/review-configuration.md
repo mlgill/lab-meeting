@@ -244,7 +244,7 @@ reasoning_effort = "medium"
 
 Replace example model IDs with exact IDs supported by the execution host. Root
 `model_policy` accepts only `roles`; repository and job policies accept `roles`
-and `personas`. Role names are `reviewer`, `implementer`, and `organizer`; an
+and `personas`. Role names are `reviewer`, `implementer`, `organizer`, and `investigator`; an
 independent final reviewer uses `reviewer`. Persona names are the four supported
 review personas. Assignments accept only `model` and `reasoning_effort`; either
 field may inherit separately. Empty policies/tables are errors. Model IDs must
@@ -276,7 +276,38 @@ requires the task's rationale and an explicit override, not a changed default.
 An optional job/run `max_filed_issues` is a nonnegative integer filing ceiling,
 separate from the `max_issues` implementation allowance. `--max-filed-issues`
 overrides it for a preview. It has no default. The executing agent enforces the
-filing ceiling and verifies any issue writes independently; the current launcher
-records deferred findings and does not verify GitHub issue state. For an
+filing ceiling before publication and verifies authored issue content and exact
+provider readback. The resident launcher reads issue snapshots and verifies
+reported new issue numbers against refreshed provider state and the shared filing
+ceiling; it does not write issues or judge semantic duplicates or content safety. For an
 issue-first review, explicitly select `delivery = "review"`, `max_issues = 0`
 and the requested `max_filed_issues`; do not implement findings in that pass.
+
+## Operational intake jobs (0.7.0)
+
+[Operational defect intake](../skills/operational-issue-intake/SKILL.md) reuses
+explicit job routing, scope, allowances and model policy, then uses the same
+resident cycle in targeted `intake` mode. It does not start a whole-repository audit. Its caller supplies the intake job ID and sanitized
+symptom. Multiple repository IDs are possible owner routes, not a mandate to
+review every repository or persona. Configure a complete `investigator` role
+(model and reasoning_effort), plus implementer and reviewer roles for any repair.
+There are no role defaults.
+
+An issue-only intake uses `delivery = "review"`, explicit `max_issues = 0` and
+`max_filed_issues`. A hybrid intake uses `delivery = "pr"` and explicit positive
+`max_issues` and `max_filed_issues`; e.g. a one-defect repair allowance and three
+filings if explicitly chosen. These values are ceilings across the invocation,
+never defaults or required output counts. Clear reproducible defects can receive
+an independently reviewed PR; larger/uncertain findings remain issues. Intake
+never authorizes a merge, deployment, live replay, release or issue closure.
+
+An embedded intake job can keep `schedule.enabled = false` because its existing
+source scheduler invokes the skill within an authorized source turn. This does
+not activate a second schedule. `selection = "all"` and
+`refresh = "remote-default"` supply explicit routing resolution for a
+multi-repository job; preliminary routing uses `review-run.py resolve`, followed by
+`review-cycle.py intake --repository OWNER_ID`. The selected repository must
+belong to the job, which retains a single shared allowance. Intake requires
+explicit `max_filed_issues`, investigator assignment, and, for PR delivery,
+`final_review = true` plus reviewer/implementer assignments. A disabled intake
+job is embedded authorization, not a newly activated schedule.

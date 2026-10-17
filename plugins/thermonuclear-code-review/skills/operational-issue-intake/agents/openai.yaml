@@ -1,0 +1,4 @@
+interface:
+  display_name: "Operational Defect Intake"
+  short_description: "Investigate defects, deduplicate issues and prepare bounded repair PRs."
+  default_prompt: "Use $operational-issue-intake with the explicitly configured intake job and source evidence."

@@ -175,6 +175,9 @@ reasoning_effort = "medium"
 [model_policy.roles.implementer]
 model = "implementation-model"
 reasoning_effort = "medium"
+[model_policy.roles.investigator]
+model = "investigator-model"
+reasoning_effort = "medium"
 [repositories.example.model_policy.roles.reviewer]
 model = "repo-model"
 [repositories.example.model_policy.personas.thermonuclear-code-review]
@@ -192,6 +195,7 @@ reasoning_effort = "medium"
         self.assertTrue(assignment["sources"]["reasoning_effort"].endswith("personas.thermonuclear-code-review.reasoning_effort"))
         self.assertEqual(second["personas"]["research-code-review"]["values"]["model"], "review-model")
         self.assertEqual(first["roles"]["implementer"]["values"]["model"], "implementation-model")
+        self.assertEqual(first["roles"]["investigator"]["values"], {"model": "investigator-model", "reasoning_effort": "medium"})
         override = {"roles": {"reviewer": {"reasoning_effort": "low"}},
                     "personas": {PERSONA: {"model": "task-model"}}}
         output = REVIEW_RUN.resolve_cycle(self.config, "inspect", model_policy=override)

@@ -1,6 +1,6 @@
 {
   "name": "thermonuclear-code-review",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
   "author": {
     "name": "Michelle Gill",
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Code Quality Reviews",
     "shortDescription": "Focused reviews and bounded repository improvements.",
-    "longDescription": "Run one review persona directly or combine findings in a configured review cycle. Scripts prepare isolated source snapshots and record verified outcomes; skills handle judgment and fixes within shared allowances. Scheduled prompts only identify the configured job. Merges retain independent review and exact-head checks.",
+    "longDescription": "Run a review persona, investigate an operational defect, or combine findings and existing issues in a configured review cycle. Scripts prepare isolated source snapshots and record verified outcomes; skills handle judgment and fixes within shared allowances. Scheduled prompts only identify the configured job. Merges retain independent review and exact-head checks.",
     "developerName": "Michelle Gill",
     "category": "Developer",
     "capabilities": [
