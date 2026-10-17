@@ -1,7 +1,7 @@
 {
   "name": "thermonuclear-code-review",
-  "version": "0.4.1",
-  "description": "Focused maintainability, integration and scientific-validity reviews with bounded, independently reviewed repository improvements.",
+  "version": "0.5.0",
+  "description": "Composable maintainability, integration and scientific reviews with explicit improvement allowances and shared run configuration.",
   "author": {
     "name": "Michelle Gill",
     "url": "https://github.com/mlgill"
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Code Quality Reviews",
     "shortDescription": "Focused reviews and bounded repository improvements.",
-    "longDescription": "Choose practical research maintainability, a deep structural audit, testing and integration reliability, or provisional scientific-validity review. A separate executor delivers explicitly authorized fixes with independent review and exact-head merge checks.",
+    "longDescription": "Run one review persona directly or combine their findings before selecting improvements. Share one explicit run configuration across hosts, deliver authorized fixes within supplied allowances, and require independent patch review with exact-head checks before merging.",
     "developerName": "Michelle Gill",
     "category": "Developer",
     "capabilities": [
@@ -33,7 +33,7 @@
       "Run a thermonuclear structural review of this branch.",
       "Find a simpler design for this pull request.",
       "Review installation and integration failures that the tests could miss.",
-      "Select at most two worthwhile repository fixes and prepare reviewed pull requests."
+      "Apply repository-improvement using the issue allowance and delivery stage I specify."
     ]
   },
   "mcpServers": "./.codex-mcp.json"

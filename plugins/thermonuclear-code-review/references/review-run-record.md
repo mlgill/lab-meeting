@@ -1,0 +1,19 @@
+# Compact review run record
+
+Use one Markdown record for a combined review or improvement pass. A direct review-only response can remain its record. Store output in the task's artifact location; this is evidence, not another configuration source. Link existing persona reports rather than copying their complete prose or changing their report schemas.
+
+Record only what the run uses:
+
+- **Run:** repository and starting SHA/dirty-patch identity, scope and exclusions, requested personas, delivery authority, resolved settings/overrides and source configuration path when used. Keep the helper's JSON preview as an artifact or link; no credentials.
+- **Findings:** one local ID per underlying issue, originating persona/report, corroborating or challenging evidence from other personas, trigger/consequence, disproof and verification limits. Preserve distinct contributions when several personas find the same cause; agreement does not increase severity by itself.
+- **Selection:** selected, covered by an existing PR, deferred or rejected, with a brief reason. Link matching PRs and inspected heads. Record any missing persona report or inaccessible provider as a coverage limit. State issue and distinct-PR allowance usage; reporting a covered issue without changing its PR consumes no implementation allowance.
+- **Delivery:** issue IDs grouped into each coherent patch/PR, its one owner, contributors, checks with tested revisions, required independent review with reviewed revision/disposition, and approval when merging. Uncommitted work uses an exact diff artifact identity instead of claiming that HEAD identifies the patch.
+- **Outcome:** no-op, deferred, local patch, committed, open PR or confirmed merged. A merge record includes provider read-back, approved head and merge commit. Installation, deployment and scheduled-run evidence are separate outcomes.
+
+A small table is enough for finding provenance:
+
+| Issue | Origin / contributions | Evidence and disproof | Decision and reason | Patch / PR / owner |
+| --- | --- | --- | --- | --- |
+| local ID | Report links, corroboration or challenge | Source/check links and limits | selected / covered / deferred / rejected | Link or not applicable |
+
+Keep feedback tied to evidence: useful finding, false positive, missed consequence, or ineffective repair, with a concrete example. Do not infer persona quality from PR count or automatically rewrite reviewer instructions. No separate review database or mandatory scorecard is needed.

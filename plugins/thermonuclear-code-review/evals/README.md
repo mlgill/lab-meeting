@@ -257,3 +257,7 @@ Scaffold construction and seeded behavior can be checked locally with Node/npm a
 ## Recorded pilot
 
 The [2026-10-17 pilot report](pilot-2026-10-17.md) records seven bounded current-source triages, five independent historical/control snapshot reviews, three executor simulations and one selected merged fix. It separates actual behavioral observations from fixture construction, preserves the old-skill control attribution, and names the graph, baseline and scientific-calibration limits.
+
+## Composition acceptance (0.5.0)
+
+[Composition scenarios](composition-scenarios.md) cover standalone clean review, a supplied fix allowance with commit-only delivery, combined findings and existing-PR collaboration, stale merge approval, and configuration/scheduling boundaries. They use disposable fixtures or simulated provider state, without live PR mutations. They are a manual behavioral protocol, not automatically registered `claude plugin eval` cases or a claim of completed acceptance. Run the helper's unit tests separately for deterministic schema and identity validation; record fresh-agent behavior independently.

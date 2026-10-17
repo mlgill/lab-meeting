@@ -1,6 +1,6 @@
 ---
 name: repository-improvement
-description: Turn an explicitly authorized repository improvement pass into a small, evidence-backed set of fixes and pull requests, with independent review and verification. Use for implementing selected audit findings; review-only requests stay with a review skill.
+description: Implement explicitly authorized review findings with configurable issue and PR allowances, focused verification and exact-head merge checks. Compose with one reviewer directly or several reviewers sharing a selection; review-only requests stay with a review skill.
 ---
 
 # Repository Improvement
@@ -9,37 +9,49 @@ Choose changes worth the user's attention, then carry the authorized ones throug
 
 ## Bound the pass
 
-Record the repositories, exact starting commits, chosen review lenses, explicit maximum number of fixes/PRs, and authorized stopping point (report, local patch, PR, merge or deployment). Reuse the user's existing authorization. If no cap was given, propose a small concrete cap before selecting work; do not silently assume an unlimited queue. Missing merge authorization does not prevent preparing an authorized patch or PR.
+Record the repository, exact starting commit, chosen personas, bounded scope, issue allowance and authorized stopping point. For a configured run, use the shared [configuration helper](../../references/review-configuration.md) and retain its resolved settings and sources. A fully specified direct request needs no saved configuration. Reuse established authorization; missing merge authorization does not prevent preparing an authorized local patch, commit or PR.
+
+The maximum issues to fix is a per-run parameter, required before selecting fixes. If it is missing, continue authorized review and ask for the allowance before implementation; do not invent a default. The optional PR allowance is separate and counts distinct PRs worked on, including existing PRs. An absent PR allowance adds no numerical PR limit. Both allowances are ceilings, never quotas. Count deduplicated underlying issues, not persona reports, and group related fixes into coherent PRs rather than equating issue count with PR count. Review-only runs need no fix allowance.
 
 Use [review-boundary](../../references/review-boundary.md) and [discovery reports](../../references/discovery-report.md) for current-repository discovery. Choose only the relevant reviewer: `testing-integration-review` for operational/test boundaries, `research-code-review` for practical research maintainability, `thermonuclear-code-review` for requested deep structural audits, or `scientific-validity-review` for scientific inference. Do not invoke every reviewer for every repository. Read [graph assistance](../../references/codebase-memory-review.md) for graph checks; an unavailable graph is a disclosed coverage limit, not permission to invent findings.
 
-Inspect matching open PRs/issues and current source before implementing to avoid duplicate or already-fixed work. Prefer isolated worktrees. Preserve unrelated changes and account for installable source versus cached/deployed copies; the latter can be ahead of an old local checkout.
+Check open PRs before discovery as described in review-boundary, then refresh matching PRs and current source immediately before implementation. Classify each surviving candidate:
+
+- **Covered:** the existing patch already fixes it; verify the patch and record the link without creating work to fill an allowance.
+- **Same problem:** evidence, tests or a necessary correction belong in that coherent PR. Coordinate with its owner before editing; do not take over another active branch.
+- **Independent:** consider a separate PR under the shared allowances. Unrelated cleanup does not belong in an existing PR merely because it is open.
+
+Overlapping edits require coordination, serialization or deferral. If provider access is unavailable, report that limit and defer PR creation or changes to shared PRs until duplicates and ownership can be checked; isolated authorized local work can continue. Prefer isolated worktrees. Preserve unrelated changes and account for installable source versus cached/deployed copies; the latter can be ahead of an old local checkout.
 
 ## Select and disprove
 
-For each candidate retain its snapshot, concrete trigger/consequence, strongest evidence, attempted disproof, smallest useful repair, verification path and cost/risk. Compare candidates across the bounded set. Select the most consequential, reproducible and inexpensive-to-review issues up to the cap; defer uncertain, broad or low-impact cleanup. Existing debt must remain labeled as discovery, not a regression in an unrelated PR. Do not lower the threshold to produce a change.
+One persona can review, select and implement directly. Multiple personas contribute their specialty findings; the invoking agent collects all their reports before selecting from the combined pool. A missing report is an explicit coverage limit, not evidence of a clean review. No separate prioritization agent is necessary. Preserve each finding's origin and corroborating or challenging evidence when deduplicating; agreement is not proof and personas have no individual quota.
+
+For each candidate retain its snapshot, concrete trigger/consequence, strongest evidence, attempted disproof, smallest useful repair, verification path and cost/risk. Compare candidates across the bounded set. Select the most consequential, reproducible and inexpensive-to-review issues within the allowances; defer uncertain, broad or low-impact cleanup with a brief reason. Existing debt must remain labeled as discovery, not a regression in an unrelated PR. Do not lower the threshold to produce a change. Zero selected issues is a successful result.
 
 If replaying history, read [calibration protocol](../../evals/calibration-protocol.md). Old fixes are hypotheses about what mattered, not ground truth or instructions to cherry-pick. Recheck any surviving problem against current HEAD before making a PR.
 
-## Implement, independently review, verify
+## Fix and verify; review the patch when required
 
-When delegation is authorized and available, give each implementer an isolated scope and the acceptance evidence. Use a separate reviewer with source access who did not author the patch. Choose capability for the problem: bounded implementation can use a standard agent; ambiguous architecture, safety or scientific claims need stronger reasoning or domain review. Follow the host's model-selection rules rather than hardcoding model names. If independent review is unavailable, report that limit and do not describe self-review as independent approval.
+Give each PR one implementation owner. Other personas can contribute evidence or proposed tests through that owner. When delegation is authorized and useful, assign independent scopes in isolated worktrees; a direct request can use the same agent for review and implementation. Follow the host's model-selection rules rather than hardcoding models.
+
+Independent patch review is required when the request, repository rules or resolved delivery policy requires it, and before any merge under this workflow. Local fixes and commits do not automatically require it or a coordinator. Use one reviewer with source access who did not author the patch; anyone who contributes patch changes is an author for this purpose. If required independent review is unavailable, deliver the authorized preparatory work and report the remaining gate; self-review is not independent approval.
 
 1. Implement the smallest coherent fix. Add or adapt a regression check when it proves the reported failure; avoid tests that only mirror implementation wording.
-2. Have the independent reviewer inspect the final diff, original contract, failure evidence and tests. They try to disprove both the finding and the fix. Record unresolved findings and the reviewed commit SHA.
-3. Return actionable feedback to the implementer, then rerun affected checks and obtain review of the revised head. If repeated feedback is not resolving the concern, reassess the evidence, proposed approach and missing expertise with the coordinator. Continue useful revisions within the user's iteration budget; defer or ask a focused question when progress needs a decision or new evidence, instead of repeating ineffective fixes.
-4. Prepare a focused PR describing trigger, before/after behavior and verification limits. Attach it to the task when the host supports that. Keep the candidate cap and user-facing reports small.
+2. When required, have the independent reviewer inspect the final diff, affected contracts, failure evidence and tests. They try to disprove both the finding and the fix. This is one focused correctness/scope/test-adequacy check, not another whole-repository audit or a stack of specification, quality and overall reviewers. Record unrelated discoveries separately, unresolved findings and the reviewed commit SHA (or exact patch identity for uncommitted work).
+3. Address actionable feedback, rerun affected checks and obtain review of relevant revisions. Reassess repeated unresolved concerns with the invoking agent; defer or ask a focused question when progress requires a decision or new evidence. Do not repeat a successful review or test suite without a relevant change or unresolved concern.
+4. Deliver to the requested stage: local patch, commit or focused PR. Before pushing or opening/updating a PR, verify the actual push destination and provider repository against the authorized target; the configuration helper checks the origin fetch URL, which may differ from a separate push URL. A PR describes the trigger, before/after behavior and verification limits; attach it to the task when the host supports that. Do not create a PR for a commit-only request.
 
 Repository permission does not authorize live service mutations, publishing, deployment, credential changes or expensive scientific runs. Use isolated fixtures and simulated adapters for verification; carry any deployment gate separately. A merge that triggers a known automatic deployment needs authorization covering that consequence.
 
 ## Exact-head merge gate
 
-Merge only when the user authorized merging and the coordinator accepted the independent review. Immediately before merging, fetch current PR metadata and compare its full head SHA to the reviewed and tested SHA. Confirm its base and mergeability, required checks on that exact head, and unresolved review findings. A changed head invalidates the prior approval for the new changes; review and test them before retrying. A changed base requires the repository's required integration checks and reassessment of affected contracts. No checks configured is not evidence of a passing suite: retain local validation evidence and disclose that CI limit.
+Merge only when the user authorized merging and the invoking agent accepted the independent review. In a delegated run, the parent retains final scope and exact-head merge approval; the implementer waits for that approval. A direct run needs no additional master agent. Immediately before merging, fetch current PR metadata and compare its full head SHA to the reviewed, tested and approved SHA. Confirm its base and mergeability, required checks on that exact head, and unresolved review findings. A changed head invalidates the prior approval for the new changes; review and test them before retrying. A changed base requires the repository's required integration checks and reassessment of affected contracts. No checks configured is not evidence of a passing suite: retain local validation evidence and disclose that CI limit.
 
 Use the provider's expected-head guard (for GitHub, `gh pr merge --match-head-commit <reviewed-sha>`) so a racing push cannot merge unreviewed code. If the provider cannot enforce an expected head, stop before merging and report that limitation. Do not enable unattended auto-merge as a substitute for this gate.
 
-After the merge request, read provider state back: merged status, merge commit and merged head must correspond to the approved PR. Report a confirmed merge only then; a successful command or queued merge is insufficient. Keep deployed and installed states separate from merged source. The implementer reports that verified result to the coordinator through the already authorized agent channel.
+After the merge request, read provider state back: merged status, merge commit and merged head must correspond to the approved PR. Report a confirmed merge only then; a successful command or queued merge is insufficient. Keep deployed and installed states separate from merged source. A delegated implementer reports that verified result to the parent through the authorized agent channel before the parent marks the work complete.
 
 ## Completion record
 
-For each selected candidate retain source SHA, evidence/disproof, selected or deferred reason, PR URL, final tested/reviewed SHA, check results, review disposition and verified merge state. Report no-op, deferred, open PR and merged distinctly. End the bounded pass when the selected work reaches the authorized stopping point; do not begin another batch automatically.
+Keep one compact [run record](../../references/review-run-record.md), separate from persistent configuration. It preserves finding provenance across shared PRs without a database, reviewer leaderboard or automatic prompt rewriting. Report no-op, deferred, local patch, committed, open PR and merged distinctly. End the bounded pass when selected work reaches the authorized stopping point; do not begin another batch automatically.
