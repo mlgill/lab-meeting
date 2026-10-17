@@ -269,7 +269,7 @@ def resolve_cycle(config_path, job_id, model_policy=None):
     return _resolve_cycle(read_config(path), path, job_id, model_policy)
 
 
-def _resolve_cycle(config, path, job_id, model_policy=None):
+def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=None):
     require("jobs" in config and job_id in config["jobs"], f"unknown job: {job_id}")
     job = config["jobs"][job_id]
     for key in ("machine", "state_dir"):
@@ -290,6 +290,10 @@ def _resolve_cycle(config, path, job_id, model_policy=None):
         if "personas" in job:
             repo_values["personas"] = job["personas"]
             repo_sources["personas"] = f"{path}:jobs.{job_id}.personas"
+        if selected_personas is not None:
+            personas(selected_personas, "run.personas")
+            repo_values["personas"] = selected_personas
+            repo_sources["personas"] = "invocation:--persona"
         assignments = resolve_models(config, path, repo_id, (job_id, job), repo_values["personas"], model_policy)
         verification = verify_checkout({**repo_values, "machine": values["machine"]})
         push_urls = git(repo_values["path"], "remote", "get-url", "--push", "--all", "origin").splitlines()
@@ -307,7 +311,10 @@ def _resolve_cycle(config, path, job_id, model_policy=None):
 def resolve(args):
     values, sources = {}, {}
     config, config_path, repo_id, job = {}, None, None, None
-    task_policy = json.loads(args.model_policy) if args.model_policy is not None else None
+    task_policy = None
+    if args.model_policy is not None:
+        task_policy = json.loads(args.model_policy)
+        validate_model_policy(task_policy, "invocation.model_policy")
 
     def add(key, value, source):
         values[key] = value
@@ -326,7 +333,7 @@ def resolve(args):
             if "repositories" in job:
                 require(args.machine is None and args.remote is None,
                         "--machine and --remote cannot override configured identity")
-                result = _resolve_cycle(config, config_path, args.job, task_policy)
+                result = _resolve_cycle(config, config_path, args.job, task_policy, args.personas)
                 for key in RUN_KEYS:
                     value = getattr(args, key)
                     if value is None:
@@ -339,8 +346,6 @@ def resolve(args):
                 run_fields(result["values"], "run", complete=True)
                 for repo in result["repositories"]:
                     personas(repo["values"]["personas"], "run.personas")
-                    repo["model_assignments"] = resolve_models(config, config_path, repo["id"],
-                        (args.job, job), repo["values"]["personas"], task_policy)
                 result["unspecified"] = sorted(set(result["unspecified"]) - set(result["values"]))
                 return result
             repo_id = job["repository"]

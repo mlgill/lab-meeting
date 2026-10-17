@@ -202,6 +202,33 @@ reasoning_effort = "medium"
         self.assertEqual(cli["repositories"][0]["model_assignments"]["personas"][PERSONA], assignment)
         self.assertEqual(list(cli["repositories"][1]["model_assignments"]["personas"]), [PERSONA])
 
+    def test_multi_repo_persona_override_precedes_model_completeness(self):
+        source, _ = self.cycle_config()
+        source += '''
+[repositories.example.model_policy.personas.thermonuclear-code-review]
+model = "incomplete-deselected-model"
+'''
+        self.config.write_text(source)
+        selected = "scientific-validity-review"
+        policy = {"personas": {selected: {"model": "task-model", "reasoning_effort": "medium"}}}
+        args = ("--persona", selected, "--model-policy", json.dumps(policy))
+        multi = self.success(self.resolve(*args))
+        for repo in multi["repositories"]:
+            self.assertEqual(repo["values"]["personas"], [selected])
+            self.assertEqual(repo["sources"]["personas"], "invocation:--persona")
+            self.assertEqual(list(repo["model_assignments"]["personas"]), [selected])
+            self.assertEqual(repo["model_assignments"]["personas"][selected]["values"], policy["personas"][selected])
+        self.config.write_text(source.replace('repositories = ["example", "second"]', 'repository = "example"'))
+        single = self.success(self.resolve(*args))
+        self.assertEqual(single["model_assignments"], multi["repositories"][0]["model_assignments"])
+
+    def test_explicit_json_null_policy_is_rejected(self):
+        self.failure(self.resolve("--model-policy", "null"), "expected table")
+        self.cycle_config()
+        self.failure(self.resolve("--model-policy", "null"), "expected table")
+        self.failure(self.call("resolve", "--path", str(self.repo), "--persona", PERSONA,
+            "--scope", "all", "--delivery", "review", "--model-policy", "null"), "expected table")
+
     def test_filing_ceiling_is_separate_and_optional(self):
         self.config.write_text(self.base + "max_issues = 0\nmax_filed_issues = 3\n")
         output = self.success(self.resolve())
