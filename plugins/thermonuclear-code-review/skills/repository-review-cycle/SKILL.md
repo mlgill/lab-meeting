@@ -17,7 +17,7 @@ uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" scheduled --config "$
 
 Use `scheduled` only for a scheduler-fired turn and `manual` for an authorized manual invocation. Installing, configuring or testing this plugin does not authorize a real review run or schedule activation. Do not manufacture a missing job or silently substitute another machine's configuration.
 
-Keep stdin open and reuse this process for the run. Read its returned pinned instruction paths and work packet, then use the [resident protocol](../../references/review-cycle.md). Do not launch a second coordinator, acquire another run lock, invent checkouts, or hand-edit its receipts/baselines. A busy run is deferred. A disabled job must not run; report that configuration condition. A setup failure is not a clean review.
+Keep stdin open and reuse this process for the run. Read its returned pinned instruction paths and work packet, then use the [resident protocol](../../references/review-cycle.md). Do not launch a second coordinator, acquire another run lock, invent checkouts, or hand-edit its receipts/baselines. A busy run is deferred. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.
 
 ## Review the returned scope
 
