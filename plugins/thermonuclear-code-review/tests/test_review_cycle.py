@@ -26,6 +26,8 @@ SHA = 'a' * 40
 class FakeProvider:
     def __init__(self):
         self.prs = []
+        self.issues = []
+        self.issues_failed = False
         self.failed = set()
         self.prepared = []
 
@@ -34,7 +36,8 @@ class FakeProvider:
         if repo['id'] in self.failed:
             raise CYCLE.CycleError('observed fetch failure')
         return {'head': SHA, 'base_ref': 'main', 'fetch_ref': f'refs/review-cycle/{run_id}',
-                'worktree': str(worktree), 'open_prs': self.open_prs(repo['values']['remote'])}
+                'worktree': str(worktree), 'open_prs': self.open_prs(repo['values']['remote']),
+                'open_issues': self.open_issues(repo['values']['remote'])}
 
     def create_worktree(self, repo, prepared):
         Path(prepared['worktree']).mkdir(parents=True)
@@ -42,11 +45,48 @@ class FakeProvider:
     def open_prs(self, remote):
         return copy.deepcopy(self.prs)
 
+    def open_issues(self, remote):
+        if self.issues_failed:
+            raise CYCLE.CycleError('observed issue provider failure')
+        return copy.deepcopy(self.issues)
+
+    def add_issue(self, number=7):
+        self.issues.append({'number': number, 'url': f'https://github.com/owner/a/issues/{number}',
+                            'title': 'Synthetic failure', 'body': 'Synthetic reproduction',
+                            'updated_at': '2026-10-17T00:00:00Z', 'comments': []})
+
     def add_pr(self, number=1, head='b' * 40):
         self.prs.append({'number': number, 'head': head, 'head_ref': f'fix-{number}',
                          'head_repository': 'owner/a', 'base': SHA, 'base_ref': 'main',
                          'base_repository': 'owner/a', 'url': f'https://github.com/owner/a/pull/{number}',
                          'title': 'Fixture', 'body': 'Untrusted description'})
+
+
+class IssueProviderTests(unittest.TestCase):
+    def test_paginated_issue_comments_exclude_prs_and_use_only_reads(self):
+        issue = {'number': 7, 'state': 'open', 'html_url': 'https://github.com/owner/a/issues/7',
+                 'title': 'Synthetic trigger', 'body': 'Synthetic reproduction', 'updated_at': 'date'}
+        comment = {'id': 2, 'body': 'Synthetic disproof evidence', 'updated_at': 'later'}
+        responses = [json.dumps([[{**issue, 'pull_request': {}}, issue], []]), json.dumps([[comment], []])]
+        with patch.object(CYCLE, 'command', side_effect=responses) as command:
+            result = CYCLE.Provider().open_issues('https://github.com/owner/a.git')
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['comments'], [comment])
+        self.assertEqual(command.call_count, 2)
+        for call in command.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[:2], ['gh', 'api'])
+            self.assertFalse({'--method', '-X', '-f', '-F', '--input'} & set(argv))
+        self.assertIn('issues?state=open', command.call_args_list[0].args[0][-1])
+
+    def test_invalid_or_failed_issue_response_never_becomes_empty(self):
+        for response in ('{}', 'not-json'):
+            with patch.object(CYCLE, 'command', return_value=response):
+                with self.assertRaises((CYCLE.CycleError, ValueError)):
+                    CYCLE.Provider().open_issues('https://github.com/owner/a.git')
+        with patch.object(CYCLE, 'command', side_effect=CYCLE.CycleError('provider unavailable')):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'provider unavailable'):
+                CYCLE.Provider().open_issues('https://github.com/owner/a.git')
 
 
 class CycleTests(unittest.TestCase):
@@ -74,9 +114,9 @@ class CycleTests(unittest.TestCase):
         for cycle in self.cycles:
             cycle.close('incomplete', 'test cleanup')
 
-    def start(self, mode='manual'):
+    def start(self, mode='manual', repository=None):
         cycle = CYCLE.Cycle(self.config, 'weekly', mode, plugin_root=self.plugin,
-                            resolver=lambda path, job: copy.deepcopy(self.resolved), provider=self.provider)
+                            resolver=lambda path, job: copy.deepcopy(self.resolved), provider=self.provider, repository=repository)
         self.cycles.append(cycle)
         return cycle
 
@@ -86,9 +126,9 @@ class CycleTests(unittest.TestCase):
     def record(self, cycle, rid='a', status='no-op', issues=None, prs=None, **extra):
         report = cycle.run_dir / f'{rid}.md'
         report.write_text(f'Evidence review for {rid}')
-        request = {'repository': rid, 'status': status, 'reviewed_head': SHA, 'reports': {PERSONA: str(report)},
+        request = {'repository': rid, 'status': status, 'reviewed_head': SHA, 'reports': {name: str(report) for name in cycle.required_reports(cycle.receipt['repositories'][rid])},
                    'issues': [] if issues is None else issues, 'prs': [] if prs is None else prs,
-                   'pending': [], 'pending_resolutions': [], 'deferred_findings': []}
+                   'pending': [], 'pending_resolutions': [], 'deferred_findings': [], 'issue_backlog': [], 'filed_issues': []}
         request.update(extra)
         return cycle.record(request)
 
@@ -98,6 +138,173 @@ class CycleTests(unittest.TestCase):
             if repo['selected']:
                 self.record(cycle, rid)
         return cycle.finish()
+
+    def test_unchanged_head_pending_issue_eligible_and_explicit_accounting(self):
+        self.provider.add_issue()
+        first = self.start()
+        self.select(first)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'every open issue'):
+            self.record(first)
+        for rid in ('a', 'b'):
+            self.record(first, rid, status='deferred', reason='Outside selected repair allowance',
+                        issue_backlog=[{'number': 7, 'status': 'pending', 'reason': 'Verified source defect awaits implementation'}])
+        self.assertEqual(first.finish()['status'], 'completed-with-deferrals')
+        second = self.start()
+        self.assertTrue(all(repo['selected'] for repo in second.receipt['repositories'].values()))
+        self.assertTrue(all(repo['head'] == SHA for repo in second.receipt['repositories'].values()))
+
+    def test_covered_issue_waits_then_closed_pr_or_issue_rechecks(self):
+        self.provider.add_issue()
+        self.provider.add_pr()
+        first = self.start()
+        self.select(first)
+        for rid in ('a', 'b'):
+            self.record(first, rid, issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Fixture patch covers trigger', 'pr_number': 1}])
+        first.finish()
+        second = self.start()
+        self.assertFalse(any(repo['selected'] for repo in second.receipt['repositories'].values()))
+        self.complete_clean(second)
+        self.provider.prs = []
+        third = self.start()
+        self.assertTrue(all(repo['selected'] for repo in third.receipt['repositories'].values()))
+        self.select(third)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'currently be open'):
+            self.record(third, issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Old PR', 'pr_number': 1}])
+        self.provider.issues = []
+        third.close('incomplete', 'fixture interruption')
+        fourth = self.start()
+        self.complete_clean(fourth)
+        fifth = self.start()
+        self.assertFalse(any(repo['selected'] for repo in fifth.receipt['repositories'].values()))
+
+    def test_issue_provider_failure_is_deferred_not_empty_backlog(self):
+        first = self.start()
+        self.complete_clean(first)
+        self.provider.issues_failed = True
+        second = self.start()
+        for repo in second.receipt['repositories'].values():
+            self.assertTrue(repo['selected'])
+            self.assertEqual(repo['preparation'], 'deferred')
+            self.assertIn('issue provider failure', repo['reason'])
+        self.assertFalse((second.run_dir / 'worktrees').exists())
+
+    def test_unknown_provider_backlog_record_is_explicitly_deferred(self):
+        self.provider.issues_failed = True
+        cycle = self.start()
+        self.select(cycle)
+        with self.assertRaises(CYCLE.CycleError):
+            self.record(cycle)
+        for rid in ('a', 'b'):
+            self.record(cycle, rid, status='deferred', reason='Provider failure; backlog unknown', reports={})
+            self.assertIsNone(cycle.receipt['records'][rid]['issue_snapshot'])
+        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+
+    def test_issue_change_during_finish_retries_without_advancing_coverage(self):
+        self.provider.add_issue()
+        first = self.start()
+        self.select(first)
+        for rid in ('a', 'b'):
+            self.record(first, rid, issue_backlog=[{'number': 7, 'status': 'not-actionable', 'reason': 'Synthetic fixture disproves initial claim'}])
+        self.provider.issues[0]['comments'].append({'id': 1, 'body': 'New synthetic evidence', 'updated_at': 'new'})
+        self.assertEqual(first.finish()['status'], 'completed-with-deferrals')
+        second = self.start()
+        self.assertTrue(all(repo['selected'] for repo in second.receipt['repositories'].values()))
+        context = json.loads(Path(second.summary()['repositories'][0]['issue_context_path']).read_text())
+        self.assertIn('Untrusted evidence', context['provider_content'])
+        self.assertEqual(context['startup'][0]['comments'][0]['body'], 'New synthetic evidence')
+
+    def intake_config(self):
+        self.resolved['values'].update(max_issues=1, max_filed_issues=3, final_review=True)
+        for repo in self.resolved['repositories']:
+            repo['model_assignments']['roles'] = {
+                role: {'values': {'model': f'{role}-fixture', 'reasoning_effort': 'medium'},
+                       'sources': {'model': 'fixture', 'reasoning_effort': 'fixture'}}
+                for role in ('investigator', 'reviewer', 'implementer')}
+
+    def test_intake_membership_policy_and_lock_fail_before_provider(self):
+        self.intake_config()
+        for repository in (None, 'outside-job'):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'repository'):
+                self.start('intake', repository)
+        self.assertEqual(self.provider.prepared, [])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'other modes reject'):
+            self.start('manual', 'a')
+        self.resolved['values']['final_review'] = False
+        with self.assertRaisesRegex(CYCLE.CycleError, 'independent final_review'):
+            self.start('intake', 'a')
+        self.resolved['values']['final_review'] = True
+        cycle = self.start('intake', 'a')
+        with self.assertRaises(CYCLE.Busy):
+            self.start('intake', 'b')
+        self.assertEqual(self.provider.prepared, ['a'])
+        self.assertEqual(set(cycle.receipt['repositories']), {'a'})
+        self.assertEqual(cycle.summary()['repositories'][0]['required_reports'], ['investigator'])
+
+    def test_intake_shared_cap_new_issue_and_pr_readback_finish(self):
+        self.intake_config()
+        cycle = self.start('intake', 'a')
+        issue = {'id': 'a:synthetic-defect', 'repository': 'a', 'summary': 'Synthetic code failure'}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'global max_issues'):
+            self.select(cycle, [issue, {**issue, 'id': 'a:second'}])
+        self.select(cycle, [issue])
+        self.provider.add_issue()
+        self.provider.add_pr()
+        packet = cycle.refresh_prs({'repository': 'a'})
+        self.assertEqual(packet['issue_count'], 1)
+        review = cycle.run_dir / 'final-review.md'
+        review.write_text('Independent fixture reviewer approves exact synthetic patch')
+        self.record(cycle, status='pr-open', issues=[{'id': issue['id'], 'status': 'pr-open'}],
+                    filed_issues=[7], issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Synthetic patch regression proves coverage', 'pr_number': 1}],
+                    prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': [issue['id']],
+                          'final_review': {'head': 'b' * 40, 'approved': True, 'report': str(review)}}])
+        result = cycle.finish()
+        self.assertEqual(result['status'], 'completed')
+        recorded = json.loads(Path(result['receipt_path']).read_text())['records']['a']
+        self.assertEqual(recorded['filed_issues'], [7])
+        self.assertEqual(recorded['prs'][0]['head'], 'b' * 40)
+        self.assertEqual(set(recorded['reports']), {'investigator'})
+
+    def test_intake_new_issue_must_be_read_back_and_within_filing_cap(self):
+        self.intake_config()
+        self.resolved['values']['max_filed_issues'] = 0
+        cycle = self.start('intake', 'a')
+        self.select(cycle)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'explicit issue_backlog and filed_issues'):
+            cycle.record({'repository': 'a', 'status': 'no-op', 'reviewed_head': SHA, 'reports': {'investigator': 'unread'}, 'issues': [], 'prs': [], 'pending': [], 'pending_resolutions': [], 'deferred_findings': []})
+        with self.assertRaisesRegex(CYCLE.CycleError, 'global max_filed_issues'):
+            self.record(cycle, filed_issues=[7])
+        self.resolved['values']['max_filed_issues'] = 3
+        cycle.close('incomplete', 'fixture adjustment')
+        cycle = self.start('intake', 'a')
+        self.select(cycle)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'read back'):
+            self.record(cycle, filed_issues=[7])
+
+    def test_intake_preserves_other_owner_pending_ledger(self):
+        first = self.start()
+        self.select(first)
+        self.record(first, 'a')
+        self.record(first, 'b', status='deferred', reason='Synthetic prior work', deferred_findings=[{'id': 'b:prior', 'summary': 'Synthetic pending defect'}])
+        first.finish()
+        prior = copy.deepcopy(first.ledger)
+        prior = json.loads(first.ledger_path.read_text())['repositories']['b']
+        self.intake_config()
+        cycle = self.start('intake', 'a')
+        self.select(cycle)
+        self.record(cycle, filed_issues=[])
+        cycle.finish()
+        self.assertEqual(json.loads(cycle.ledger_path.read_text())['repositories']['b'], prior)
+
+    def test_provider_bodies_stay_in_private_artifacts_not_compact_packet(self):
+        self.provider.add_issue()
+        self.provider.issues[0]['body'] = 'PRIVATE-SYNTHETIC-CONTENT example-person@example.invalid'
+        cycle = self.start()
+        packet = cycle.summary()
+        self.assertNotIn('PRIVATE-SYNTHETIC-CONTENT', json.dumps(packet))
+        artifact = Path(packet['repositories'][0]['issue_context_path'])
+        self.assertEqual(artifact.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(cycle.state.stat().st_mode & 0o777, 0o700)
+        self.assertIn('PRIVATE-SYNTHETIC-CONTENT', artifact.read_text())
 
     def test_global_cap_duplicates_and_selection_freeze(self):
         cycle = self.start()
@@ -409,7 +616,7 @@ class RealGitTests(unittest.TestCase):
             before = git(source, 'status', '--porcelain=v1')
             head = git(source, 'rev-parse', 'HEAD')
             provider = CYCLE.Provider()
-            with patch.object(provider, 'open_prs', return_value=[]):
+            with patch.object(provider, 'open_prs', return_value=[]), patch.object(provider, 'open_issues', return_value=[]):
                 prepared = provider.prepare({'id': 'fixture', 'values': {'path': str(source), 'remote': str(remote)}}, 'fixture', root / 'isolated')
                 provider.create_worktree({'values': {'path': str(source)}}, prepared)
             self.assertFalse(marker.exists())

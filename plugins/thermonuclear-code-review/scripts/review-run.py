@@ -22,7 +22,7 @@ PERSONAS = {
 DELIVERIES = {"review", "fix", "commit", "pr", "merge"}
 RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "max_filed_issues", "final_review"}
 CYCLE_KEYS = {"selection", "refresh"}
-MODEL_ROLES = {"reviewer", "implementer", "organizer"}
+MODEL_ROLES = {"reviewer", "implementer", "organizer", "investigator"}
 MODEL_FIELDS = {"model", "reasoning_effort"}
 REASONING_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
