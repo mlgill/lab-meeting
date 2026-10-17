@@ -23,8 +23,13 @@ and proposed cause; semantic deduplication must not depend on an exact title,
 marker or hash. A closed issue is not proof the deployed runtime contains its fix:
 compare source/merge/deployment evidence without replaying operations.
 
-If existing work represents the same underlying defect, return its verified link.
-This is successful deduplication. Do not add a gratuitous comment or repeat an
+If existing work represents the same underlying defect, reuse its verified link
+rather than filing again. This is successful deduplication. An existing issue
+alone does not imply active PR ownership: a well-supported issue that remains
+valid in current source can enter the explicitly authorized bounded repair pass
+when no active owner/PR covers it. Covered work is deduplicated/deferred instead;
+coordinate with an active owner before contributions. Do not add a gratuitous
+comment or repeat an
 unchanged investigation; reopen investigation only for concrete new evidence,
 a changed source/failure, or a missing implementation question. Respect branch
 ownership and pending PRs. If provider search fails or is incomplete, defer filing;

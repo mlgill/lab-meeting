@@ -29,7 +29,8 @@ or whole-repository discovery. Missing routing or investigator model/effort is a
 configuration gap: record deferred intake rather than choosing a substitute.
 Verify the actual provider and push destination before any write.
 
-Dispatch one investigator with the resolved `investigator` role. Verify host
+After preliminary triage warrants investigation and the shared cycle lock is
+acquired, dispatch one investigator with the resolved `investigator` role. Verify host
 support for the explicit model and reasoning effort; record the actual pair.
 A coordinator/organizer and implementer use their own resolved roles. No model or
 effort is embedded as a fallback. A source scheduler can specify Astra Medium in
