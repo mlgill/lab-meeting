@@ -29,12 +29,41 @@ Send one JSON object per stdin line and inspect each reply. Requests may span mu
 | `{"op":"acquire-repair"}` | Request repair ownership once, before selection; positive implementation allowance and PR delivery required. `busy` is final and never blocks issue filing. |
 | `{"op":"reconciliation-snapshot"}` | End recorded repair delivery, release ownership and freeze one fresh source/PR/issue context. |
 | `{"op":"reconcile",...}` | Record an agent report and verified dispositions for one frozen repository. |
-| `{"op":"select","issues":[{"id":"REPO:issue","repository":"REPO","summary":"Concrete failure"}]}` | Freeze one combined selection before implementation; the issue ceiling is global. |
+| `{"op":"select","issues":[{"id":"REPO:issue","repository":"REPO","summary":"Concrete failure"}]}` | Freeze one combined selection before implementation; the new-finding issue ceiling is global. |
 | `{"op":"record",...}` | Record one repository's reviewed/deferred outcome, reports, issue dispositions and PR evidence. |
 | `{"op":"finish"}` | Verify completeness, persist eligible baselines, record the outcome and release run resources. |
 | `{"op":"abort"}` | Preserve incomplete-run evidence and release owned resources. |
 
 Winning `acquire-repair` refreshes the current default source and open PR/issue context before selection. A changed default head gets a new isolated repair worktree; inspect `summary` and revalidate findings against the new head and competing PRs. Earlier duplicate checks are insufficient after another repair completes. The compact packet exposes explicit repair permission and ownership, never infers authorization from configured PR delivery alone. A nonempty implementation selection and PR outcomes require granted ownership. Use an explicit empty selection when no implementation is warranted. Review-only delivery allows no implementation selection and needs no fix allowance. A rejected operation returns an error and keeps the resident run available for a corrected request; it does not silently accept a partial result.
+
+Selection entries require `id`, `repository` and `summary`. A verified external
+backlog candidate may additionally include `existing_issue_numbers: [7]` with
+one or more positive provider issue numbers from that repository's original
+startup issue snapshot. The launcher validates every reference against that
+snapshot, even after repair acquisition or `refresh-prs` sees newer issues.
+References must be unique within an entry and across entries in the same
+repository. The same number in another repository has a separate identity.
+Missing references use the legacy format and count conservatively as new; empty,
+forged or wrong-repository references are rejected. IDs and titles grant no
+exemption. Post-start issues are not exempt until the next run.
+
+The agent must verify that referenced reports describe the same underlying cause
+and retain all origin/contribution evidence in its report and candidate summary.
+A mixed-origin duplicate is one existing-backlog repair; an unrelated new cause
+must remain a separate new candidate. Runtime identity validation cannot prove
+semantic equivalence. Existing backlog repairs do not consume `max_issues`;
+newly discovered underlying repairs do, globally. There is no separate total-issue
+work cap. All PR work still consumes any explicit `max_prs` allowance, and an
+explicit zero `max_issues` forbids all implementation. Ownership and review-only
+gates apply to both origins.
+
+`select` replies and `summary` expose `selection_counts` with `total`,
+`existing_backlog` and `new_findings`. Repository records store the same counts
+for their selection. `summary` exposes the run's `filed_issue_count`, and each
+record stores its own. Filing counts cover only new issues filed by this run;
+`max_filed_issues` remains independent of repair selection and excludes startup
+issues. Counts describe selected work; issue outcomes separately show delivery
+or deferral, so selection is never proof of a completed repair.
 
 A repository record identifies:
 
