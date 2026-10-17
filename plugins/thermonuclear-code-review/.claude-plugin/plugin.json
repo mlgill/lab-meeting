@@ -1,8 +1,8 @@
 {
   "name": "thermonuclear-code-review",
   "displayName": "Code Quality Reviews",
-  "version": "0.4.1",
-  "description": "Focused maintainability, integration and scientific-validity reviews with bounded, independently reviewed repository improvements.",
+  "version": "0.5.0",
+  "description": "Composable maintainability, integration and scientific reviews with explicit improvement allowances and shared run configuration.",
   "author": {
     "name": "Michelle Gill",
     "url": "https://github.com/mlgill"

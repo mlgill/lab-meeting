@@ -8,6 +8,14 @@ A branch, commit, patch or PR request is a **diff review**. Resolve its comparis
 
 Historical replay can be a diff review of the original pinned base/head or an explicitly selected single-snapshot discovery trial. Keep the chosen mode and scope fixed; a before/fixed snapshot pair reviewed independently does not require showing either reviewer a diff. Withhold later fixes and outcome labels until initial findings are recorded. Use [the calibration protocol](../evals/calibration-protocol.md) when judging its results.
 
+## Resolve the run settings
+
+Each persona works independently for a direct request. A saved job or repository selection uses the shared [configuration helper](review-configuration.md); read that reference and resolve the explicitly selected file before doing the work. Both hosts use the same file. Show the effective scope, personas, delivery and supplied allowances with their source; do not copy operational defaults into skills, repository files or scheduler prompts. A fully specified direct request needs no central file or coordinator. Only run the requested personas; scientific validity remains provisional and is not added automatically to scientific-looking code.
+
+Review-only work stops at findings. When fixes are explicitly requested, compose the selected persona with [repository-improvement](../skills/repository-improvement/SKILL.md). The same agent may review and fix; shared selection is needed only when multiple personas contribute. For a final patch review, inspect that patch and its affected contracts instead of restarting discovery.
+
+Before live-repository discovery, inspect open PRs through the provider's supported API or CLI and identify relevant work already underway. Retain PR identities and inspected heads so later findings can be reconciled with the actual patches. Do not suppress an issue merely because a PR title sounds related. If access is unavailable, disclose the coverage limit and continue authorized source review. Isolated fixtures and historical snapshots use their supplied PR context or report it unavailable; do not fetch later outcomes into a blind review. Improvement refreshes this check before implementation.
+
 ## Resolve the comparison (diff review only)
 
 Use the first method that applies:
