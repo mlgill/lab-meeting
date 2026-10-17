@@ -19,3 +19,5 @@ A small table is enough for finding provenance:
 | local ID | Report links, corroboration or challenge | Source/check links and limits | selected / covered / deferred / rejected | Link or not applicable |
 
 Keep feedback tied to evidence: useful finding, false positive, missed consequence, or ineffective repair, with a concrete example. Do not infer persona quality from PR count or automatically rewrite reviewer instructions. No separate review database or mandatory scorecard is needed.
+
+For concurrent cycles, include the receipt's explicit repair decision (authorized, busy or not requested) and whether delivery finished before the finite reconciliation pass. Link the frozen context, agent report and verified remaining/redundant/deferred dispositions; distinguish unknown or failed issue writes from confirmed provider state. No new repair batch follows reconciliation.

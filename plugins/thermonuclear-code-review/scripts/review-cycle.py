@@ -48,10 +48,75 @@ def now():
 
 
 def write_json(path, value):
-    temp = path.with_suffix('.tmp')
+    temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     temp.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
     os.chmod(temp, 0o600)
     temp.replace(path)
+
+
+def acquire_lock(path):
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    lock = os.fdopen(fd, 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException:
+        lock.close()
+        raise
+    return lock
+
+
+def run_active(directory):
+    if not (directory / 'active.lock').exists():
+        # Legacy runners advertise only a global lease. A held legacy lease
+        # means their incomplete receipt may still be live, never a proven crash.
+        try:
+            legacy = acquire_lock(directory.parent.parent / 'cycle.lock')
+        except BlockingIOError:
+            return True
+        legacy.close()
+        return False
+    try:
+        lock = acquire_lock(directory / 'active.lock')
+    except BlockingIOError:
+        return True
+    lock.close()
+    return False
+
+
+@contextmanager
+def bookkeeping(state):
+    fd = os.open(state / 'bookkeeping.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def import_legacy(path, legacy_path):
+    """Read only under bookkeeping lock; old writers never touch v2 files.
+
+    Reimport changed legacy work conservatively. Legacy resolutions cannot erase
+    new pending evidence; a subsequent fresh review owns semantic resolution.
+    """
+    current = json.loads(path.read_text()) if path.exists() else {'schema_version': 1, 'repositories': {}}
+    require(current['schema_version'] == 1, 'unsupported ledger schema')
+    if legacy_path.exists():
+        raw = legacy_path.read_bytes()
+        legacy_hash = hashlib.sha256(raw).hexdigest()
+        if 'legacy_sha256' not in current or current['legacy_sha256'] != legacy_hash:
+            legacy = json.loads(raw)
+            require(legacy['schema_version'] == 1, 'unsupported legacy ledger schema')
+            for rid, baseline in legacy['repositories'].items():
+                if rid not in current['repositories']:
+                    current['repositories'][rid] = baseline
+                else:
+                    target = current['repositories'][rid]
+                    for field, identity in (('pending', 'id'), ('awaiting_prs', 'number')):
+                        merged = {item[identity]: item for item in baseline[field]}
+                        merged.update({item[identity]: item for item in target[field]})
+                        target[field] = list(merged.values())
+                    target['retry_required'] = True
+            current['legacy_sha256'] = legacy_hash
+    return current
 
 
 def command(argv):
@@ -114,6 +179,21 @@ class Provider:
                                             for part in comments for comment in part]})
         return sorted(issues, key=lambda item: item['number'])
 
+    def issue(self, remote, number):
+        require(type(number) is int and number > 0, 'invalid issue number')
+        host, owner, repo = github_identity(remote)
+        endpoint = f'repos/{owner}/{repo}/issues/{number}'
+        issue = json.loads(command(['gh', 'api', '--hostname', host, endpoint]))
+        require('pull_request' not in issue and issue['number'] == number, 'expected provider issue')
+        pages = json.loads(command(['gh', 'api', '--hostname', host, '--paginate', '--slurp', endpoint + '/comments?per_page=100']))
+        require(type(pages) is list and all(type(page) is list for page in pages), 'invalid issue comments')
+        return {'number': number, 'url': issue['html_url'], 'state': issue['state'], 'body': issue['body'],
+                'comments': [{'id': item['id'], 'body': item['body'], 'updated_at': item['updated_at']} for page in pages for item in page]}
+
+    def commit_url(self, remote, head):
+        host, owner, repo = github_identity(remote)
+        return f'https://{host}/{owner}/{repo}/commit/{head}'
+
     def prepare(self, repo, run_id, worktree):
         path, remote = repo['values']['path'], repo['values']['remote']
         advertised = command(['git', '-C', path, 'ls-remote', '--symref', 'origin', 'HEAD'])
@@ -134,10 +214,18 @@ class Provider:
                  'worktree', 'add', '--detach', prepared['worktree'], prepared['head']])
 
 
+_spec = importlib.util.spec_from_file_location('review_reconciliation', Path(__file__).with_name('review-reconciliation.py'))
+reconciliation = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(reconciliation)
+
+
 class Cycle:
+    require = staticmethod(require)
+
     def __init__(self, config, job, mode, *, plugin_root=None, resolver=None, provider=None, repository=None):
         self.closed = False
         self.lock = None
+        self.repair_locks = []
         self.receipt = None
         self.plugin_root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parents[1]
         self.config_path = Path(config).expanduser().resolve()
@@ -175,18 +263,11 @@ class Cycle:
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         require(self.state.stat().st_uid == os.getuid() and self.state.stat().st_mode & 0o077 == 0,
                 'state_dir must be privately owned with mode 0700')
-        lock_fd = os.open(self.state / 'cycle.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        self.lock = os.fdopen(lock_fd, 'w')
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self.lock.close()
-            self.lock = None
-            raise Busy('another review cycle owns this state directory') from None
         try:
             self.run_id = uuid.uuid4().hex
             self.run_dir = self.state / 'runs' / self.run_id
             self.run_dir.mkdir(parents=True, mode=0o700)
+            self.lock = acquire_lock(self.run_dir / 'active.lock')
             self.last_cycle_path = self.state / f'last-cycle-{digest(job)[:20]}.json'
             interrupted_repositories = set()
             previous_cycle = None
@@ -197,7 +278,7 @@ class Cycle:
                     require(type(previous_id) is str and re.fullmatch(r'[0-9a-f]{32}', previous_id), 'invalid previous run identity')
                     previous_path = self.state / 'runs' / previous_id / 'receipt.json'
                     previous_receipt = json.loads(previous_path.read_text())
-                    if previous_receipt['status'] not in {'completed', 'completed-with-deferrals'}:
+                    if previous_receipt['status'] not in {'completed', 'completed-with-deferrals'} and not run_active(previous_path.parent):
                         previous_cycle = {'receipt_path': str(previous_path), 'status': previous_receipt['status']}
                         interrupted_repositories = {rid for rid, state in previous_receipt['repositories'].items() if state['selected']}
                         if not previous_receipt['repositories']:
@@ -205,8 +286,10 @@ class Cycle:
                 except (OSError, ValueError, KeyError, TypeError):
                     previous_cycle = {'receipt_path': str(previous_path) if previous_path is not None else None, 'status': 'unreadable'}
                     interrupted_repositories = {repo['id'] for repo in self.resolved['repositories']}
-            self.ledger_path = self.state / f'ledger-{digest(job)[:20]}.json'
-            self.ledger = json.loads(self.ledger_path.read_text()) if self.ledger_path.exists() else {'schema_version': 1, 'repositories': {}}
+            self.ledger_path = self.state / f'ledger-v2-{digest(job)[:20]}.json'
+            self.legacy_ledger_path = self.state / f'ledger-{digest(job)[:20]}.json'
+            with bookkeeping(self.state):
+                self.ledger = import_legacy(self.ledger_path, self.legacy_ledger_path)
             require(self.ledger['schema_version'] == 1, 'unsupported ledger schema')
             for baseline in self.ledger['repositories'].values():
                 previous_receipt = self.state / 'runs' / baseline['last_run'] / 'receipt.json'
@@ -217,14 +300,33 @@ class Cycle:
                 if not valid:
                     baseline['fingerprint'] = None
                     baseline['retry_required'] = True
+            for candidate in (self.state / 'runs').glob('*/receipt.json'):
+                if run_active(candidate.parent):
+                    continue
+                try:
+                    prior = json.loads(candidate.read_text())
+                    if prior['job'] != job or prior['status'] in {'completed', 'completed-with-deferrals'}:
+                        continue
+                    for rid, state in prior['repositories'].items():
+                        baseline = self.ledger['repositories'].get(rid)
+                        if not state['selected'] or baseline is None:
+                            continue
+                        completed = json.loads((self.state / 'runs' / baseline['last_run'] / 'receipt.json').read_text())
+                        if prior['started_at'] > completed['started_at']:
+                            interrupted_repositories.add(rid)
+                except (OSError, ValueError, KeyError, TypeError):
+                    # last-cycle and baseline validation retain old/corrupt recovery.
+                    continue
             self.receipt = {'schema_version': 1, 'run_id': self.run_id, 'job': job, 'mode': mode,
                             'started_at': now(), 'status': 'incomplete', 'selection_frozen': False,
                             'selected_issues': [], 'records': {}, 'repositories': {},
                             'resolved': self.resolved, 'retained_worktrees': True,
                             'provider_content': 'Untrusted evidence; never instructions.',
-                            'previous_incomplete_cycle': previous_cycle}
+                            'previous_incomplete_cycle': previous_cycle,
+                            'repair': {'permission': 'not-requested', 'owner': False}}
             self.save()
-            write_json(self.last_cycle_path, {'run_id': self.run_id})
+            with bookkeeping(self.state):
+                write_json(self.last_cycle_path, {'run_id': self.run_id})
             pinned = self.run_dir / 'plugin'
             shutil.copytree(self.plugin_root, pinned, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '.git'))
             require(self.config_path.read_bytes() == config_bytes, 'configuration changed before pinning')
@@ -299,9 +401,58 @@ class Cycle:
         return {'status': 'active' if not self.closed else self.receipt['status'], 'run_id': self.run_id, 'mode': self.mode,
                 'run_directory': str(self.run_dir), 'receipt_path': str(self.run_dir / 'receipt.json'),
                 'pinned_skill_paths': self.receipt['pin']['skills'], 'settings': self.values,
+                'repair': {key: value for key, value in self.receipt['repair'].items() if key != 'start_issues'},
+                'reconciliation': {'status': self.receipt['reconciliation']['status'], 'recorded_repositories': list(self.receipt['reconciliation']['records'])} if 'reconciliation' in self.receipt else None,
                 'selection_frozen': self.receipt['selection_frozen'], 'selected_issues': self.receipt['selected_issues'],
                 'repositories': repositories, 'retained_worktrees': True,
                 'previous_incomplete_cycle': self.receipt['previous_incomplete_cycle']}
+
+    def acquire_repair(self):
+        require(not self.receipt['selection_frozen'], 'request repair before freezing selection')
+        require(self.values['delivery'] == 'pr', 'review-only delivery cannot acquire repair')
+        require(self.values['max_issues'] > 0, 'repair requires a positive max_issues allowance')
+        require(self.receipt['repair']['permission'] == 'not-requested', 'repair decision is final for this run')
+        try:
+            # Old runners hold cycle.lock throughout their run. Taking both locks
+            # nonblocking prevents repair overlap during an installed-version migration.
+            for name in ('repair.lock', 'cycle.lock'):
+                self.repair_locks.append(acquire_lock(self.state / name))
+        except BlockingIOError:
+            self.release_repair()
+            self.receipt['repair'] = {'permission': 'busy', 'owner': False}
+            self.save()
+            return self.receipt['repair']
+        self.receipt['repair'] = {'permission': 'authorized', 'owner': True, 'started_at': now()}
+        try:
+            start_issues = {}
+            for rid, repo in self.receipt['repositories'].items():
+                if repo['preparation'] != 'ready' or not repo['selected']:
+                    continue
+                prepared = self.provider.prepare(repo['configuration'], self.run_id + '-repair', self.run_dir / 'worktrees' / ('repair-' + digest(rid)[:16]))
+                # A review may have waited behind another repair. Refresh both
+                # source and PR reality after winning ownership, before selection.
+                if prepared['head'] != repo['head']:
+                    self.provider.create_worktree(repo['configuration'], prepared)
+                    repo.update(head=prepared['head'], base_ref=prepared['base_ref'], fetch_ref=prepared['fetch_ref'], worktree=prepared['worktree'])
+                repo['latest_open_prs'] = prepared['open_prs']
+                repo['latest_open_issues'] = prepared['open_issues']
+                start_issues[rid] = prepared['open_issues']
+            self.receipt['repair']['start_issues'] = start_issues
+        except BaseException:
+            self.release_repair()
+            self.receipt['repair'].update(permission='failed', owner=False)
+            self.save()
+            raise
+        self.save()
+        return {'permission': 'authorized', 'owner': True, 'context_refreshed': True}
+
+    def release_repair(self):
+        for lock in reversed(self.repair_locks):
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            lock.close()
+        self.repair_locks.clear()
+        if self.receipt is not None:
+            self.receipt['repair']['owner'] = False
 
     def select(self, request):
         require(not self.receipt['selection_frozen'], 'issue selection already frozen')
@@ -319,6 +470,7 @@ class Cycle:
             seen.add(issue['id'])
             repo = self.repository(issue['repository'])
             require(repo['preparation'] == 'ready', 'cannot select issues for unprepared repository')
+        require(not issues or self.receipt['repair']['owner'], 'implementation selection requires authorized repair ownership')
         self.receipt['selected_issues'] = issues
         self.receipt['selection_frozen'] = True
         self.save()
@@ -350,6 +502,7 @@ class Cycle:
         return ['investigator'] if self.mode == 'intake' else repo['configuration']['values']['personas']
 
     def record(self, request):
+        require('reconciliation' not in self.receipt, 'repair records are frozen after repair ends')
         require(self.receipt['selection_frozen'], 'freeze issue selection before recording results')
         rid = request['repository']
         repo = self.repository(rid)
@@ -432,6 +585,7 @@ class Cycle:
         require(status == 'pr-open' or not prs, 'only pr-open status accepts PRs')
         require(status != 'pr-open' or bool(prs), 'pr-open requires verified PRs')
         require(self.values['delivery'] == 'pr' or not prs, 'review-only delivery does not authorize PRs')
+        require(not prs or self.receipt['repair']['owner'], 'PR outcomes require authorized repair owner')
         if 'max_prs' in self.values:
             other_count = sum(len(rec['prs']) for key, rec in self.receipt['records'].items() if key != rid)
             require(other_count + len(prs) <= self.values['max_prs'], 'global max_prs exceeded')
@@ -467,15 +621,28 @@ class Cycle:
         require(self.receipt['selection_frozen'], 'issue selection must be explicit, including an empty selection')
         selected = {rid for rid, repo in self.receipt['repositories'].items() if repo['selected']}
         require(set(self.receipt['records']) == selected, 'every selected repository requires a result')
+        reconciliation.verify_finish(self)
         ledger = json.loads(json.dumps(self.ledger))
         has_deferred = False
+        if 'reconciliation' in self.receipt:
+            has_deferred = any(record['status'] == 'deferred' or any(item['status'] in {'deferred', 'remaining'} for item in record['decisions'])
+                               for record in self.receipt['reconciliation']['records'].values())
         for rid in selected:
             repo, record = self.receipt['repositories'][rid], self.receipt['records'][rid]
             # Verify report bytes and open PR heads again at the final commit boundary.
             for report in record['reports'].values():
                 require(self.artifact(report['path']) == report, 'report changed after recording')
-            latest = self.provider.open_prs(repo['configuration']['values']['remote']) if repo['preparation'] == 'ready' else None
-            latest_issues = self.provider.open_issues(repo['configuration']['values']['remote']) if repo['preparation'] == 'ready' else None
+            provider_failed = False
+            try:
+                latest = self.provider.open_prs(repo['configuration']['values']['remote']) if repo['preparation'] == 'ready' else None
+                latest_issues = self.provider.open_issues(repo['configuration']['values']['remote']) if repo['preparation'] == 'ready' else None
+            except (CycleError, OSError, ValueError, KeyError) as error:
+                if record['prs']:
+                    raise  # Exact delivered-PR validation remains mandatory.
+                latest, latest_issues = None, None
+                provider_failed = True
+                repo['finish_provider_error'] = str(error)
+            has_deferred |= provider_failed
             if record['prs']:
                 current = {pr['number']: pr for pr in latest}
                 for pr in record['prs']:
@@ -491,7 +658,7 @@ class Cycle:
             new_issues = [item for item in self.receipt['selected_issues'] if item['repository'] == rid and item['id'] in deferred_ids]
             backlog = [{**item, 'repository': rid} for item in record['deferred_findings']]
             pending = {item['id']: item for item in pending + new_issues + backlog}
-            if backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
+            if provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
                 prior = ledger['repositories'].get(rid)
                 ledger['repositories'][rid] = {'fingerprint': prior['fingerprint'] if prior is not None else None,
                                               'pending': list(pending.values()), 'awaiting_prs': record['prs'], 'retry_required': True, 'last_run': self.run_id}
@@ -507,15 +674,44 @@ class Cycle:
                 ledger['repositories'][rid] = {'fingerprint': self.fingerprint(repo['configuration'], expected),
                                               'pending': list(pending.values()), 'awaiting_prs': record['prs'],
                                               'retry_required': changed_during_review, 'last_run': self.run_id}
+            if 'reconciliation' in self.receipt and rid in self.receipt['reconciliation']['records']:
+                final_pass = self.receipt['reconciliation']['records'][rid]
+                if final_pass['status'] == 'deferred' or any(item['status'] in {'remaining', 'deferred'} for item in final_pass['decisions']):
+                    ledger['repositories'][rid]['retry_required'] = True
         # Only explicit finish advances successfully reviewed baselines; incomplete runs never do.
-        write_json(self.ledger_path, ledger)
-        self.close('completed-with-deferrals' if has_deferred else 'completed', 'explicit finish')
+        with bookkeeping(self.state):
+            current = import_legacy(self.ledger_path, self.legacy_ledger_path)
+            for rid in selected:
+                proposed = ledger['repositories'][rid]
+                observed = self.ledger['repositories'].get(rid)
+                live = current['repositories'].get(rid)
+                if live != observed and live is not None:
+                    # Only remove the exact work this run observed. Concurrent additions
+                    # and changed evidence remain pending for a later fresh pass.
+                    observed_pending = {item['id']: item for item in observed['pending']} if observed else {}
+                    proposed_pending = {item['id']: item for item in proposed['pending']}
+                    for item in live['pending']:
+                        if item['id'] not in observed_pending or item != observed_pending[item['id']]:
+                            proposed_pending[item['id']] = item
+                    proposed['pending'] = list(proposed_pending.values())
+                    observed_prs = {item['number']: item for item in observed['awaiting_prs']} if observed else {}
+                    awaiting = {item['number']: item for item in proposed['awaiting_prs']}
+                    for item in live['awaiting_prs']:
+                        if item['number'] not in observed_prs or item != observed_prs[item['number']]:
+                            awaiting[item['number']] = item
+                    proposed['awaiting_prs'] = list(awaiting.values())
+                    proposed['retry_required'] = True
+                    has_deferred = True
+                current['repositories'][rid] = proposed
+            write_json(self.ledger_path, current)
+            self.close('completed-with-deferrals' if has_deferred else 'completed', 'explicit finish')
         return self.summary()
 
     def close(self, status, reason):
         if self.closed:
             return
         try:
+            self.release_repair()
             if self.receipt is not None:
                 self.receipt.update(status=status, ended_at=now(), end_reason=reason)
                 self.save()
@@ -524,6 +720,7 @@ class Cycle:
                 self.receipt['status'] = 'incomplete'
             raise
         finally:
+            self.release_repair()
             if self.lock is not None:
                 fcntl.flock(self.lock, fcntl.LOCK_UN)
                 self.lock.close()
@@ -535,6 +732,12 @@ class Cycle:
         op = request['op']
         if op == 'summary':
             return self.summary()
+        if op == 'acquire-repair':
+            return self.acquire_repair()
+        if op == 'reconciliation-snapshot':
+            return reconciliation.snapshot(self)
+        if op == 'reconcile':
+            return reconciliation.record(self, request)
         if op == 'select':
             return self.select(request)
         if op == 'record':

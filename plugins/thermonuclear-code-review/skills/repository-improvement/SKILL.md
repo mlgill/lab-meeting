@@ -39,7 +39,7 @@ If replaying history, read [calibration protocol](../../evals/calibration-protoc
 
 ## Fix and verify; review the patch when required
 
-Give each PR one implementation owner. Other personas can contribute evidence or proposed tests through that owner. When delegation is authorized and useful, assign independent scopes in isolated worktrees; a direct request can use the same agent for review and implementation. Follow the host's model-selection rules rather than hardcoding models.
+For resident cycles, request explicit `acquire-repair` permission before selecting fixes or changing a repair branch. A busy decision permits investigation and issue filing, then issue-only completion; never wait or retry within that run. Give each PR one implementation owner. Other personas can contribute evidence or proposed tests through that owner. When delegation is authorized and useful, assign independent scopes in isolated worktrees; a direct request can use the same agent for review and implementation. Follow the host's model-selection rules rather than hardcoding models.
 
 Independent patch review is required when the request, repository rules or resolved delivery policy requires it, and before any merge under this workflow. Local fixes and commits do not automatically require it or a coordinator. Use one reviewer with source access who did not author the patch; anyone who contributes patch changes is an author for this purpose. If required independent review is unavailable, deliver the authorized preparatory work and report the remaining gate; self-review is not independent approval.
 
@@ -60,4 +60,9 @@ After the merge request, read provider state back: merged status, merge commit a
 
 ## Completion record
 
-Keep one compact [run record](../../references/review-run-record.md), separate from persistent configuration. It preserves finding provenance across shared PRs without a database, reviewer leaderboard or automatic prompt rewriting. Report no-op, deferred, local patch, committed, open PR and merged distinctly. End the bounded pass when selected work reaches the authorized stopping point; do not begin another batch automatically.
+Keep one compact [run record](../../references/review-run-record.md), separate from persistent configuration. It preserves finding provenance across shared PRs without a database, reviewer leaderboard or automatic prompt rewriting. Report no-op, deferred, local patch, committed, open PR and merged distinctly. For a resident repair, record delivery and call `reconciliation-snapshot` to release exclusive repair ownership. Make [one finite fresh issue pass](../../references/review-cycle.md#one-post-repair-pass), retaining worthwhile partial work and improved plans, and verifying any redundant-issue closure with explanation/link. Submit the agent report and dispositions through `reconcile` before finish. End the bounded pass when selected work reaches the authorized stopping point; do not begin another batch automatically.
+
+After winning repair ownership, inspect `summary` and the refreshed source/PR/issue
+artifacts again before selecting or implementing. Acquisition refreshes the default
+head and open provider state; if HEAD advanced it prepares a new isolated repair
+worktree. Revalidate earlier findings against this context and other open PRs.
