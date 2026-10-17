@@ -1,0 +1,9 @@
+interface:
+  display_name: "Scientific Validity Review"
+  short_description: "Trace scientific claims through data and analysis."
+  default_prompt: "Use $scientific-validity-review to check whether this analysis supports its stated scientific claims."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "codebase-memory-mcp"
+      description: "Read-only structural graph for source-verified review evidence."

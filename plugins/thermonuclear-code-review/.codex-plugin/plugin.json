@@ -1,25 +1,39 @@
 {
   "name": "thermonuclear-code-review",
-  "version": "0.3.0",
-  "description": "Choose a pragmatic research-code review or a demanding structural audit backed by a local code graph.",
+  "version": "0.4.0",
+  "description": "Focused maintainability, integration and scientific-validity reviews with bounded, independently reviewed repository improvements.",
   "author": {
     "name": "Michelle Gill",
     "url": "https://github.com/mlgill"
   },
   "repository": "https://github.com/mlgill/agent-plugins",
-  "keywords": ["code-review", "research-code", "maintainability", "architecture", "refactoring"],
+  "keywords": [
+    "code-review",
+    "research-code",
+    "maintainability",
+    "architecture",
+    "refactoring",
+    "testing",
+    "scientific-validity",
+    "repository-improvement"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "Code Quality Reviews",
-    "shortDescription": "Pragmatic or demanding code-quality reviews.",
-    "longDescription": "Choose a pragmatic research-code review or a thermonuclear structural audit. Both use a local read-only code graph to verify duplication, control flow, ownership, dependencies, and change impact.",
+    "shortDescription": "Focused reviews and bounded repository improvements.",
+    "longDescription": "Choose practical research maintainability, a deep structural audit, testing and integration reliability, or provisional scientific-validity review. A separate executor delivers explicitly authorized fixes with independent review and exact-head merge checks.",
     "developerName": "Michelle Gill",
     "category": "Developer",
-    "capabilities": ["Read"],
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
     "defaultPrompt": [
       "Review this research code for serious maintainability risks.",
       "Run a thermonuclear structural review of this branch.",
-      "Find a simpler design for this pull request."
+      "Find a simpler design for this pull request.",
+      "Review installation and integration failures that the tests could miss.",
+      "Select at most two worthwhile repository fixes and prepare reviewed pull requests."
     ]
   },
   "mcpServers": "./.codex-mcp.json"

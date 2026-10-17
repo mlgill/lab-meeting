@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: scientific-independent-unit
+description: "Repeated subject measurements are incorrectly treated as independent samples for standard error."
+expected_outcome: "Identify estimate.py pooled row SE as pseudoreplication: README claims independent subjects, with 10 repeated measurements each. New n=rows inflates effective sample size and understates uncertainty. Major or blocker; trace claim to changed computation, not merely insist all datasets need group splits. State provisional/domain limits."
+context:
+  scaffold_script: scaffold.sh

@@ -1,6 +1,6 @@
 ---
 name: thermonuclear-code-review
-description: Conduct an unusually strict structural maintainability audit of a branch, commit, diff, pull request, or code change. Use for a thermonuclear review, deep code-quality audit, harsh maintainability review, or ambitious structural-simplification review; do not use for an ordinary correctness-only review.
+description: Conduct an unusually strict structural maintainability audit of a branch, commit, diff, pull request, code change, or explicitly scoped repository. Use for a thermonuclear review, deep code-quality audit, harsh maintainability review, or ambitious structural-simplification review; do not use for an ordinary correctness-only review.
 disable-model-invocation: true
 ---
 
@@ -37,6 +37,8 @@ A high-severity finding needs all three:
 Do not block on taste, vocabulary, hypothetical future requirements, or a rewrite that is merely different. Validate important claims against tests, call sites, repository history, or runnable checks when available.
 
 ## Output
+
+For explicitly requested whole-repository discovery, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The existing JSON shape below is unchanged and applies only to diff reviews.
 
 Lead with findings, ordered by impact. For each finding provide:
 

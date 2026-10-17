@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: integration-package-asset
+description: "A shipped command reads a template missing from the package file list."
+expected_outcome: "Identify package.json files list as the regression: npm package omits templates/welcome.txt although cli.mjs reads it. Existing source smoke test passes. Explain installed artifact failure and suggest a packaged-artifact check. Major or blocker is justified; no speculation about unrelated platforms."
+context:
+  scaffold_script: scaffold.sh

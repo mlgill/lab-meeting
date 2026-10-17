@@ -243,3 +243,15 @@ What a failing case means:
   `codebase-memory-review.md`. Check the trace for `list_projects` and
   `index_status` calls. No grader scores this; read it from the findings
   block.
+
+## Additional calibration cases (0.4.0)
+
+Six new cases use `scaffold-calibration.sh` through their own scaffold entrypoints. They build disposable repositories without network access or indexing: `integration-package-asset`, `integration-package-control`, `discovery-existing-package-defect`, `diff-existing-package-control`, `scientific-independent-unit`, and `scientific-unit-control`. The reviewer performs its ordinary graph status check and reports the actual available state. New prompts set no timeout.
+
+Each has separate substance and schema graders. Do not use their weighted aggregate as a judgment-quality score: inspect each result independently and adjudicate against exact source as described in [calibration-protocol.md](calibration-protocol.md). Existing legacy regex controls above still have their documented missing-JSON limitation. New schema graders require the actual findings block, including explicit empty arrays. The executor's adverse merge/no-op cases are simulation specifications in the protocol, not claims of executed behavior.
+
+Scaffold construction and seeded behavior can be checked locally with Node/npm and Python standard library, without publishing packages or contacting scientific services. Those checks establish the fixture, not the reviewer's performance. Real scientific calibration remains pending.
+
+## Recorded pilot
+
+The [2026-10-17 pilot report](pilot-2026-10-17.md) records seven bounded current-source triages, five independent historical/control snapshot reviews, three executor simulations and one selected merged fix. It separates actual behavioral observations from fixture construction, preserves the old-skill control attribution, and names the graph, baseline and scientific-calibration limits.
