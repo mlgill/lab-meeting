@@ -5,6 +5,7 @@
 """Resident, read-only-provider review lifecycle. One JSON request/response per line."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import importlib.util
@@ -16,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import termios
 from datetime import datetime, timezone
 import uuid
 
@@ -551,6 +553,27 @@ def emit(value):
     print(json.dumps(value, sort_keys=True), flush=True)
 
 
+@contextmanager
+def machine_input(stream):
+    """Keep newline framing without a terminal's canonical editing/buffer limit."""
+    if not stream.isatty():
+        yield
+        return
+    fd = stream.fileno()
+    original = termios.tcgetattr(fd)
+    settings = original[:]
+    settings[6] = original[6][:]
+    settings[0] &= ~(termios.ICRNL | termios.INLCR | termios.IGNCR | termios.IXON | termios.IXOFF)
+    settings[3] &= ~(termios.ICANON | termios.ECHO | termios.ECHONL | termios.IEXTEN)
+    settings[6][termios.VMIN] = 1
+    settings[6][termios.VTIME] = 0
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, settings)
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, original)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['manual', 'scheduled', 'intake'])
@@ -561,31 +584,37 @@ def main():
     cycle = None
     def interrupted(signum, frame):
         raise KeyboardInterrupt(f'signal {signum}')
-    signal.signal(signal.SIGTERM, interrupted)
+    handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         cycle = Cycle(args.config, args.job, args.mode, repository=args.repository)
-        emit(cycle.summary())
-        for line in sys.stdin:
-            try:
-                emit(cycle.handle(json.loads(line)))
-            except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
-                emit({'status': 'error', 'error': str(error)})
-            if cycle.closed:
-                return 0 if cycle.receipt['status'].startswith('completed') else 1
-        cycle.close('incomplete', 'stdin EOF before finish')
-        emit(cycle.summary())
-        return 1
+        with machine_input(sys.stdin):
+            emit(cycle.summary())
+            for line in sys.stdin:
+                require(line.endswith('\n'), 'unterminated stdin request')
+                try:
+                    emit(cycle.handle(json.loads(line)))
+                except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
+                    emit({'status': 'error', 'error': str(error)})
+                if cycle.closed:
+                    return 0 if cycle.receipt['status'].startswith('completed') else 1
+            cycle.close('incomplete', 'stdin EOF before finish')
+            emit(cycle.summary())
+            return 1
     except Busy as error:
         emit({'status': 'busy', 'error': str(error)})
         return 75
-    except (CycleError, OSError, ValueError, KeyError, KeyboardInterrupt) as error:
+    except (CycleError, OSError, termios.error, ValueError, KeyError, KeyboardInterrupt) as error:
         if cycle is not None:
             cycle.close('incomplete', str(error))
         emit({'status': 'error', 'error': str(error)})
         return 2
     finally:
-        if cycle is not None and not cycle.closed:
-            cycle.close('incomplete', 'runtime exited without finish')
+        try:
+            if cycle is not None and not cycle.closed:
+                cycle.close('incomplete', 'runtime exited without finish')
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
 
 
 if __name__ == '__main__':
