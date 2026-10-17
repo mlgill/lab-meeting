@@ -8,6 +8,7 @@ import argparse
 import json
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tomllib
@@ -19,8 +20,11 @@ PERSONAS = {
     "scientific-validity-review", "testing-integration-review",
 }
 DELIVERIES = {"review", "fix", "commit", "pr", "merge"}
-RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "final_review"}
+RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "max_filed_issues", "final_review"}
 CYCLE_KEYS = {"selection", "refresh"}
+MODEL_ROLES = {"reviewer", "implementer", "organizer"}
+MODEL_FIELDS = {"model", "reasoning_effort"}
+REASONING_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 
 class ConfigError(ValueError):
@@ -55,6 +59,91 @@ def personas(value, label):
     require(not set(value) - PERSONAS, f"{label}: unknown personas: {sorted(set(value) - PERSONAS)}")
 
 
+def validate_model_policy(policy, label, root=False):
+    table(policy, {"roles"} if root else {"roles", "personas"}, set(), label)
+    require(bool(policy), f"{label}: expected nonempty policy")
+    for group, assignments in policy.items():
+        names = MODEL_ROLES if group == "roles" else PERSONAS
+        table(assignments, names, set(), f"{label}.{group}")
+        require(bool(assignments), f"{label}.{group}: expected nonempty assignments")
+        for name, fields in assignments.items():
+            location = f"{label}.{group}.{name}"
+            table(fields, MODEL_FIELDS, set(), location)
+            require(bool(fields), f"{location}: expected model or reasoning_effort")
+            for key, value in fields.items():
+                string(value, f"{location}.{key}")
+                if key == "model":
+                    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", value) is not None,
+                            f"{location}.model: expected explicit model identifier")
+                else:
+                    require(value in REASONING_EFFORTS,
+                            f"{location}.reasoning_effort: unsupported reasoning string")
+
+
+def resolve_models(config, path, repo_id, job, selected_personas, task_policy=None):
+    """Return only explicit assignments, preserving the origin of each field."""
+    roles, persona_assignments = {}, {}
+
+    def overlay(target, fields, source):
+        for key, value in fields.items():
+            target["values"][key] = value
+            target["sources"][key] = f"{source}.{key}"
+
+    def blank():
+        return {"values": {}, "sources": {}}
+
+    layers = []
+    if "model_policy" in config:
+        layers.append((config["model_policy"], f"{path}:model_policy"))
+    if repo_id is not None and "model_policy" in config["repositories"][repo_id]:
+        layers.append((config["repositories"][repo_id]["model_policy"],
+                       f"{path}:repositories.{repo_id}.model_policy"))
+    # Roles at root/repository level precede repository persona assignments.
+    for policy, source in layers:
+        if "roles" in policy:
+            for role, fields in policy["roles"].items():
+                if role not in roles:
+                    roles[role] = blank()
+                overlay(roles[role], fields, f"{source}.roles.{role}")
+    for persona in selected_personas:
+        persona_assignments[persona] = blank()
+        if "reviewer" in roles:
+            for key in MODEL_FIELDS:
+                if key in roles["reviewer"]["values"]:
+                    persona_assignments[persona]["values"][key] = roles["reviewer"]["values"][key]
+                    persona_assignments[persona]["sources"][key] = roles["reviewer"]["sources"][key]
+        for policy, source in layers:
+            if "personas" in policy and persona in policy["personas"]:
+                overlay(persona_assignments[persona], policy["personas"][persona],
+                        f"{source}.personas.{persona}")
+    task_layers = []
+    if job is not None and "model_policy" in job[1]:
+        task_layers.append((job[1]["model_policy"], f"{path}:jobs.{job[0]}.model_policy"))
+    if task_policy is not None:
+        validate_model_policy(task_policy, "invocation.model_policy")
+        task_layers.append((task_policy, "invocation:model_policy"))
+    for policy, source in task_layers:
+        if "roles" in policy:
+            for role, fields in policy["roles"].items():
+                if role not in roles:
+                    roles[role] = blank()
+                overlay(roles[role], fields, f"{source}.roles.{role}")
+                if role == "reviewer":
+                    for target in persona_assignments.values():
+                        overlay(target, fields, f"{source}.roles.{role}")
+        if "personas" in policy:
+            for persona in selected_personas:
+                if persona in policy["personas"]:
+                    overlay(persona_assignments[persona], policy["personas"][persona],
+                            f"{source}.personas.{persona}")
+    persona_assignments = {name: value for name, value in persona_assignments.items() if value["values"]}
+    for group, assignments in (("roles", roles), ("personas", persona_assignments)):
+        for name, assignment in assignments.items():
+            require(set(assignment["values"]) == MODEL_FIELDS,
+                    f"model assignment {group}.{name}: requires explicit model and reasoning_effort after inheritance")
+    return {"roles": roles, "personas": persona_assignments}
+
+
 def run_fields(value, label, complete):
     if "personas" in value:
         personas(value["personas"], f"{label}.personas")
@@ -65,7 +154,7 @@ def run_fields(value, label, complete):
             raise ConfigError(f"{label}: missing {key}; provide it explicitly")
     if "delivery" in value:
         require(value["delivery"] in DELIVERIES, f"{label}.delivery: expected one of {sorted(DELIVERIES)}")
-    for key in ("max_issues", "max_prs"):
+    for key in ("max_issues", "max_prs", "max_filed_issues"):
         if key in value:
             require(type(value[key]) is int and value[key] >= 0, f"{label}.{key}: expected nonnegative integer")
     if "final_review" in value:
@@ -90,7 +179,7 @@ def job_repositories(job, label):
 def read_config(path):
     with path.open("rb") as stream:
         config = tomllib.load(stream)
-    table(config, {"schema_version", "machine", "state_dir", "repositories", "jobs"},
+    table(config, {"schema_version", "machine", "state_dir", "repositories", "jobs", "model_policy"},
           {"schema_version", "repositories"}, "config")
     require(type(config["schema_version"]) is int and config["schema_version"] == 1,
             "schema_version: expected integer 1")
@@ -99,12 +188,16 @@ def read_config(path):
     if "state_dir" in config:
         string(config["state_dir"], "state_dir")
         require(Path(config["state_dir"]).is_absolute(), "state_dir: expected absolute path")
+    if "model_policy" in config:
+        validate_model_policy(config["model_policy"], "model_policy", root=True)
     repos = config["repositories"]
     require(type(repos) is dict and bool(repos), "repositories: expected nonempty table")
     for name, repo in repos.items():
         string(name, "repository ID")
         label = f"repositories.{name}"
-        table(repo, {"path", "remote", "personas", "exclude"}, {"path", "personas"}, label)
+        table(repo, {"path", "remote", "personas", "exclude", "model_policy"}, {"path", "personas"}, label)
+        if "model_policy" in repo:
+            validate_model_policy(repo["model_policy"], f"{label}.model_policy")
         string(repo["path"], f"{label}.path")
         require(Path(repo["path"]).is_absolute(), f"{label}.path: expected absolute path")
         personas(repo["personas"], f"{label}.personas")
@@ -117,8 +210,10 @@ def read_config(path):
         for name, job in config["jobs"].items():
             string(name, "job ID")
             label = f"jobs.{name}"
-            table(job, RUN_KEYS | CYCLE_KEYS | {"repository", "repositories", "schedule"},
+            table(job, RUN_KEYS | CYCLE_KEYS | {"repository", "repositories", "schedule", "model_policy"},
                   {"scope", "delivery"}, label)
+            if "model_policy" in job:
+                validate_model_policy(job["model_policy"], f"{label}.model_policy")
             repo_ids = job_repositories(job, label)
             for repo_id in repo_ids:
                 require(repo_id in repos, f"{label}: unknown repository {repo_id}")
@@ -168,13 +263,13 @@ def verify_checkout(values):
     return verified
 
 
-def resolve_cycle(config_path, job_id):
+def resolve_cycle(config_path, job_id, model_policy=None):
     """Resolve an explicit lifecycle job without fetching, creating state, or executing work."""
     path = Path(config_path).expanduser().resolve()
-    return _resolve_cycle(read_config(path), path, job_id)
+    return _resolve_cycle(read_config(path), path, job_id, model_policy)
 
 
-def _resolve_cycle(config, path, job_id):
+def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=None):
     require("jobs" in config and job_id in config["jobs"], f"unknown job: {job_id}")
     job = config["jobs"][job_id]
     for key in ("machine", "state_dir"):
@@ -195,21 +290,31 @@ def _resolve_cycle(config, path, job_id):
         if "personas" in job:
             repo_values["personas"] = job["personas"]
             repo_sources["personas"] = f"{path}:jobs.{job_id}.personas"
+        if selected_personas is not None:
+            personas(selected_personas, "run.personas")
+            repo_values["personas"] = selected_personas
+            repo_sources["personas"] = "invocation:--persona"
+        assignments = resolve_models(config, path, repo_id, (job_id, job), repo_values["personas"], model_policy)
         verification = verify_checkout({**repo_values, "machine": values["machine"]})
         push_urls = git(repo_values["path"], "remote", "get-url", "--push", "--all", "origin").splitlines()
         require(push_urls == [repo_values["remote"]],
                 f"remote: origin push URL must equal configured URL: {repo_id}")
         verification["push_origin"] = push_urls[0]
         repositories.append({"id": repo_id, "values": repo_values,
-                             "sources": repo_sources, "verification": verification})
+                             "sources": repo_sources, "verification": verification, "model_assignments": assignments})
     return {"status": "resolved", "execution": "preview_only",
             "selection": {"config": str(path), "job": job_id, "repositories": repo_ids},
             "values": values, "sources": sources, "repositories": repositories,
-            "unspecified": sorted({"max_issues", "max_prs", "final_review", "schedule"} - set(values))}
+            "unspecified": sorted({"max_issues", "max_prs", "max_filed_issues", "final_review", "schedule"} - set(values))}
 
 
 def resolve(args):
     values, sources = {}, {}
+    config, config_path, repo_id, job = {}, None, None, None
+    task_policy = None
+    if args.model_policy is not None:
+        task_policy = json.loads(args.model_policy)
+        validate_model_policy(task_policy, "invocation.model_policy")
 
     def add(key, value, source):
         values[key] = value
@@ -228,7 +333,7 @@ def resolve(args):
             if "repositories" in job:
                 require(args.machine is None and args.remote is None,
                         "--machine and --remote cannot override configured identity")
-                result = _resolve_cycle(config, config_path, args.job)
+                result = _resolve_cycle(config, config_path, args.job, task_policy, args.personas)
                 for key in RUN_KEYS:
                     value = getattr(args, key)
                     if value is None:
@@ -272,11 +377,13 @@ def resolve(args):
     for key in ("path", "machine", "remote"):
         if key in values:
             string(values[key], key)
+    assignments = resolve_models(config, config_path, repo_id,
+        (args.job, job) if job is not None else None, values["personas"], task_policy)
     verification = verify_checkout(values)
     return {"status": "resolved", "execution": "preview_only", "selection": selection,
             "values": values, "sources": sources,
             "unspecified": sorted((RUN_KEYS | {"exclude", "remote", "machine", "schedule"}) - set(values)),
-            "verification": verification}
+            "verification": verification, "model_assignments": assignments}
 
 
 def main():
@@ -287,9 +394,11 @@ def main():
     preview = sub.add_parser("resolve", allow_abbrev=False, help="preview settings and verify selected local checkout")
     for name in ("config", "job", "repo", "path", "scope", "delivery", "remote", "machine"):
         preview.add_argument(f"--{name}")
+    preview.add_argument("--model-policy", help="explicit task model policy as JSON")
     preview.add_argument("--persona", dest="personas", action="append")
     preview.add_argument("--max-issues", type=int)
     preview.add_argument("--max-prs", type=int)
+    preview.add_argument("--max-filed-issues", type=int)
     preview.add_argument("--final-review", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args()
     try:
@@ -303,7 +412,7 @@ def main():
             output = resolve(args)
         print(json.dumps(output, indent=2, sort_keys=True))
         return 0
-    except (ConfigError, OSError, tomllib.TOMLDecodeError) as error:
+    except (ConfigError, OSError, tomllib.TOMLDecodeError, json.JSONDecodeError) as error:
         print(f"review-run: {error}", file=sys.stderr)
         return 2
 
