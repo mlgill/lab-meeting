@@ -251,3 +251,7 @@ Six new cases use `scaffold-calibration.sh` through their own scaffold entrypoin
 Each has separate substance and schema graders. Do not use their weighted aggregate as a judgment-quality score: inspect each result independently and adjudicate against exact source as described in [calibration-protocol.md](calibration-protocol.md). Existing legacy regex controls above still have their documented missing-JSON limitation. New schema graders require the actual findings block, including explicit empty arrays. The executor's adverse merge/no-op cases are simulation specifications in the protocol, not claims of executed behavior.
 
 Scaffold construction and seeded behavior can be checked locally with Node/npm and Python standard library, without publishing packages or contacting scientific services. Those checks establish the fixture, not the reviewer's performance. Real scientific calibration remains pending.
+
+## Recorded pilot
+
+The [2026-10-17 pilot report](pilot-2026-10-17.md) records seven bounded current-source triages, five independent historical/control snapshot reviews, three executor simulations and one selected merged fix. It separates actual behavioral observations from fixture construction, preserves the old-skill control attribution, and names the graph, baseline and scientific-calibration limits.
