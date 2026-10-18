@@ -1,13 +1,13 @@
 {
   "name": "thermonuclear-code-review",
   "displayName": "Code Quality Reviews",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
   "author": {
     "name": "Michelle Gill",
     "url": "https://github.com/mlgill"
   },
-  "repository": "https://github.com/mlgill/agent-plugins",
+  "repository": "https://github.com/mlgill/thermonuclear-code-review",
   "keywords": [
     "code-review",
     "research-code",
