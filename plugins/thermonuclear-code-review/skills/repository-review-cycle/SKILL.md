@@ -39,7 +39,13 @@ Select from the combined, deduplicated findings across all repositories. Before 
 
 Give each coherent PR one implementation owner and an isolated branch/worktree based on the prepared source. Verify actual push destinations immediately before writes. Use focused regression checks and any independent review required by the repository, request or configured policy. An open-PR delivery stage authorizes preparing and opening PRs for the user; it does not authorize merging, live deployment, configuration changes or service operations.
 
-Record every selected repository's outcome, persona report paths, issue dispositions and PR heads through the launcher. It verifies reported PR state and heads using provider readback. PRs awaiting human review are delivered work, not unresolved implementation tasks; changed or closed PRs can make the repository eligible on a future run. Unimplemented or blocked findings remain explicit pending work.
+Complete the readiness handoff in Repository Improvement before recording delivery:
+explicitly promote completed, tested and independently reviewed PRs when review is
+required, then read back their exact head/base and non-draft state. Missing merge
+authority does not block this PR delivery step. Keep unfinished or blocked drafts
+with a concrete reason; never promote another active owner's WIP.
+
+Record every selected repository's outcome, persona report paths, issue dispositions and PR heads through the launcher. It verifies reported PR state and heads using provider readback. Ready PRs awaiting release are delivered work; changed or closed PRs can make the repository eligible on a future run. `deferred-draft` entries retain pending findings and retry eligibility, even when a PR exists. The launcher only reads provider state; the agent owns authorized promotion and verification.
 
 After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass): inspect the exact refreshed source and open PRs, assess the frozen issue set, update worthwhile partial/improved plans, close only fully redundant work with verified explanation/link, submit reports and dispositions through `reconcile`, and stop without another repair batch. Reports arriving after the snapshot remain future work. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. EOF or interruption is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
 

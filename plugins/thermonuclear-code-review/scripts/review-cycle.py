@@ -150,8 +150,9 @@ class Provider:
         for page in pages:
             for pr in page:
                 require(pr['state'] == 'open', 'provider returned non-open PR')
+                require(type(pr['draft']) is bool, 'provider PR draft state must be boolean')
                 prs.append({'number': pr['number'], 'url': pr['html_url'], 'title': pr['title'],
-                            'body': pr['body'], 'head': pr['head']['sha'],
+                            'body': pr['body'], 'draft': pr['draft'], 'head': pr['head']['sha'],
                             'head_ref': pr['head']['ref'], 'head_repository': pr['head']['repo']['full_name'] if pr['head']['repo'] else None,
                             'base': pr['base']['sha'], 'base_ref': pr['base']['ref'],
                             'base_repository': pr['base']['repo']['full_name']})
@@ -361,7 +362,7 @@ class Cycle:
             raise
 
     def fingerprint(self, repo, prepared):
-        identities = [{key: pr[key] for key in ('number', 'head', 'head_ref', 'head_repository', 'base', 'base_ref', 'base_repository')}
+        identities = [{key: pr[key] for key in ('number', 'head', 'head_ref', 'head_repository', 'base', 'base_ref', 'base_repository', 'draft')}
                       for pr in prepared['open_prs']]
         return digest({'repository': repo['values'], 'model_assignments': repo['model_assignments'], 'policy': self.values, 'review_mode': self.mode,
                        'head': prepared['head'], 'open_prs': identities, 'open_issues': prepared['open_issues'],
@@ -622,7 +623,7 @@ class Cycle:
         if 'max_prs' in self.values:
             other_count = sum(len(rec['prs']) for key, rec in self.receipt['records'].items() if key != rid)
             require(other_count + len(prs) <= self.values['max_prs'], 'global max_prs exceeded')
-        verified_prs, delivered = [], set()
+        verified_prs, delivered, assigned = [], set(), set()
         if prs:
             live = {pr['number']: pr for pr in self.provider.open_prs(repo['configuration']['values']['remote'])}
             for pr in prs:
@@ -631,10 +632,21 @@ class Cycle:
                 require(actual['head'] == pr['expected_head'] and actual['base_ref'] == repo['base_ref'], 'PR head/base readback mismatch')
                 issue_ids = pr['issue_ids']
                 require(type(issue_ids) is list and bool(issue_ids) and len(set(issue_ids)) == len(issue_ids), 'PR requires unique selected issue IDs')
-                require(set(issue_ids) <= {item['id'] for item in outcomes if item['status'] == 'pr-open'} and not delivered & set(issue_ids), 'PR issue IDs must match delivered outcomes exactly once')
-                delivered.update(issue_ids)
-                entry = {'number': pr['number'], 'head': actual['head'], 'url': actual['url'], 'issue_ids': issue_ids}
-                if 'final_review' in self.values and self.values['final_review']:
+                require(type(actual['draft']) is bool, 'provider PR draft state must be boolean')
+                deferred_draft = pr.get('delivery_state') == 'deferred-draft'
+                require('delivery_state' not in pr or pr['delivery_state'] in {'deferred-draft', 'ready-awaiting-release'}, 'invalid PR delivery state')
+                require(actual['draft'] == deferred_draft, 'completed PR must be ready; unfinished draft requires deferred-draft and reason')
+                outcome = 'deferred' if deferred_draft else 'pr-open'
+                require(set(issue_ids) <= {item['id'] for item in outcomes if item['status'] == outcome} and not assigned & set(issue_ids), 'PR issue IDs must match delivered outcomes exactly once (drafts require deferred outcomes)')
+                assigned.update(issue_ids)
+                entry = {'number': pr['number'], 'head': actual['head'], 'url': actual['url'], 'issue_ids': issue_ids,
+                         'draft': actual['draft'], 'delivery_state': 'deferred-draft' if deferred_draft else 'ready-awaiting-release'}
+                if deferred_draft:
+                    require(type(pr.get('reason')) is str and pr['reason'].strip(), 'deferred-draft requires reason')
+                    entry['reason'] = pr['reason']
+                else:
+                    delivered.update(issue_ids)
+                if not deferred_draft and 'final_review' in self.values and self.values['final_review']:
                     review = pr['final_review']
                     require(review['head'] == pr['expected_head'] and review['approved'] is True, 'final review must approve exact PR head')
                     entry['final_review'] = {**review, 'report': self.artifact(review['report'])}
@@ -681,6 +693,8 @@ class Cycle:
                 current = {pr['number']: pr for pr in latest}
                 for pr in record['prs']:
                     require(pr['number'] in current and current[pr['number']]['head'] == pr['head'] and current[pr['number']]['base_ref'] == repo['base_ref'], 'PR changed after recording; refresh and record again')
+                    require('draft' in pr and 'delivery_state' in pr, 'legacy PR readiness is unverified; refresh and record again')
+                    require(type(current[pr['number']]['draft']) is bool and current[pr['number']]['draft'] == pr['draft'], 'PR readiness changed after recording; refresh and record again')
                     if 'final_review' in pr:
                         report = pr['final_review']['report']
                         require(self.artifact(report['path']) == report, 'final review report changed after recording')

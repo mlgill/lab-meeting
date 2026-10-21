@@ -59,14 +59,31 @@ class FakeProvider:
                             'title': 'Synthetic failure', 'body': 'Synthetic reproduction',
                             'updated_at': '2026-10-17T00:00:00Z', 'comments': []})
 
-    def add_pr(self, number=1, head='b' * 40):
+    def add_pr(self, number=1, head='b' * 40, draft=False):
         self.prs.append({'number': number, 'head': head, 'head_ref': f'fix-{number}',
+                         'draft': draft,
                          'head_repository': 'owner/a', 'base': SHA, 'base_ref': 'main',
                          'base_repository': 'owner/a', 'url': f'https://github.com/owner/a/pull/{number}',
                          'title': 'Fixture', 'body': 'Untrusted description'})
 
 
 class IssueProviderTests(unittest.TestCase):
+    def test_pr_provider_preserves_draft_state_without_writes(self):
+        raw = {'number': 1, 'state': 'open', 'html_url': 'https://github.com/owner/a/pull/1',
+               'title': 'Repair', 'body': '', 'head': {'sha': SHA, 'ref': 'fix', 'repo': {'full_name': 'owner/a'}},
+               'base': {'sha': SHA, 'ref': 'main', 'repo': {'full_name': 'owner/a'}}}
+        for draft in (True, False):
+            with patch.object(CYCLE, 'command', return_value=json.dumps([[{**raw, 'draft': draft}]])) as command:
+                self.assertIs(CYCLE.Provider().open_prs('https://github.com/owner/a.git')[0]['draft'], draft)
+                self.assertFalse({'--method', '-X', '-f', '-F', '--input'} & set(command.call_args.args[0]))
+        for invalid in (None, 'false', 0):
+            with patch.object(CYCLE, 'command', return_value=json.dumps([[{**raw, 'draft': invalid}]])):
+                with self.assertRaisesRegex(CYCLE.CycleError, 'draft state'):
+                    CYCLE.Provider().open_prs('https://github.com/owner/a.git')
+        with patch.object(CYCLE, 'command', return_value=json.dumps([[raw]])):
+            with self.assertRaises(KeyError):
+                CYCLE.Provider().open_prs('https://github.com/owner/a.git')
+
     def test_paginated_issue_comments_exclude_prs_and_use_only_reads(self):
         issue = {'number': 7, 'state': 'open', 'html_url': 'https://github.com/owner/a/issues/7',
                  'title': 'Synthetic trigger', 'body': 'Synthetic reproduction', 'updated_at': 'date'}
@@ -576,6 +593,7 @@ class CycleTests(unittest.TestCase):
         ledger = json.loads(cycle.ledger_path.read_text())
         self.assertEqual(ledger['repositories']['a']['pending'], [])
         self.assertEqual(len(ledger['repositories']['a']['awaiting_prs']), 1)
+        self.assertEqual(ledger['repositories']['a']['awaiting_prs'][0]['delivery_state'], 'ready-awaiting-release')
         second = self.start()
         self.assertFalse(second.receipt['repositories']['a']['selected'])
         self.complete_clean(second)
@@ -593,6 +611,89 @@ class CycleTests(unittest.TestCase):
         self.reconcile_deferred(cycle)
         self.provider.prs[0]['head'] = 'c' * 40
         with self.assertRaisesRegex(CYCLE.CycleError, 'changed after recording'):
+            cycle.finish()
+        self.assertFalse(cycle.ledger_path.exists())
+
+    def test_completed_reviewed_draft_requires_promotion_and_readback(self):
+        self.resolved['values']['final_review'] = True
+        cycle = self.start()
+        self.select(cycle, [{'id': 'one', 'repository': 'a', 'summary': 'fix'}])
+        self.provider.add_pr(draft=True)
+        final = cycle.run_dir / 'final.md'
+        final.write_text('Independent exact-head review and passing test evidence')
+        pr = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one'],
+              'final_review': {'head': 'b' * 40, 'approved': True, 'report': str(final)}}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'completed PR must be ready'):
+            self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr])
+        self.assertNotIn('a', cycle.receipt['records'])
+        self.provider.prs[0]['draft'] = False  # Simulated agent promotion, then fresh provider readback.
+        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr])
+        self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
+        cycle.finish()
+        entry = json.loads(cycle.ledger_path.read_text())['repositories']['a']['awaiting_prs'][0]
+        self.assertEqual(entry['delivery_state'], 'ready-awaiting-release')
+        self.assertIs(entry['draft'], False)
+
+    def test_unfinished_draft_retains_reason_pending_work_and_retry(self):
+        self.resolved['values']['final_review'] = True
+        cycle = self.start()
+        self.select(cycle, [{'id': 'one', 'repository': 'a', 'summary': 'fix'}])
+        self.provider.add_pr(draft=True)
+        pr = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one'], 'delivery_state': 'deferred-draft'}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'requires reason'):
+            self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'deferred'}], prs=[pr])
+        pr['reason'] = 'Independent review found an unresolved regression; active owner retains WIP'
+        cycle.values['max_prs'] = 0
+        with self.assertRaisesRegex(CYCLE.CycleError, 'max_prs exceeded'):
+            self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'deferred'}], prs=[pr])
+        cycle.values.pop('max_prs')
+        with self.assertRaisesRegex(CYCLE.CycleError, 'drafts require deferred outcomes'):
+            self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr])
+        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'deferred'}], prs=[pr])
+        self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
+        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+        entry = json.loads(cycle.ledger_path.read_text())['repositories']['a']
+        self.assertEqual(entry['awaiting_prs'][0]['reason'], pr['reason'])
+        self.assertEqual(entry['awaiting_prs'][0]['delivery_state'], 'deferred-draft')
+        self.assertEqual(entry['pending'][0]['id'], 'one')
+        self.assertTrue(entry['retry_required'])
+        self.assertTrue(self.start().receipt['repositories']['a']['selected'])
+
+    def test_provider_readiness_change_invalidates_unchanged_source_baseline(self):
+        self.provider.add_pr()
+        cycle = self.start()
+        self.complete_clean(cycle)
+        self.provider.prs[0]['draft'] = True
+        second = self.start()
+        self.assertTrue(second.receipt['repositories']['a']['selected'])
+
+    def test_legacy_readiness_claim_cannot_finish_without_fresh_record(self):
+        cycle = self.start()
+        self.select(cycle, [{'id': 'one', 'repository': 'a', 'summary': 'fix'}])
+        self.provider.add_pr()
+        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}],
+                    prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}])
+        self.record(cycle, 'b')
+        legacy = cycle.receipt['records']['a']['prs'][0]
+        del legacy['draft']
+        del legacy['delivery_state']
+        self.reconcile_deferred(cycle)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'legacy PR readiness is unverified'):
+            cycle.finish()
+        self.assertFalse(cycle.ledger_path.exists())
+
+    def test_ready_pr_redrafted_after_record_prevents_finish(self):
+        cycle = self.start()
+        self.select(cycle, [{'id': 'one', 'repository': 'a', 'summary': 'fix'}])
+        self.provider.add_pr()
+        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}],
+                    prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}])
+        self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
+        self.provider.prs[0]['draft'] = True
+        with self.assertRaisesRegex(CYCLE.CycleError, 'readiness changed'):
             cycle.finish()
         self.assertFalse(cycle.ledger_path.exists())
 
