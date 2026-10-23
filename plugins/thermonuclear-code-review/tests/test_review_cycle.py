@@ -876,10 +876,13 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(resumed.summary()['previous_incomplete_cycle']['status'], 'unreadable')
 
 
-    def companion_fixture(self, draft=False):
+    def companion_fixture(self, draft=False, grouped=False):
         self.resolved['values']['final_review'] = True
         cycle = self.start()
-        self.select(cycle, [{'id': 'canonical', 'repository': 'a', 'summary': 'one underlying defect'}])
+        selected = [{'id': 'canonical', 'repository': 'a', 'summary': 'one underlying defect'}]
+        if grouped:
+            selected.append({'id': 'resolved', 'repository': 'a', 'summary': 'other fix in grouped primary'})
+        self.select(cycle, selected)
         self.provider.add_pr(1)
         self.provider.add_pr(2, head='c' * 40, draft=draft)
         self.provider.prs[1].update(base_repository='owner/b', url='https://github.com/owner/b/pull/2')
@@ -888,6 +891,8 @@ class CycleTests(unittest.TestCase):
         final.write_text('Independent reviews of each destination exact head and integration tests')
         primary = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['canonical'],
                    'final_review': {'head': 'b' * 40, 'approved': True, 'report': str(final)}}
+        if grouped:
+            primary['issue_ids'].append('resolved')
         companion = {'number': 2, 'expected_head': 'c' * 40, 'companion_issue_ids': ['canonical'],
                      'final_review': {'head': 'c' * 40, 'approved': True, 'report': str(final)}}
         if draft:
@@ -895,7 +900,7 @@ class CycleTests(unittest.TestCase):
         return cycle, primary, companion
 
     def record_primary(self, cycle, primary):
-        self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[primary])
+        self.record(cycle, 'a', status='pr-open', issues=[{'id': identity, 'status': 'pr-open'} for identity in primary['issue_ids']], prs=[primary])
 
     def test_cross_repository_companion_finish_and_ledger_restore(self):
         cycle, primary, companion = self.companion_fixture()
@@ -978,8 +983,8 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(all(repo['selected'] for repo in restored.receipt['repositories'].values()))
         self.assertEqual(restored.receipt['repositories']['b']['prior_awaiting_prs'][0]['delivery_state'], 'deferred-draft')
 
-    def merged_resume_fixture(self):
-        first, primary, companion = self.companion_fixture(draft=True)
+    def merged_resume_fixture(self, grouped=False):
+        first, primary, companion = self.companion_fixture(draft=True, grouped=grouped)
         self.record_primary(first, primary)
         self.record(first, 'b', status='pr-open', prs=[companion])
         self.reconcile_deferred(first)
@@ -991,7 +996,7 @@ class CycleTests(unittest.TestCase):
         self.select(second, [{'id': 'canonical', 'repository': 'a', 'summary': 'one underlying defect'}])
         final = second.run_dir / 'resume-final.md'
         final.write_text('Current independent exact-head primary and companion review')
-        historical = {**primary, 'delivery_state': 'merged-primary',
+        historical = {**primary, 'issue_ids': ['canonical'], 'delivery_state': 'merged-primary',
                       'final_review': {**primary['final_review'], 'report': str(final)}}
         companion['final_review']['report'] = str(final)
         return second, historical, companion, merged
@@ -999,6 +1004,28 @@ class CycleTests(unittest.TestCase):
     def record_historical_primary(self, cycle, historical):
         self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[historical],
                     pending_resolutions=[{'id': 'canonical', 'reason': 'Verified historical primary; companion delivered or explicitly retained'}])
+
+    def test_grouped_primary_resumes_only_remaining_canonical_subset(self):
+        second, historical, companion, merged = self.merged_resume_fixture(grouped=True)
+        self.assertEqual(second.receipt['repositories']['a']['prior_pending'][0]['primary_delivery']['issue_ids'], ['canonical', 'resolved'])
+        self.assertEqual([item['id'] for item in second.receipt['selected_issues']], ['canonical'])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'unique delivered canonical'):
+            self.record_historical_primary(second, {**historical, 'issue_ids': ['foreign']})
+        origin = second.receipt['repositories']['a']
+        with patch.dict(origin, {'prior_awaiting_prs': [], 'prior_pending': [{**item, 'primary_delivery': {**item['primary_delivery'], 'issue_ids': ['resolved']}} for item in origin['prior_pending']]}):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'retained canonical'):
+                self.record_historical_primary(second, historical)
+        self.provider.prs[0]['draft'] = False
+        del companion['delivery_state']
+        del companion['reason']
+        self.record_historical_primary(second, historical)
+        self.assertEqual(second.receipt['records']['a']['prs'][0]['prior_delivery']['issue_ids'], ['canonical', 'resolved'])
+        self.record(second, 'b', status='pr-open', prs=[companion])
+        self.reconcile_deferred(second)
+        self.assertEqual(second.finish()['status'], 'completed')
+        ledger = json.loads(second.ledger_path.read_text())['repositories']
+        self.assertEqual(ledger['a']['pending'], [])
+        self.assertEqual(ledger['a']['awaiting_prs'], [])
 
     def test_merged_primary_resumes_companion_across_repeated_deferrals(self):
         second, historical, companion, merged = self.merged_resume_fixture()

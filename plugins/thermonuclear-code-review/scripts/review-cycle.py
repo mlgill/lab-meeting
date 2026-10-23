@@ -551,7 +551,7 @@ class Cycle:
         prior = list(repo['prior_awaiting_prs']) + [item['primary_delivery'] for item in repo['prior_pending'] if 'primary_delivery' in item]
         head = pr['expected_head'] if 'expected_head' in pr else pr['head']
         matches = [item for item in prior if item['number'] == pr['number'] and item['head'] == head
-                   and 'issue_ids' in item and item['issue_ids'] == pr['issue_ids']
+                   and 'issue_ids' in item and set(pr['issue_ids']) <= set(item['issue_ids'])
                    and item['delivery_state'] == 'ready-awaiting-release' and item['draft'] is False]
         require(bool(matches), 'merged primary requires retained canonical head provenance')
         actual = self.provider.merged_pr(repo['configuration']['values']['remote'], pr['number'])
