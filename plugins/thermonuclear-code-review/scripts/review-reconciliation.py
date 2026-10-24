@@ -99,7 +99,8 @@ def record(cycle, request):
 
 def verify_finish(cycle):
     repair = cycle.receipt['repair']
-    if repair['permission'] != 'authorized' or not cycle.receipt['selected_issues']:
+    merged_existing = any(pr.get('delivery_state') in {'merged-existing', 'deferred-existing'} for record in cycle.receipt['records'].values() for pr in record['prs'])
+    if repair['permission'] != 'authorized' or not (cycle.receipt['selected_issues'] or merged_existing):
         return
     state = cycle.receipt.get('reconciliation')
     cycle_require(cycle, state is not None and not repair['owner'], 'end repair and complete one reconciliation pass before finish')

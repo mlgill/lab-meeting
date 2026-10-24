@@ -47,9 +47,24 @@ with a concrete reason; never promote another active owner's WIP.
 
 Record every selected repository's outcome, persona report paths, issue dispositions and PR heads through the launcher. It verifies reported PR state and heads using provider readback. Ready PRs awaiting release are delivered work; changed or closed PRs can make the repository eligible on a future run. `deferred-draft` entries retain pending findings and retry eligibility, even when a PR exists. The launcher only reads provider state; the agent owns authorized promotion and verification.
 
+With explicit `delivery = "merge"`, this review/repair run owns prompt merging
+of eligible completed PRs after the [exact-head merge gate](../repository-improvement/SKILL.md#exact-head-merge-gate).
+This includes startup ready PRs from earlier intake or review runs even when no
+new findings survive; acquire repair ownership, submit an empty selection, and
+use the protocol's `merged-existing` evidence without inventing canonical issues.
+Never take over active WIP. Verify independent exact-head approval, tests,
+current-base integration and dependency order, then use the provider expected-head
+guard. Bind integration evidence to the actual merge commit first parent and
+verify the approved head is another parent; reassess and test a racing base before
+claiming success. Record `merged` source separately from open/deferred work.
+Unmerged ready PRs remain `deferred-ready` or `deferred-existing`, pending retry;
+release consumes already merged source and does not finish these merges. Follow
+the [merge protocol](../../references/review-cycle.md#explicit-merge-delivery).
+Merging never authorizes deployment, live configuration changes or service work.
+
 After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass): inspect the exact refreshed source and open PRs, assess the frozen issue set, update worthwhile partial/improved plans, close only fully redundant work with verified explanation/link, submit reports and dispositions through `reconcile`, and stop without another repair batch. Reports arriving after the snapshot remain future work. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. EOF or interruption is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
 
-Report worthwhile findings, PR links and consequential coverage limits concisely. Keep no-op, deferred, failed and PR-open outcomes distinct. A completed manual invocation or a fixture test is not evidence of a completed scheduler-fired run.
+Report worthwhile findings, PR links and consequential coverage limits concisely. Keep no-op, deferred, failed, PR-open and verified merged outcomes distinct. A completed manual invocation or a fixture test is not evidence of a completed scheduler-fired run.
 
 After winning repair ownership, inspect `summary` and the refreshed source/PR/issue
 artifacts again before selecting or implementing. Acquisition refreshes the default
