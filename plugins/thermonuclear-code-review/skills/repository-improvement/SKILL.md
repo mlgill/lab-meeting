@@ -48,6 +48,19 @@ Independent patch review is required when the request, repository rules or resol
 3. Address actionable feedback, rerun affected checks and obtain review of relevant revisions. Reassess repeated unresolved concerns with the invoking agent; defer or ask a focused question when progress requires a decision or new evidence. Do not repeat a successful review or test suite without a relevant change or unresolved concern.
 4. Deliver to the requested stage: local patch, commit or focused PR. Before pushing or opening/updating a PR, verify the actual push destination and provider repository against the authorized target; the configuration helper checks the origin fetch URL, which may differ from a separate push URL. A PR describes the trigger, before/after behavior and verification limits; attach it to the task when the host supports that. Do not create a PR for a commit-only request.
 
+Temporary draft PRs are valid during implementation. Before delivering a completed
+PR, confirm passing required tests and any required independent review on its exact
+current head, resolve review findings, then explicitly mark it ready and read back
+the provider's non-draft state and unchanged head/base. On GitHub use `gh pr ready`
+against the verified repository and PR, followed by fresh provider metadata.
+PR delivery authority covers this readiness handoff; missing merge authority is
+not a reason to leave completed work draft. Record it as `ready-awaiting-release`;
+merge and deployment keep their own gates. Unfinished work, another active owner's
+WIP, unresolved review, or unverified readiness remains `deferred-draft` with its
+concrete reason and remaining work. Do not promote drafts in bulk or take over
+another owner's branch. If promotion fails or its result is uncertain, inspect
+provider state before retrying and report the delivery deferral honestly.
+
 Repository permission does not authorize live service mutations, publishing, deployment, credential changes or expensive scientific runs. Use isolated fixtures and simulated adapters for verification; carry any deployment gate separately. A merge that triggers a known automatic deployment needs authorization covering that consequence.
 
 ## Exact-head merge gate
