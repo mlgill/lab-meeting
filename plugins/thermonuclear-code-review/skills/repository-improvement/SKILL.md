@@ -69,6 +69,16 @@ Merge only when the user authorized merging and the invoking agent accepted the 
 
 Use the provider's expected-head guard (for GitHub, `gh pr merge --match-head-commit <reviewed-sha>`) so a racing push cannot merge unreviewed code. If the provider cannot enforce an expected head, stop before merging and report that limitation. Do not enable unattended auto-merge as a substitute for this gate.
 
+For resident `delivery = "merge"`, retain the independent approval, exact-head
+test results, current-base assessment, dependency checks and expected-head guard
+in the protocol's merge evidence. Prefer merge commits: verify the actual first
+parent is the tested integration base and another parent is the approved head.
+PR base metadata alone can be stale after predecessor merges. A racing base
+requires relevant integration verification before completion. Review and merge
+eligible completed startup PRs, including drafts after readiness handoff, even with no new findings, using `merged-existing`
+without manufacturing canonical issues. Keep unfinished or blocked open PRs
+explicitly deferred; release deploys merged source under separate authorization.
+
 After the merge request, read provider state back: merged status, merge commit and merged head must correspond to the approved PR. Report a confirmed merge only then; a successful command or queued merge is insufficient. Keep deployed and installed states separate from merged source. A delegated implementer reports that verified result to the parent through the authorized agent channel before the parent marks the work complete.
 
 ## Completion record

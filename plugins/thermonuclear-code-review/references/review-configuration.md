@@ -338,3 +338,8 @@ to the job. Start at most one intake cycle per source invocation and preserve th
 source operation's leases and outcome. Intake never authorizes source repairs,
 commits, repair PRs, provider issue closure, merges, deployments, live replay or
 releases.
+
+Resident cycles support explicit `delivery = "merge"` with `final_review = true`;
+see the [merge delivery protocol](review-cycle.md#explicit-merge-delivery) for
+agent-owned guarded merging and read-only runtime verification. This setting
+authorizes no deployment or live configuration change.

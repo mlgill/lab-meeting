@@ -26,7 +26,7 @@ Send one JSON object per stdin line and inspect each reply. Requests may span mu
 | --- | --- |
 | `{"op":"summary"}` | Inspect the compact work packet and current outcomes. |
 | `{"op":"refresh-prs","repository":"REPO"}` | Refresh PR and issue provider context before implementation or publication. |
-| `{"op":"acquire-repair"}` | Request repair ownership once, before selection; positive implementation allowance and PR delivery required. `busy` is final and never blocks issue filing. |
+| `{"op":"acquire-repair"}` | Request repair ownership once, before selection; positive implementation allowance and PR or explicit merge delivery required. `busy` is final and never blocks issue filing. |
 | `{"op":"reconciliation-snapshot"}` | End recorded repair delivery, release ownership and freeze one fresh source/PR/issue context. |
 | `{"op":"reconcile",...}` | Record an agent report and verified dispositions for one frozen repository. |
 | `{"op":"select","issues":[{"id":"REPO:issue","repository":"REPO","summary":"Concrete failure"}]}` | Freeze one combined selection before implementation; the new-finding issue ceiling is global. |
@@ -67,7 +67,7 @@ or deferral, so selection is never proof of a completed repair.
 
 A repository record identifies:
 
-- `repository` and `status` (`no-op`, `deferred`, or `pr-open`). Deferred coverage or delivery needs a concrete `reason`.
+- `repository` and `status` (`no-op`, `deferred`, `pr-open`, or `merged`). Deferred coverage or delivery needs a concrete `reason`.
 - `reviewed_head`, exactly matching the prepared source, and `reports`, mapping every configured persona to its nonempty report file inside this run directory. Missing reports can be recorded only as deferred coverage. The launcher hashes those files and checks them again at finish.
 - `issues`, accounting for every selected issue in that repository. Use `{"id":"REPO:issue","status":"pr-open"}` for a verified delivery or `{"id":"REPO:issue","status":"deferred"}` for pending work. A candidate disproved during implementation uses `{"id":"REPO:issue","status":"not-actionable","reason":"Concrete disproof"}` rather than a manufactured fix.
 - `issue_backlog`, one entry for every open issue in the reviewed snapshot: `{number, status, reason}` with status `pending` or `not-actionable`, or `{number, status: "covered", reason, pr_number}` for a currently open PR whose patch covers the issue. Every reason must explain source evidence or the concrete blocker. Non-pending dispositions require the exact reviewed source and all persona reports. Pending backlog keeps unchanged HEAD eligible; covered/disproved issues need not repeat while source/provider state is unchanged. These discovery dispositions do not authorize provider issue closure; only the explicit final reconciliation pass may close verified fully redundant issues. Read relevant comments and revalidate against source; matching titles or a PR link alone do not prove coverage.
@@ -75,7 +75,7 @@ A repository record identifies:
 - A separately reviewed source or consumer companion uses `companion_issue_ids` instead of `issue_ids`, referencing one or more canonical IDs in the globally frozen selection. The fields are mutually exclusive and nonempty. Companions may share canonical IDs, including multiple PRs in one destination, without adding findings or destination-local issue outcomes. The destination must belong to the resolved job and be selected and prepared; its configured persona reports, repair ownership, positive repair allowance, provider repository identity, exact head/base and required final review all remain mandatory. Every primary and companion PR counts toward the global PR ceiling. Record order is independent: finish requires each referenced canonical finding to have a verified primary PR in its origin repository. A companion alone cannot establish delivery or revive a disproved finding.
 - To retain an unfinished open PR, use repository `status: "pr-open"` with PR `delivery_state: "deferred-draft"`, a concrete `reason`, and only `deferred` issue outcomes for its `issue_ids`. Provider readback must confirm it is draft. Such entries count against any PR allowance, remain in `awaiting_prs` with their reasons, retain selected findings in `pending`, and finish with deferrals/retry eligibility. Required final approval is not claimed for unfinished drafts. A repository can contain ready and deferred draft PRs, with each selected finding assigned at most once. The launcher never promotes PRs itself.
 - A deferred draft companion carries its own `reason` and verified draft state. It retains the canonical finding in its origin repository's pending ledger and marks both origin and destination for retry; it creates no fictitious local finding. Ready and deferred companions remain in their destination's `awaiting_prs` with their canonical relation, exact head, readiness and independent review evidence. Finish rechecks every PR and review artifact. Incomplete runs and legacy entries with unverified readiness require fresh provider/accounting review before completion; prior receipts are recovery evidence.
-- If release merges a ready primary while its companion remains unfinished, a later run may record that primary with `delivery_state: "merged-primary"`, `issue_ids`, `number`, `expected_head`, and the usual current-run `final_review` when required. This is historical verification, not a merge performed by this run. Canonical IDs must be a nonempty unique subset of the original primary IDs, with exact head/number matching origin ledger provenance from an earlier ready primary; a new read-only individual PR request must prove the configured repository/base, closed and merged state, unchanged head and actual merge commit. Finish repeats that readback and checks the merge commit and review artifact. Missing, closed-unmerged, foreign or changed evidence cannot substitute for a primary. Historical entries require a current companion, count toward the PR ceiling, and remain explicit in the receipt while being excluded from `awaiting_prs`. Repeated companion deferrals preserve the original ready primary provenance on canonical pending work; completing the companion clears that pending item through normal explicit pending accounting.
+- If a ready primary is merged while its companion remains unfinished, a later run may record that primary with `delivery_state: "merged-primary"`, `issue_ids`, `number`, `expected_head`, and the usual current-run `final_review` when required. This is historical verification, not a merge performed by this run. Canonical IDs must be a nonempty unique subset of the original primary IDs, with exact head/number matching origin ledger provenance from an earlier ready or verified merged primary; a new read-only individual PR request must prove the configured repository/base, closed and merged state, unchanged head and actual merge commit. Finish repeats that readback and checks the merge commit and review artifact. Missing, closed-unmerged, foreign or changed evidence cannot substitute for a primary. Historical entries require a current companion, count toward the PR ceiling, and remain explicit in the receipt while being excluded from `awaiting_prs`. Repeated companion deferrals preserve the original ready primary provenance on canonical pending work; completing the companion clears that pending item through normal explicit pending accounting.
 - `pending`, listing prior pending IDs still unresolved, and `pending_resolutions`, containing `{id, reason}` for each resolved prior item. These must account for all earlier pending work. Coverage failures cannot declare it resolved.
 - `deferred_findings`, containing `{id, summary}` for additional worthwhile findings not selected within this run's allowance. Use globally unique IDs. These do not consume implementation slots merely by being reported, and must not disappear when another finding in the same repository produced a PR.
 
@@ -87,13 +87,77 @@ Always include the list/map fields that apply, including explicit empty arrays. 
 {"op":"record","repository":"REPO","status":"no-op","reviewed_head":"FULL_SOURCE_SHA","reports":{"testing-integration-review":"reports/REPO-integration.md"},"issues":[],"prs":[],"pending":[],"pending_resolutions":[],"deferred_findings":[],"issue_backlog":[],"filed_issues":[]}
 ```
 
+### Explicit merge delivery
+
+Only a resolved `delivery = "merge"` with `final_review = true` permits the agent
+to merge during repair. `pr`, `review` and operational intake retain their existing
+boundaries. Acquire repair ownership before any merge, even with an empty finding
+selection; positive `max_issues` and any `max_prs` ceiling still apply. A zero new
+finding count does not disable delivery of eligible existing PRs, and does not
+justify inventing findings. Zero `max_issues` disables repair and merging.
+
+For a selected repair, use `delivery_state: "merged"`, its primary `issue_ids` or
+`companion_issue_ids`, `number`, `expected_head`, and mandatory `final_review`.
+Primary issue outcomes use `status: "merged"`. Use repository `status: "merged"`
+when every listed delivery merged, or `pr-open` for a mix of merged and deferred
+open deliveries. Each merged entry must include:
+
+```json
+{"merge_gate":{"head":"FULL_REVIEWED_HEAD","base_head":"TESTED_INTEGRATION_BASE",
+ "tests_passed":true,"dependencies_ready":true,"base_reassessed":true,
+ "expected_head_guard":true,"report":"merge-evidence.md"}}
+```
+
+The agent must obtain independent approval of the exact head, run required tests
+and checks, verify dependency order and unresolved findings, and refresh the live
+default branch immediately before merging. Use an expected-head guarded merge
+commit, for example `gh pr merge --merge --match-head-commit FULL_REVIEWED_HEAD`.
+The evidence report records exact checks/results, current-base integration
+assessment and dependency decisions. A provider PR base SHA can lag predecessor
+merges; it is insufficient integration evidence. Read the actual merge commit's
+parents. `base_head` must be its first parent, and the approved PR head must be a
+later parent. If the base races, perform the relevant integration verification
+against that actual base before recording success; otherwise defer. Squash/rebase
+results lacking this parent evidence cannot be recorded through this contract.
+The runtime independently reads merged status, repository, head, base branch,
+merge commit and its parents, then repeats the check and report hashes at finish.
+It verifies evidence identity, not the quality or independence of agent judgment.
+
+A completed pre-existing PR from the verified startup open-PR snapshot can use
+`delivery_state: "merged-existing"` with the same exact-head review, merge gate
+and provider evidence, but no issue relation fields. Startup head/base and
+repository identity must match. Startup draft state
+establishes no readiness requirement: an owned draft can complete the readiness
+handoff and merge with the same gates. Fresh merged readback must prove
+`draft: false`. This path spends the PR allowance, not the new-finding allowance,
+and never takes over another active owner's WIP.
+Reassess its patch, tests, owner readiness and dependency order; an earlier intake
+or review's approval alone does not establish current-head integration safety.
+
+A ready PR that cannot merge uses `delivery_state: "deferred-ready"`, a concrete
+`reason` and deferred canonical outcomes. A blocked startup PR with no
+canonical finding uses `deferred-existing`, `number`, `expected_head`, explicit
+boolean `draft` and `reason`. Provider readback must match that declared current
+draft state; unfinished existing drafts remain drafts without fabricated findings.
+Both remain open in provider readback, stay in `awaiting_prs`, and force retry and
+`completed-with-deferrals`; canonical repair drafts retain `deferred-draft`. Do not claim ready
+open PRs as completed merge deliveries. Merged entries are excluded from
+`awaiting_prs`; a merged primary with an unfinished companion retains canonical
+pending provenance, including grouped primary IDs, for `merged-primary` resumption.
+
+Finish the same finite reconciliation pass after merged or deferred existing-PR
+delivery, even with no selected findings. No runtime operation performs provider
+writes. Merge authority does not authorize live deployment, configuration changes
+or service operations; the release workflow deploys already merged source under
+its own authorization.
+
 Use the actual configured persona set, not the illustrative one above. PR delivery verifies that each PR is open in the configured provider repository, has the declared head and targets the prepared default branch. Before external writes, the agent must still refresh provider context, verify the push destination, and honor branch ownership. No runtime operation pushes, opens a PR, merges, deploys or changes a schedule.
 
 ## Finish and recovery
 
 Every selected repository requires an outcome before `finish`. Missing reports, changed PR heads and unaccounted pending items prevent a clean completion. Unexpected PR changes during review remain eligible for another pass; the launcher may account for its own verified deliveries without treating unrelated provider changes as reviewed.
 
-`completed` and `completed-with-deferrals` are distinct receipts. Open PRs are delivered for human review, not merged changes. Report coverage gaps and retained pending work honestly. EOF, interruption and `abort` retain an incomplete receipt and release owned run/repair leases. A subsequent run obtains fresh provider/source state and must reconcile any PRs created before an interruption rather than blindly repeating writes.
+`completed` and `completed-with-deferrals` are distinct receipts. Open PRs remain open deliveries; only provider-verified merged entries establish merged source. Report coverage gaps and retained pending work honestly. EOF, interruption and `abort` retain an incomplete receipt and release owned run/repair leases. A subsequent run obtains fresh provider/source state and must reconcile any PRs created before an interruption rather than blindly repeating writes.
 
 When the packet includes `previous_incomplete_cycle`, inspect that receipt before selecting new work. Its recorded claims are recovery evidence, not proof of completed provider effects. Affected repositories are reevaluated; the previous incomplete run does not establish a clean baseline.
 
