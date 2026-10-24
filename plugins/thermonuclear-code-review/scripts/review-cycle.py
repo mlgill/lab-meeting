@@ -164,7 +164,7 @@ class Provider:
         pr = json.loads(command(['gh', 'api', '--hostname', host, f'repos/{owner}/{repo}/pulls/{number}']))
         return {'number': pr['number'], 'url': pr['html_url'], 'head': pr['head']['sha'],
                 'base_ref': pr['base']['ref'], 'base_repository': pr['base']['repo']['full_name'],
-                'state': pr['state'], 'merged': pr['merged'], 'merge_commit': pr['merge_commit_sha']}
+                'state': pr['state'], 'draft': pr['draft'], 'merged': pr['merged'], 'merge_commit': pr['merge_commit_sha']}
 
     def commit_parents(self, remote, head):
         require(type(head) is str and re.fullmatch(r'[0-9a-f]{40,64}', head), 'invalid merge commit')
@@ -569,7 +569,7 @@ class Cycle:
         self.verify_delivery_identity(repo, actual)
         require(actual['number'] == pr['number'] and actual['head'] == head and actual['base_ref'] == repo['base_ref'],
                 'merged primary head/base readback mismatch')
-        require(actual['state'] == 'closed' and actual['merged'] is True
+        require(actual['state'] == 'closed' and actual['merged'] is True and actual['draft'] is False
                 and type(actual['merge_commit']) is str and re.fullmatch(r'[0-9a-f]{40,64}', actual['merge_commit']),
                 'historical primary must be provider-verified merged')
         return actual, matches[0]
@@ -582,7 +582,7 @@ class Cycle:
         head = pr['expected_head'] if 'expected_head' in pr else pr['head']
         require(actual['number'] == pr['number'] and actual['head'] == head
                 and actual['base_ref'] == repo['base_ref'], 'merged delivery head/base readback mismatch')
-        require(actual['state'] == 'closed' and actual['merged'] is True
+        require(actual['state'] == 'closed' and actual['merged'] is True and actual['draft'] is False
                 and type(actual['merge_commit']) is str and re.fullmatch(r'[0-9a-f]{40,64}', actual['merge_commit']),
                 'delivery must be provider-verified merged')
         parents = self.provider.commit_parents(repo['configuration']['values']['remote'], actual['merge_commit'])
@@ -749,19 +749,19 @@ class Cycle:
                     require(self.mode != 'intake' and self.values['delivery'] == 'merge', 'existing PR delivery requires explicit merge authority')
                     require('issue_ids' not in pr and 'companion_issue_ids' not in pr, 'existing merge cannot invent canonical findings')
                     candidates = [item for item in repo['open_prs'] if item['number'] == pr['number']
-                                  and item['head'] == pr['expected_head'] and item['base_ref'] == repo['base_ref']
-                                  and item['draft'] is False]
-                    require(bool(candidates), 'existing merge requires ready exact-head startup PR provenance')
+                                  and item['head'] == pr['expected_head'] and item['base_ref'] == repo['base_ref']]
+                    require(bool(candidates), 'existing merge requires exact-head startup PR provenance')
                     self.verify_delivery_identity(repo, candidates[0])
                     if pr['delivery_state'] == 'deferred-existing':
                         require(pr['number'] in live, 'deferred existing PR must currently be open')
                         actual = live[pr['number']]
                         self.verify_delivery_identity(repo, actual)
-                        require(actual['head'] == pr['expected_head'] and actual['base_ref'] == repo['base_ref'] and actual['draft'] is False,
+                        require(actual['head'] == pr['expected_head'] and actual['base_ref'] == repo['base_ref']
+                                and type(pr['draft']) is bool and actual['draft'] is pr['draft'],
                                 'deferred existing PR head/base/readiness changed')
                         require(type(pr.get('reason')) is str and pr['reason'].strip(), 'deferred existing PR requires reason')
                         verified_prs.append({'number': pr['number'], 'head': actual['head'], 'url': actual['url'],
-                            'draft': False, 'delivery_state': 'deferred-existing', 'reason': pr['reason']})
+                            'draft': actual['draft'], 'delivery_state': 'deferred-existing', 'reason': pr['reason']})
                         continue
                     actual = self.verify_merged_delivery(repo, pr)
                     gate, review = self.merge_evidence(pr)

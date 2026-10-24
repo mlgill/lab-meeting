@@ -85,7 +85,7 @@ class IssueProviderTests(unittest.TestCase):
                 CYCLE.Provider().open_prs('https://github.com/owner/a.git')
 
     def test_historical_primary_provider_is_one_readonly_individual_pr_request(self):
-        raw = {'number': 1, 'state': 'closed', 'merged': True, 'merge_commit_sha': 'd' * 40,
+        raw = {'number': 1, 'state': 'closed', 'draft': False, 'merged': True, 'merge_commit_sha': 'd' * 40,
                'html_url': 'https://github.com/owner/a/pull/1', 'head': {'sha': SHA},
                'base': {'ref': 'main', 'repo': {'full_name': 'owner/a'}}}
         with patch.object(CYCLE, 'command', return_value=json.dumps(raw)) as command:
@@ -1147,10 +1147,10 @@ class CycleTests(unittest.TestCase):
         self.assertFalse(cycle.ledger_path.exists())
 
 
-    def merge_fixture(self, existing=False):
+    def merge_fixture(self, existing=False, startup_draft=False):
         self.resolved['values'].update(delivery='merge', final_review=True)
         if existing:
-            self.provider.add_pr()
+            self.provider.add_pr(draft=startup_draft)
         self.provider.open_prs = lambda remote: copy.deepcopy([pr for pr in self.provider.prs if pr['base_repository'] == remote.removeprefix('https://github.com/').removesuffix('.git')])
         cycle = self.start()
         cycle.acquire_repair()
@@ -1164,7 +1164,7 @@ class CycleTests(unittest.TestCase):
         if not existing:
             pr['issue_ids'] = ['one']
         merged = {'number': 1, 'head': 'b' * 40, 'base_ref': 'main', 'base_repository': 'owner/a',
-                  'url': 'https://github.com/owner/a/pull/1', 'state': 'closed', 'merged': True, 'merge_commit': 'd' * 40}
+                  'url': 'https://github.com/owner/a/pull/1', 'state': 'closed', 'draft': False, 'merged': True, 'merge_commit': 'd' * 40}
         self.provider.merged_pr = lambda remote, number: copy.deepcopy(merged)
         self.provider.commit_parents = lambda remote, head: [SHA, 'b' * 40]
         self.provider.prs = []
@@ -1200,9 +1200,50 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(cycle.finish()['status'], 'completed')
         self.assertEqual(cycle.receipt['records']['a']['prs'][0]['delivery_state'], 'merged-existing')
 
+    def test_completed_startup_draft_merges_without_new_findings(self):
+        cycle, pr, merged = self.merge_fixture(existing=True, startup_draft=True)
+        self.assertTrue(cycle.receipt['repositories']['a']['open_prs'][0]['draft'])
+        self.assertFalse(merged['draft'])  # Provider proves promotion and completed merge.
+        self.record_merge(cycle, pr, existing=True)
+        self.record(cycle, 'b')
+        CYCLE.reconciliation.snapshot(cycle)
+        for rid in ('a', 'b'):
+            CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(cycle.run_dir / 'merge.md'), 'decisions': []})
+        self.assertEqual(cycle.finish()['status'], 'completed')
+        self.assertEqual(cycle.receipt['selected_issues'], [])
+
+    def test_unfinished_existing_draft_defers_without_findings_and_checks_readiness(self):
+        cycle, pr, merged = self.merge_fixture(existing=True, startup_draft=True)
+        self.provider.add_pr(draft=True)
+        opened = {'number': 1, 'expected_head': 'b' * 40, 'delivery_state': 'deferred-existing',
+                  'draft': True, 'reason': 'Active owner has unfinished work; preserve draft'}
+        with patch.dict(cycle.values, {'delivery': 'pr'}):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'merge authority'):
+                self.record(cycle, status='pr-open', prs=[opened])
+        with patch.dict(opened, {'draft': False}):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'readiness changed'):
+                self.record(cycle, status='pr-open', prs=[opened])
+        self.record(cycle, status='pr-open', prs=[opened])
+        self.record(cycle, 'b')
+        CYCLE.reconciliation.snapshot(cycle)
+        for rid in ('a', 'b'):
+            CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(cycle.run_dir / 'merge.md'), 'decisions': []})
+        with patch.dict(self.provider.prs[0], {'draft': False}):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'readiness changed'):
+                cycle.finish()
+        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+        ledger = json.loads(cycle.ledger_path.read_text())['repositories']['a']
+        self.assertTrue(ledger['retry_required'])
+        self.assertTrue(ledger['awaiting_prs'][0]['draft'])
+        self.assertEqual(ledger['awaiting_prs'][0]['reason'], opened['reason'])
+        self.assertEqual(cycle.receipt['selected_issues'], [])
+        resumed = self.start()
+        self.assertTrue(resumed.receipt['repositories']['a']['selected'])
+        self.assertTrue(resumed.receipt['repositories']['a']['prior_awaiting_prs'][0]['draft'])
+
     def test_existing_merge_provenance_authority_and_pr_ceiling(self):
         cycle, pr, merged = self.merge_fixture(existing=True)
-        for field, value, message in [('head', 'e' * 40, 'startup PR'), ('draft', True, 'startup PR'), ('base_ref', 'other', 'startup PR')]:
+        for field, value, message in [('head', 'e' * 40, 'startup PR'), ('base_ref', 'other', 'startup PR')]:
             with patch.dict(cycle.receipt['repositories']['a']['open_prs'][0], {field: value}):
                 with self.assertRaisesRegex(CYCLE.CycleError, message):
                     self.record_merge(cycle, pr, existing=True)
@@ -1230,7 +1271,7 @@ class CycleTests(unittest.TestCase):
                 self.record_merge(cycle, pr)
         for field, value, message in [('head', 'e' * 40, 'head/base'), ('base_ref', 'other', 'head/base'),
                 ('base_repository', 'other/a', 'identity'), ('merged', False, 'provider-verified'),
-                ('state', 'open', 'provider-verified'), ('merge_commit', None, 'provider-verified')]:
+                ('state', 'open', 'provider-verified'), ('draft', True, 'provider-verified'), ('merge_commit', None, 'provider-verified')]:
             with patch.dict(merged, {field: value}):
                 with self.assertRaisesRegex(CYCLE.CycleError, message):
                     self.record_merge(cycle, pr)
@@ -1301,7 +1342,7 @@ class CycleTests(unittest.TestCase):
     def test_existing_open_merge_deferral_survives_without_findings(self):
         cycle, pr, merged = self.merge_fixture(existing=True)
         self.provider.add_pr()
-        opened = {'number': 1, 'expected_head': 'b' * 40, 'delivery_state': 'deferred-existing', 'reason': 'Owner review remains required'}
+        opened = {'number': 1, 'expected_head': 'b' * 40, 'delivery_state': 'deferred-existing', 'draft': False, 'reason': 'Owner review remains required'}
         self.record(cycle, status='pr-open', prs=[opened])
         self.record(cycle, 'b')
         CYCLE.reconciliation.snapshot(cycle)

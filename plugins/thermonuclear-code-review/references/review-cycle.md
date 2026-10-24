@@ -125,17 +125,22 @@ It verifies evidence identity, not the quality or independence of agent judgment
 
 A completed pre-existing PR from the verified startup open-PR snapshot can use
 `delivery_state: "merged-existing"` with the same exact-head review, merge gate
-and provider evidence, but no issue relation fields. Startup head/base, repository
-identity and non-draft state must match. This path spends the PR allowance, not
-the new-finding allowance, and never takes over another active owner's WIP.
+and provider evidence, but no issue relation fields. Startup head/base and
+repository identity must match. Startup draft state
+establishes no readiness requirement: an owned draft can complete the readiness
+handoff and merge with the same gates. Fresh merged readback must prove
+`draft: false`. This path spends the PR allowance, not the new-finding allowance,
+and never takes over another active owner's WIP.
 Reassess its patch, tests, owner readiness and dependency order; an earlier intake
 or review's approval alone does not establish current-head integration safety.
 
 A ready PR that cannot merge uses `delivery_state: "deferred-ready"`, a concrete
-`reason` and deferred canonical outcomes. A blocked startup ready PR with no
-canonical finding uses `deferred-existing`, `number`, `expected_head` and `reason`.
+`reason` and deferred canonical outcomes. A blocked startup PR with no
+canonical finding uses `deferred-existing`, `number`, `expected_head`, explicit
+boolean `draft` and `reason`. Provider readback must match that declared current
+draft state; unfinished existing drafts remain drafts without fabricated findings.
 Both remain open in provider readback, stay in `awaiting_prs`, and force retry and
-`completed-with-deferrals`; drafts retain `deferred-draft`. Do not claim ready
+`completed-with-deferrals`; canonical repair drafts retain `deferred-draft`. Do not claim ready
 open PRs as completed merge deliveries. Merged entries are excluded from
 `awaiting_prs`; a merged primary with an unfinished companion retains canonical
 pending provenance, including grouped primary IDs, for `merged-primary` resumption.

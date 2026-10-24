@@ -49,10 +49,13 @@ Record every selected repository's outcome, persona report paths, issue disposit
 
 With explicit `delivery = "merge"`, this review/repair run owns prompt merging
 of eligible completed PRs after the [exact-head merge gate](../repository-improvement/SKILL.md#exact-head-merge-gate).
-This includes startup ready PRs from earlier intake or review runs even when no
+This includes completed startup PRs from earlier intake or review runs even when no
 new findings survive; acquire repair ownership, submit an empty selection, and
 use the protocol's `merged-existing` evidence without inventing canonical issues.
-Never take over active WIP. Verify independent exact-head approval, tests,
+A startup draft may complete the readiness handoff and merge; fresh merged
+readback must prove non-draft state. Preserve unfinished existing drafts through
+`deferred-existing` with explicit current draft state and reason. Never take over
+active WIP. Verify independent exact-head approval, tests,
 current-base integration and dependency order, then use the provider expected-head
 guard. Bind integration evidence to the actual merge commit first parent and
 verify the approved head is another parent; reassess and test a racing base before

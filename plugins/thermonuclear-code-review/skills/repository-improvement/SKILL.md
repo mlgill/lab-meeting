@@ -75,7 +75,7 @@ in the protocol's merge evidence. Prefer merge commits: verify the actual first
 parent is the tested integration base and another parent is the approved head.
 PR base metadata alone can be stale after predecessor merges. A racing base
 requires relevant integration verification before completion. Review and merge
-eligible startup ready PRs even with no new findings, using `merged-existing`
+eligible completed startup PRs, including drafts after readiness handoff, even with no new findings, using `merged-existing`
 without manufacturing canonical issues. Keep unfinished or blocked open PRs
 explicitly deferred; release deploys merged source under separate authorization.
 
