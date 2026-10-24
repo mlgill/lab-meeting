@@ -1,6 +1,6 @@
 {
   "name": "thermonuclear-code-review",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
   "author": {
     "name": "Michelle Gill",

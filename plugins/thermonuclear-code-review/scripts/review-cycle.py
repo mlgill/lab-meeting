@@ -158,6 +158,14 @@ class Provider:
                             'base_repository': pr['base']['repo']['full_name']})
         return sorted(prs, key=lambda item: item['number'])
 
+    def merged_pr(self, remote, number):
+        require(type(number) is int and number > 0, 'invalid PR number')
+        host, owner, repo = github_identity(remote)
+        pr = json.loads(command(['gh', 'api', '--hostname', host, f'repos/{owner}/{repo}/pulls/{number}']))
+        return {'number': pr['number'], 'url': pr['html_url'], 'head': pr['head']['sha'],
+                'base_ref': pr['base']['ref'], 'base_repository': pr['base']['repo']['full_name'],
+                'state': pr['state'], 'merged': pr['merged'], 'merge_commit': pr['merge_commit_sha']}
+
     def open_issues(self, remote):
         """Read issue descriptions/comments only; a provider failure is never an empty backlog."""
         host, owner, repo = github_identity(remote)
@@ -531,6 +539,52 @@ class Cycle:
     def required_reports(self, repo):
         return ['investigator'] if self.mode == 'intake' else repo['configuration']['values']['personas']
 
+    def verify_delivery_identity(self, repo, pr):
+        host, owner, name = github_identity(repo['configuration']['values']['remote'])
+        require(type(pr['base_repository']) is str and type(pr['url']) is str
+                and pr['base_repository'].casefold() == f'{owner}/{name}'.casefold()
+                and pr['url'].casefold() == f'https://{host}/{owner}/{name}/pull/{pr["number"]}'.casefold(),
+                'PR provider repository identity mismatch')
+
+    def verify_merged_primary(self, repo, pr):
+        """A retained delivery binds canonical IDs; fresh provider evidence proves merge."""
+        prior = list(repo['prior_awaiting_prs']) + [item['primary_delivery'] for item in repo['prior_pending'] if 'primary_delivery' in item]
+        head = pr['expected_head'] if 'expected_head' in pr else pr['head']
+        matches = [item for item in prior if item['number'] == pr['number'] and item['head'] == head
+                   and 'issue_ids' in item and set(pr['issue_ids']) <= set(item['issue_ids'])
+                   and item['delivery_state'] == 'ready-awaiting-release' and item['draft'] is False]
+        require(bool(matches), 'merged primary requires retained canonical head provenance')
+        actual = self.provider.merged_pr(repo['configuration']['values']['remote'], pr['number'])
+        self.verify_delivery_identity(repo, actual)
+        require(actual['number'] == pr['number'] and actual['head'] == head and actual['base_ref'] == repo['base_ref'],
+                'merged primary head/base readback mismatch')
+        require(actual['state'] == 'closed' and actual['merged'] is True
+                and type(actual['merge_commit']) is str and re.fullmatch(r'[0-9a-f]{40,64}', actual['merge_commit']),
+                'historical primary must be provider-verified merged')
+        return actual, matches[0]
+
+    def companion_deferrals(self):
+        """Validate global delivery relations only once all repository records exist."""
+        selected = {item['id']: item for item in self.receipt['selected_issues']}
+        deferred, companions, historical = set(), set(), set()
+        for record in self.receipt['records'].values():
+            for pr in record['prs']:
+                if 'delivery_state' in pr and pr['delivery_state'] == 'merged-primary':
+                    historical.update(pr['issue_ids'])
+                if 'companion_issue_ids' not in pr:
+                    continue
+                require('draft' in pr and 'delivery_state' in pr, 'legacy PR readiness is unverified; refresh and record again')
+                for identity in pr['companion_issue_ids']:
+                    companions.add(identity)
+                    require(identity in selected, 'companion requires canonical selected issue')
+                    origin = self.receipt['records'][selected[identity]['repository']]
+                    require(any(identity in primary['issue_ids'] for primary in origin['prs'] if 'issue_ids' in primary),
+                            'companion requires canonical primary PR delivery')
+                    if pr['delivery_state'] == 'deferred-draft':
+                        deferred.add(identity)
+        require(historical <= companions, 'merged primary evidence requires current companion delivery')
+        return deferred
+
     def record(self, request):
         if self.mode == 'intake':
             require(request['status'] != 'pr-open' and not request['prs'] and not request['issues']
@@ -619,7 +673,8 @@ class Cycle:
         require(status == 'pr-open' or not prs, 'only pr-open status accepts PRs')
         require(status != 'pr-open' or bool(prs), 'pr-open requires verified PRs')
         require(self.values['delivery'] == 'pr' or not prs, 'review-only delivery does not authorize PRs')
-        require(not prs or self.receipt['repair']['owner'], 'PR outcomes require authorized repair owner')
+        require(not prs or (self.receipt['repair']['owner'] and self.receipt['repair']['permission'] == 'authorized'), 'PR outcomes require authorized repair owner')
+        require(not prs or self.values['max_issues'] > 0, 'PR delivery requires a positive max_issues allowance')
         if 'max_prs' in self.values:
             other_count = sum(len(rec['prs']) for key, rec in self.receipt['records'].items() if key != rid)
             require(other_count + len(prs) <= self.values['max_prs'], 'global max_prs exceeded')
@@ -627,24 +682,49 @@ class Cycle:
         if prs:
             live = {pr['number']: pr for pr in self.provider.open_prs(repo['configuration']['values']['remote'])}
             for pr in prs:
+                if pr.get('delivery_state') == 'merged-primary':
+                    require('issue_ids' in pr and 'companion_issue_ids' not in pr, 'merged primary requires primary issue relation')
+                    issue_ids = pr['issue_ids']
+                    require(type(issue_ids) is list and bool(issue_ids) and len(set(issue_ids)) == len(issue_ids)
+                            and set(issue_ids) <= {item['id'] for item in outcomes if item['status'] == 'pr-open'}
+                            and not assigned & set(issue_ids), 'merged primary requires unique delivered canonical outcomes')
+                    actual, prior = self.verify_merged_primary(repo, pr)
+                    entry = {'number': pr['number'], 'head': actual['head'], 'url': actual['url'], 'issue_ids': issue_ids,
+                             'draft': False, 'delivery_state': 'merged-primary', 'merge_commit': actual['merge_commit'],
+                             'prior_delivery': prior}
+                    if 'final_review' in self.values and self.values['final_review']:
+                        review = pr['final_review']
+                        require(review['head'] == pr['expected_head'] and review['approved'] is True, 'final review must approve exact PR head')
+                        entry['final_review'] = {**review, 'report': self.artifact(review['report'])}
+                    delivered.update(issue_ids)
+                    assigned.update(issue_ids)
+                    verified_prs.append(entry)
+                    continue
                 require(type(pr['number']) is int and pr['number'] in live, 'PR must currently be open in configured repository')
                 actual = live[pr['number']]
+                self.verify_delivery_identity(repo, actual)
                 require(actual['head'] == pr['expected_head'] and actual['base_ref'] == repo['base_ref'], 'PR head/base readback mismatch')
-                issue_ids = pr['issue_ids']
+                require(('issue_ids' in pr) != ('companion_issue_ids' in pr), 'PR requires exactly one primary or companion issue relation')
+                companion = 'companion_issue_ids' in pr
+                relation = 'companion_issue_ids' if companion else 'issue_ids'
+                issue_ids = pr[relation]
                 require(type(issue_ids) is list and bool(issue_ids) and len(set(issue_ids)) == len(issue_ids), 'PR requires unique selected issue IDs')
                 require(type(actual['draft']) is bool, 'provider PR draft state must be boolean')
                 deferred_draft = pr.get('delivery_state') == 'deferred-draft'
                 require('delivery_state' not in pr or pr['delivery_state'] in {'deferred-draft', 'ready-awaiting-release'}, 'invalid PR delivery state')
                 require(actual['draft'] == deferred_draft, 'completed PR must be ready; unfinished draft requires deferred-draft and reason')
                 outcome = 'deferred' if deferred_draft else 'pr-open'
-                require(set(issue_ids) <= {item['id'] for item in outcomes if item['status'] == outcome} and not assigned & set(issue_ids), 'PR issue IDs must match delivered outcomes exactly once (drafts require deferred outcomes)')
-                assigned.update(issue_ids)
-                entry = {'number': pr['number'], 'head': actual['head'], 'url': actual['url'], 'issue_ids': issue_ids,
+                if companion:
+                    require(set(issue_ids) <= {item['id'] for item in self.receipt['selected_issues']}, 'companion requires canonical selected issue IDs')
+                else:
+                    require(set(issue_ids) <= {item['id'] for item in outcomes if item['status'] == outcome} and not assigned & set(issue_ids), 'PR issue IDs must match delivered outcomes exactly once (drafts require deferred outcomes)')
+                    assigned.update(issue_ids)
+                entry = {'number': pr['number'], 'head': actual['head'], 'url': actual['url'], relation: issue_ids,
                          'draft': actual['draft'], 'delivery_state': 'deferred-draft' if deferred_draft else 'ready-awaiting-release'}
                 if deferred_draft:
                     require(type(pr.get('reason')) is str and pr['reason'].strip(), 'deferred-draft requires reason')
                     entry['reason'] = pr['reason']
-                else:
+                elif not companion:
                     delivered.update(issue_ids)
                 if not deferred_draft and 'final_review' in self.values and self.values['final_review']:
                     review = pr['final_review']
@@ -667,6 +747,7 @@ class Cycle:
         require(self.receipt['selection_frozen'], 'issue selection must be explicit, including an empty selection')
         selected = {rid for rid, repo in self.receipt['repositories'].items() if repo['selected']}
         require(set(self.receipt['records']) == selected, 'every selected repository requires a result')
+        companion_deferred = self.companion_deferrals()
         reconciliation.verify_finish(self)
         ledger = json.loads(json.dumps(self.ledger))
         has_deferred = False
@@ -692,6 +773,15 @@ class Cycle:
             if record['prs']:
                 current = {pr['number']: pr for pr in latest}
                 for pr in record['prs']:
+                    if 'delivery_state' in pr and pr['delivery_state'] == 'merged-primary':
+                        actual, _ = self.verify_merged_primary(repo, pr)
+                        require(actual['merge_commit'] == pr['merge_commit'], 'merged primary changed after recording')
+                        if 'final_review' in pr:
+                            report = pr['final_review']['report']
+                            require(self.artifact(report['path']) == report, 'final review report changed after recording')
+                        continue
+                    if pr['number'] in current:
+                        self.verify_delivery_identity(repo, current[pr['number']])
                     require(pr['number'] in current and current[pr['number']]['head'] == pr['head'] and current[pr['number']]['base_ref'] == repo['base_ref'], 'PR changed after recording; refresh and record again')
                     require('draft' in pr and 'delivery_state' in pr, 'legacy PR readiness is unverified; refresh and record again')
                     require(type(current[pr['number']]['draft']) is bool and current[pr['number']]['draft'] == pr['draft'], 'PR readiness changed after recording; refresh and record again')
@@ -702,14 +792,21 @@ class Cycle:
             has_deferred |= backlog_pending
             has_deferred |= record['status'] == 'deferred' or bool(record['deferred_findings']) or bool(record['pending']) or any(item['status'] == 'deferred' for item in record['issues'])
             pending = [item for item in repo['prior_pending'] if item['id'] in record['pending']]
-            deferred_ids = {item['id'] for item in record['issues'] if item['status'] == 'deferred'}
+            deferred_ids = {item['id'] for item in record['issues'] if item['status'] == 'deferred'} | companion_deferred
+            delivery_deferred = any(pr['delivery_state'] == 'deferred-draft' for pr in record['prs']) or any(item['id'] in companion_deferred for item in record['issues'])
+            has_deferred |= delivery_deferred
             new_issues = [item for item in self.receipt['selected_issues'] if item['repository'] == rid and item['id'] in deferred_ids]
+            for index, item in enumerate(new_issues):
+                if item['id'] in companion_deferred:
+                    primary = next(pr for pr in record['prs'] if 'issue_ids' in pr and item['id'] in pr['issue_ids'])
+                    new_issues[index] = {**item, 'primary_delivery': primary['prior_delivery'] if primary['delivery_state'] == 'merged-primary' else primary}
+            awaiting_prs = [pr for pr in record['prs'] if pr['delivery_state'] != 'merged-primary']
             backlog = [{**item, 'repository': rid} for item in record['deferred_findings']]
             pending = {item['id']: item for item in pending + new_issues + backlog}
-            if provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
+            if delivery_deferred or provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
                 prior = ledger['repositories'].get(rid)
                 ledger['repositories'][rid] = {'fingerprint': prior['fingerprint'] if prior is not None else None,
-                                              'pending': list(pending.values()), 'awaiting_prs': record['prs'], 'retry_required': True, 'last_run': self.run_id}
+                                              'pending': list(pending.values()), 'awaiting_prs': awaiting_prs, 'retry_required': True, 'last_run': self.run_id}
             else:
                 delivered_numbers = {pr['number'] for pr in record['prs']}
                 accounted = [pr for pr in repo['open_prs'] if pr['number'] not in delivered_numbers] + [pr for pr in latest if pr['number'] in delivered_numbers]
@@ -720,7 +817,7 @@ class Cycle:
                 repo['latest_open_issues'] = latest_issues
                 has_deferred |= changed_during_review
                 ledger['repositories'][rid] = {'fingerprint': self.fingerprint(repo['configuration'], expected),
-                                              'pending': list(pending.values()), 'awaiting_prs': record['prs'],
+                                              'pending': list(pending.values()), 'awaiting_prs': awaiting_prs,
                                               'retry_required': changed_during_review, 'last_run': self.run_id}
             if 'reconciliation' in self.receipt and rid in self.receipt['reconciliation']['records']:
                 final_pass = self.receipt['reconciliation']['records'][rid]

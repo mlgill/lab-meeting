@@ -84,6 +84,16 @@ class IssueProviderTests(unittest.TestCase):
             with self.assertRaises(KeyError):
                 CYCLE.Provider().open_prs('https://github.com/owner/a.git')
 
+    def test_historical_primary_provider_is_one_readonly_individual_pr_request(self):
+        raw = {'number': 1, 'state': 'closed', 'merged': True, 'merge_commit_sha': 'd' * 40,
+               'html_url': 'https://github.com/owner/a/pull/1', 'head': {'sha': SHA},
+               'base': {'ref': 'main', 'repo': {'full_name': 'owner/a'}}}
+        with patch.object(CYCLE, 'command', return_value=json.dumps(raw)) as command:
+            actual = CYCLE.Provider().merged_pr('https://github.com/owner/a.git', 1)
+        self.assertEqual(actual['merge_commit'], 'd' * 40)
+        self.assertIs(actual['merged'], True)
+        self.assertEqual(command.call_args.args[0], ['gh', 'api', '--hostname', 'github.com', 'repos/owner/a/pulls/1'])
+
     def test_paginated_issue_comments_exclude_prs_and_use_only_reads(self):
         issue = {'number': 7, 'state': 'open', 'html_url': 'https://github.com/owner/a/issues/7',
                  'title': 'Synthetic trigger', 'body': 'Synthetic reproduction', 'updated_at': 'date'}
@@ -864,6 +874,267 @@ class CycleTests(unittest.TestCase):
         resumed = self.start()
         self.assertTrue(all(repo['selected'] for repo in resumed.receipt['repositories'].values()))
         self.assertEqual(resumed.summary()['previous_incomplete_cycle']['status'], 'unreadable')
+
+
+    def companion_fixture(self, draft=False, grouped=False):
+        self.resolved['values']['final_review'] = True
+        cycle = self.start()
+        selected = [{'id': 'canonical', 'repository': 'a', 'summary': 'one underlying defect'}]
+        if grouped:
+            selected.append({'id': 'resolved', 'repository': 'a', 'summary': 'other fix in grouped primary'})
+        self.select(cycle, selected)
+        self.provider.add_pr(1)
+        self.provider.add_pr(2, head='c' * 40, draft=draft)
+        self.provider.prs[1].update(base_repository='owner/b', url='https://github.com/owner/b/pull/2')
+        self.provider.open_prs = lambda remote: copy.deepcopy([pr for pr in self.provider.prs if pr['base_repository'] == remote.removeprefix('https://github.com/').removesuffix('.git')])
+        final = cycle.run_dir / 'independent.md'
+        final.write_text('Independent reviews of each destination exact head and integration tests')
+        primary = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['canonical'],
+                   'final_review': {'head': 'b' * 40, 'approved': True, 'report': str(final)}}
+        if grouped:
+            primary['issue_ids'].append('resolved')
+        companion = {'number': 2, 'expected_head': 'c' * 40, 'companion_issue_ids': ['canonical'],
+                     'final_review': {'head': 'c' * 40, 'approved': True, 'report': str(final)}}
+        if draft:
+            companion.update(delivery_state='deferred-draft', reason='Consumer integration remains unfinished')
+        return cycle, primary, companion
+
+    def record_primary(self, cycle, primary):
+        self.record(cycle, 'a', status='pr-open', issues=[{'id': identity, 'status': 'pr-open'} for identity in primary['issue_ids']], prs=[primary])
+
+    def test_cross_repository_companion_finish_and_ledger_restore(self):
+        cycle, primary, companion = self.companion_fixture()
+        # Destination may record first without manufacturing a local finding.
+        self.record(cycle, 'b', status='pr-open', prs=[companion])
+        self.record_primary(cycle, primary)
+        self.assertEqual(cycle.selection_counts(cycle.receipt['selected_issues'])['total'], 1)
+        self.assertEqual(cycle.receipt['records']['b']['selection_counts']['total'], 0)
+        self.reconcile_deferred(cycle)
+        self.assertEqual(cycle.finish()['status'], 'completed')
+        ledger = json.loads(cycle.ledger_path.read_text())['repositories']
+        self.assertEqual(ledger['b']['awaiting_prs'][0]['companion_issue_ids'], ['canonical'])
+        restored = self.start()
+        self.assertEqual(restored.receipt['repositories']['b']['prior_awaiting_prs'], ledger['b']['awaiting_prs'])
+        self.assertFalse(restored.receipt['repositories']['b']['selected'])
+
+    def test_multiple_same_destination_companions_and_primary_exact_once(self):
+        cycle, primary, companion = self.companion_fixture()
+        self.provider.prs[1].update(base_repository='owner/a', url='https://github.com/owner/a/pull/2')
+        third = copy.deepcopy(self.provider.prs[1])
+        third.update(number=3, url='https://github.com/owner/a/pull/3')
+        self.provider.prs.append(third)
+        another = {**companion, 'number': 3}
+        self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[primary, companion, another])
+        invalid = {**companion, 'issue_ids': ['canonical']}
+        del invalid['companion_issue_ids']
+        with self.assertRaisesRegex(CYCLE.CycleError, 'exactly once'):
+            self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[primary, invalid])
+        self.record(cycle, 'b')
+        self.reconcile_deferred(cycle)
+        cycle.finish()
+        self.assertEqual(len(json.loads(cycle.ledger_path.read_text())['repositories']['a']['awaiting_prs']), 3)
+
+    def test_companion_relations_review_and_authority_guards(self):
+        cycle, primary, companion = self.companion_fixture()
+        variants = [({**companion, 'issue_ids': ['canonical']}, 'exactly one'),
+                    ({key: value for key, value in companion.items() if key != 'companion_issue_ids'}, 'exactly one'),
+                    ({**companion, 'companion_issue_ids': []}, 'unique selected'),
+                    ({**companion, 'companion_issue_ids': ['foreign']}, 'canonical selected'),
+                    ({**companion, 'companion_issue_ids': ['canonical', 'canonical']}, 'unique selected'),
+                    ({**companion, 'expected_head': 'd' * 40}, 'head/base'),
+                    ({**companion, 'final_review': {**companion['final_review'], 'head': 'b' * 40}}, 'exact PR head'),
+                    ({**companion, 'final_review': {**companion['final_review'], 'approved': False}}, 'exact PR head')]
+        for invalid, message in variants:
+            with self.subTest(message=message), self.assertRaisesRegex(CYCLE.CycleError, message):
+                self.record(cycle, 'b', status='pr-open', prs=[invalid])
+        with self.assertRaises(KeyError):
+            self.record(cycle, 'b', status='pr-open', prs=[{key: value for key, value in companion.items() if key != 'final_review'}])
+        self.record_primary(cycle, primary)
+        for field, value, message in [('max_prs', 1, 'max_prs'), ('max_issues', 0, 'positive max_issues'), ('delivery', 'review', 'review-only')]:
+            with patch.dict(cycle.values, {field: value}), self.assertRaisesRegex(CYCLE.CycleError, message):
+                self.record(cycle, 'b', status='pr-open', prs=[companion])
+        with patch.dict(cycle.receipt['repair'], {'owner': False}), self.assertRaisesRegex(CYCLE.CycleError, 'repair owner'):
+            self.record(cycle, 'b', status='pr-open', prs=[companion])
+        with patch.dict(cycle.receipt['repositories']['b'], {'selected': False}), self.assertRaisesRegex(CYCLE.CycleError, 'not selected'):
+            self.record(cycle, 'b', status='pr-open', prs=[companion])
+
+    def test_companion_requires_canonical_primary_before_finish(self):
+        cycle, primary, companion = self.companion_fixture()
+        self.record(cycle, 'b', status='pr-open', prs=[companion])
+        self.record(cycle, 'a', issues=[{'id': 'canonical', 'status': 'not-actionable', 'reason': 'Disproved'}])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'canonical primary'):
+            cycle.finish()
+        self.assertFalse(cycle.ledger_path.exists())
+
+    def test_deferred_companion_retains_origin_pending_and_destination_retry(self):
+        cycle, primary, companion = self.companion_fixture(draft=True)
+        self.record_primary(cycle, primary)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'requires reason'):
+            self.record(cycle, 'b', status='pr-open', prs=[{key: value for key, value in companion.items() if key != 'reason'}])
+        self.record(cycle, 'b', status='pr-open', prs=[companion])
+        self.reconcile_deferred(cycle)
+        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+        ledger = json.loads(cycle.ledger_path.read_text())['repositories']
+        self.assertEqual([item['id'] for item in ledger['a']['pending']], ['canonical'])
+        self.assertEqual(ledger['b']['pending'], [])
+        self.assertTrue(ledger['a']['retry_required'])
+        self.assertTrue(ledger['b']['retry_required'])
+        restored = self.start()
+        self.assertTrue(all(repo['selected'] for repo in restored.receipt['repositories'].values()))
+        self.assertEqual(restored.receipt['repositories']['b']['prior_awaiting_prs'][0]['delivery_state'], 'deferred-draft')
+
+    def merged_resume_fixture(self, grouped=False):
+        first, primary, companion = self.companion_fixture(draft=True, grouped=grouped)
+        self.record_primary(first, primary)
+        self.record(first, 'b', status='pr-open', prs=[companion])
+        self.reconcile_deferred(first)
+        first.finish()
+        merged = {**self.provider.prs[0], 'state': 'closed', 'merged': True, 'merge_commit': 'd' * 40}
+        self.provider.prs = self.provider.prs[1:]
+        self.provider.merged_pr = lambda remote, number: copy.deepcopy(merged)
+        second = self.start()
+        self.select(second, [{'id': 'canonical', 'repository': 'a', 'summary': 'one underlying defect'}])
+        final = second.run_dir / 'resume-final.md'
+        final.write_text('Current independent exact-head primary and companion review')
+        historical = {**primary, 'issue_ids': ['canonical'], 'delivery_state': 'merged-primary',
+                      'final_review': {**primary['final_review'], 'report': str(final)}}
+        companion['final_review']['report'] = str(final)
+        return second, historical, companion, merged
+
+    def record_historical_primary(self, cycle, historical):
+        self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[historical],
+                    pending_resolutions=[{'id': 'canonical', 'reason': 'Verified historical primary; companion delivered or explicitly retained'}])
+
+    def test_grouped_primary_resumes_only_remaining_canonical_subset(self):
+        second, historical, companion, merged = self.merged_resume_fixture(grouped=True)
+        self.assertEqual(second.receipt['repositories']['a']['prior_pending'][0]['primary_delivery']['issue_ids'], ['canonical', 'resolved'])
+        self.assertEqual([item['id'] for item in second.receipt['selected_issues']], ['canonical'])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'unique delivered canonical'):
+            self.record_historical_primary(second, {**historical, 'issue_ids': ['foreign']})
+        origin = second.receipt['repositories']['a']
+        with patch.dict(origin, {'prior_awaiting_prs': [], 'prior_pending': [{**item, 'primary_delivery': {**item['primary_delivery'], 'issue_ids': ['resolved']}} for item in origin['prior_pending']]}):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'retained canonical'):
+                self.record_historical_primary(second, historical)
+        self.provider.prs[0]['draft'] = False
+        del companion['delivery_state']
+        del companion['reason']
+        self.record_historical_primary(second, historical)
+        self.assertEqual(second.receipt['records']['a']['prs'][0]['prior_delivery']['issue_ids'], ['canonical', 'resolved'])
+        self.record(second, 'b', status='pr-open', prs=[companion])
+        self.reconcile_deferred(second)
+        self.assertEqual(second.finish()['status'], 'completed')
+        ledger = json.loads(second.ledger_path.read_text())['repositories']
+        self.assertEqual(ledger['a']['pending'], [])
+        self.assertEqual(ledger['a']['awaiting_prs'], [])
+
+    def test_merged_primary_resumes_companion_across_repeated_deferrals(self):
+        second, historical, companion, merged = self.merged_resume_fixture()
+        self.record_historical_primary(second, historical)
+        self.record(second, 'b', status='pr-open', prs=[companion])
+        self.reconcile_deferred(second)
+        self.assertEqual(second.finish()['status'], 'completed-with-deferrals')
+        ledger = json.loads(second.ledger_path.read_text())['repositories']
+        self.assertEqual(ledger['a']['awaiting_prs'], [])
+        self.assertEqual(ledger['a']['pending'][0]['primary_delivery']['head'], historical['expected_head'])
+        self.provider.prs[0]['draft'] = False
+        third = self.start()
+        self.select(third, [{'id': 'canonical', 'repository': 'a', 'summary': 'one underlying defect'}])
+        final = third.run_dir / 'final.md'
+        final.write_text('Independent final exact-head approvals')
+        historical['final_review']['report'] = str(final)
+        companion['final_review']['report'] = str(final)
+        del companion['delivery_state']
+        del companion['reason']
+        self.record(third, 'b', status='pr-open', prs=[companion])
+        self.record_historical_primary(third, historical)
+        self.reconcile_deferred(third)
+        self.assertEqual(third.finish()['status'], 'completed')
+        ledger = json.loads(third.ledger_path.read_text())['repositories']
+        self.assertEqual(ledger['a']['pending'], [])
+        self.assertEqual(ledger['a']['awaiting_prs'], [])
+        self.assertEqual(len(ledger['b']['awaiting_prs']), 1)
+
+    def test_two_run_merged_primary_success_and_negative_evidence_controls(self):
+        second, historical, companion, merged = self.merged_resume_fixture()
+        self.provider.prs[0]['draft'] = False
+        del companion['delivery_state']
+        del companion['reason']
+        for field, value, message in [('merged', False, 'provider-verified merged'), ('state', 'open', 'provider-verified merged'),
+                                      ('merge_commit', None, 'provider-verified merged'), ('head', 'e' * 40, 'head/base'),
+                                      ('base_ref', 'other', 'head/base'), ('base_repository', 'foreign/a', 'identity')]:
+            original = merged[field]
+            merged[field] = value
+            with self.assertRaisesRegex(CYCLE.CycleError, message):
+                self.record_historical_primary(second, historical)
+            merged[field] = original
+        with self.assertRaisesRegex(CYCLE.CycleError, 'retained canonical'):
+            self.record_historical_primary(second, {**historical, 'expected_head': 'e' * 40})
+        origin = second.receipt['repositories']['a']
+        with patch.dict(origin, {'prior_awaiting_prs': [], 'prior_pending': [{key: value for key, value in item.items() if key != 'primary_delivery'} for item in origin['prior_pending']]}):
+            with self.assertRaisesRegex(CYCLE.CycleError, 'retained canonical'):
+                self.record_historical_primary(second, historical)
+        with self.assertRaises(KeyError):
+            self.record_historical_primary(second, {key: value for key, value in historical.items() if key != 'final_review'})
+        with patch.dict(second.values, {'max_prs': 1}):
+            self.record_historical_primary(second, historical)
+            with self.assertRaisesRegex(CYCLE.CycleError, 'max_prs'):
+                self.record(second, 'b', status='pr-open', prs=[companion])
+        self.record(second, 'b')
+        with self.assertRaisesRegex(CYCLE.CycleError, 'current companion'):
+            second.finish()
+        self.record(second, 'b', status='pr-open', prs=[companion])
+        self.reconcile_deferred(second)
+        merged['merge_commit'] = 'e' * 40
+        with self.assertRaisesRegex(CYCLE.CycleError, 'changed after recording'):
+            second.finish()
+        merged['merge_commit'] = 'd' * 40
+        self.assertEqual(second.finish()['status'], 'completed')
+        ledger = json.loads(second.ledger_path.read_text())['repositories']
+        self.assertEqual(ledger['a']['awaiting_prs'], [])
+        self.assertEqual(ledger['a']['pending'], [])
+        self.assertEqual(len(ledger['b']['awaiting_prs']), 1)
+
+    def test_interrupted_companion_receipt_remains_recovery_evidence(self):
+        cycle, primary, companion = self.companion_fixture()
+        self.record_primary(cycle, primary)
+        self.record(cycle, 'b', status='pr-open', prs=[companion])
+        cycle.close('incomplete', 'fixture interrupted before finish')
+        resumed = self.start()
+        self.assertTrue(all(repo['selected'] for repo in resumed.receipt['repositories'].values()))
+        previous = json.loads(Path(resumed.receipt['previous_incomplete_cycle']['receipt_path']).read_text())
+        self.assertEqual(previous['records']['b']['prs'][0]['companion_issue_ids'], ['canonical'])
+        self.assertFalse(resumed.ledger_path.exists())
+
+    def test_companion_provider_and_finish_negative_boundaries(self):
+        cycle, primary, companion = self.companion_fixture()
+        self.record_primary(cycle, primary)
+        for identity in ('foreign/b', None):
+            with patch.object(self.provider, 'open_prs', return_value=[{**self.provider.prs[1], 'base_repository': identity}]):
+                with self.assertRaisesRegex(CYCLE.CycleError, 'identity'):
+                    self.record(cycle, 'b', status='pr-open', prs=[companion])
+        for field, value, message in [('url', 'https://github.com/foreign/b/pull/2', 'identity'), ('base_ref', 'other', 'head/base'), ('draft', True, 'completed PR must be ready')]:
+            actual = self.provider.prs[1]
+            original = actual[field]
+            actual[field] = value
+            with self.assertRaisesRegex(CYCLE.CycleError, message):
+                self.record(cycle, 'b', status='pr-open', prs=[companion])
+            actual[field] = original
+        self.record(cycle, 'b', status='pr-open', prs=[companion])
+        self.reconcile_deferred(cycle)
+        saved = cycle.receipt['records']['b']['prs'][0].pop('delivery_state')
+        with self.assertRaisesRegex(CYCLE.CycleError, 'legacy PR readiness'):
+            cycle.finish()
+        cycle.receipt['records']['b']['prs'][0]['delivery_state'] = saved
+        for field, value, message in [('head', 'd' * 40, 'changed after recording'), ('url', 'https://github.com/foreign/b/pull/2', 'identity'), ('draft', True, 'readiness changed'), ('base_ref', 'other', 'changed after recording')]:
+            original = self.provider.prs[1][field]
+            self.provider.prs[1][field] = value
+            with self.assertRaisesRegex(CYCLE.CycleError, message):
+                cycle.finish()
+            self.provider.prs[1][field] = original
+        (cycle.run_dir / 'independent.md').write_text('Changed review')
+        with self.assertRaisesRegex(CYCLE.CycleError, 'review report changed'):
+            cycle.finish()
+        self.assertFalse(cycle.ledger_path.exists())
 
 
 class TransportTests(unittest.TestCase):
