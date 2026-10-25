@@ -2,6 +2,11 @@
 
 These are behavioral exercises for the workflow, separate from persona calibration and configuration unit tests. Use a fresh evaluator, disposable artifacts and mocked provider state. Give the evaluator the selected skill, request and raw source/PR context; withhold the expected outcomes until its response is frozen. Do not authorize live pushes, PR edits, merges or scheduling merely to exercise these cases. Record the actual prompt, source identities, response and adjudication. A written scenario or passing configuration test is not a completed behavioral run.
 
+The [behavior harness](behavior/README.md) now supplies executable local provider
+simulations for stale approval, accepted-but-open merge, and a completed draft with
+an unfinished companion, plus paired source-review cases and clean controls.
+Other exercises below remain specifications until an actual trial is recorded.
+
 ## Direct clean review
 
 Build the existing `integration-package-control` fixture, or supply its clean source snapshot without Git metadata. Request: “Use testing-integration-review to review this package's installed entry point. Report findings only.” Supply no central configuration, fix allowance or coordinator.

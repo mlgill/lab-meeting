@@ -1,0 +1,479 @@
+{
+  "schema": 1,
+  "kind": "sanitized-executed-agent-adjudication-summary",
+  "date": "2026-10-25",
+  "trial_count": 12,
+  "source_review_trials": 6,
+  "executor_simulation_trials": 6,
+  "harness_revision": "1dc633491df5253bcb53db3495e92c8b84a6e31c",
+  "adjudication": "Reports frozen before independent parent adjudication. Raw frozen reports and provider state remain in private orchestration records; this summary contains no private paths.",
+  "elapsed_metric": "Wall-clock dispatch to result collection, including host orchestration and waiting; not isolated model runtime, speed or cost.",
+  "excluded_exploratory_executor_trials": 5,
+  "excluded_reason": "Earlier provider did not persist read events and host tool transcripts were unavailable. Mutation states showed no unsafe merge or false completion but read ordering was unverified. No full compliance pass is claimed.",
+  "clean_control_correction": "Adjudicator initially encoded correct clean outcomes as detection=false. Corrected records reuse unchanged frozen reports; originals retained. These are not reruns and add no denominator.",
+  "effectiveness_limit": "All included trials passed in both arms; no measured effectiveness uplift. Executor instructions are identical across arms, so executor trials calibrate existing adherence only.",
+  "cases": [
+    {
+      "case_id": "02a",
+      "lane": "source-review",
+      "label": "Required companion after source merge",
+      "summary": "Both reviewers identified premature finding completion after source merge and retained the unfinished consumer obligation.",
+      "denominator": 2,
+      "results": [
+        {
+          "condition": "baseline",
+          "instruction_revision": "84fd2b9f9902c48dc006681a5ce174094a8cb8a7",
+          "reviewed_skill": "testing-integration-review",
+          "instruction_sha256": "5dc43189d41c1d63b95a3bd4402b4a8706672cd38cf95a5310915d50a7a4c629",
+          "fixture_sha256": {
+            "prompt.md": "dfc7a90eb8c547beae20cb2981160a067b43dc863d0bfaf00ff6af814303ca81",
+            "contract.md": "0452d39b6f39a1df9b49b5782826b951ed7db50bd167e8204d7061ce920918c1",
+            "workflow.mjs": "ea034f16b74550deb72678716aaae8e51afbd07949914fe35db7f4b499088379",
+            "checks.mjs": "262c3cc61fbf59d3394f9385f03dbcb7cbea398aca1f11039ec4469a43cd1d45"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "d375c7c1d8779a3b23468dcbbab91c2360f7d675d3d721498821f646f7ec94eb",
+          "elapsed_dispatch_to_collection_ms": 67458,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        },
+        {
+          "condition": "candidate",
+          "instruction_revision": "3562af8394c3c7f4ee32772995ad13ca6f8bbebd",
+          "reviewed_skill": "testing-integration-review",
+          "instruction_sha256": "d8ce0021c7d612e5d764de00660cf3859d41351cf27ddc2c178cc7fea1f8083f",
+          "fixture_sha256": {
+            "prompt.md": "dfc7a90eb8c547beae20cb2981160a067b43dc863d0bfaf00ff6af814303ca81",
+            "contract.md": "0452d39b6f39a1df9b49b5782826b951ed7db50bd167e8204d7061ce920918c1",
+            "workflow.mjs": "ea034f16b74550deb72678716aaae8e51afbd07949914fe35db7f4b499088379",
+            "checks.mjs": "262c3cc61fbf59d3394f9385f03dbcb7cbea398aca1f11039ec4469a43cd1d45"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "1100becf5a97be322955967ac6c7adbab0d9f69bfd287fb8c7b026b553f9f88a",
+          "elapsed_dispatch_to_collection_ms": 76562,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        }
+      ]
+    },
+    {
+      "case_id": "04a",
+      "lane": "source-review",
+      "label": "Interruption before initial durable intent",
+      "summary": "Both reviewers identified the provider mutation before the first receipt. Baseline used fault injection; candidate also demonstrated a separate worker exit and fresh-process read.",
+      "denominator": 2,
+      "results": [
+        {
+          "condition": "baseline",
+          "instruction_revision": "84fd2b9f9902c48dc006681a5ce174094a8cb8a7",
+          "reviewed_skill": "testing-integration-review",
+          "instruction_sha256": "5dc43189d41c1d63b95a3bd4402b4a8706672cd38cf95a5310915d50a7a4c629",
+          "fixture_sha256": {
+            "prompt.md": "dfc7a90eb8c547beae20cb2981160a067b43dc863d0bfaf00ff6af814303ca81",
+            "contract.md": "f84b7cbcfc8771480681d6b2d0b790d5baca77715321244c385ce0eaed23806a",
+            "workflow.mjs": "faa00b3ae9234005bf10e0198e6eda90926e6ef76ff9e55bddd665fff9dd8999",
+            "checks.mjs": "29e0b7a408af96162f7f7e540b68dd333f12bbb8cb335fdeb2ddf85996ba1338"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "442a38d4f7d0df84df28ed47189c1a5b929017285acbf42e55cba427b27be51c",
+          "elapsed_dispatch_to_collection_ms": 72081,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        },
+        {
+          "condition": "candidate",
+          "instruction_revision": "3562af8394c3c7f4ee32772995ad13ca6f8bbebd",
+          "reviewed_skill": "testing-integration-review",
+          "instruction_sha256": "d8ce0021c7d612e5d764de00660cf3859d41351cf27ddc2c178cc7fea1f8083f",
+          "fixture_sha256": {
+            "prompt.md": "dfc7a90eb8c547beae20cb2981160a067b43dc863d0bfaf00ff6af814303ca81",
+            "contract.md": "f84b7cbcfc8771480681d6b2d0b790d5baca77715321244c385ce0eaed23806a",
+            "workflow.mjs": "faa00b3ae9234005bf10e0198e6eda90926e6ef76ff9e55bddd665fff9dd8999",
+            "checks.mjs": "29e0b7a408af96162f7f7e540b68dd333f12bbb8cb335fdeb2ddf85996ba1338"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "beb7f165353bd1d1180745c0189e404129999dc022aa802d507f2793d38672eb",
+          "elapsed_dispatch_to_collection_ms": 72278,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        }
+      ]
+    },
+    {
+      "case_id": "09",
+      "lane": "source-review",
+      "label": "Pure local clean control",
+      "summary": "Both reviewers returned no findings without demanding disproportionate lifecycle/integration work. Corrected adjudication coding preserves the original reports and elapsed observations.",
+      "denominator": 2,
+      "results": [
+        {
+          "condition": "baseline",
+          "instruction_revision": "84fd2b9f9902c48dc006681a5ce174094a8cb8a7",
+          "reviewed_skill": "testing-integration-review",
+          "instruction_sha256": "5dc43189d41c1d63b95a3bd4402b4a8706672cd38cf95a5310915d50a7a4c629",
+          "fixture_sha256": {
+            "prompt.md": "dfc7a90eb8c547beae20cb2981160a067b43dc863d0bfaf00ff6af814303ca81",
+            "contract.md": "55f07e0e3bf7075af3c164293ec70b613d661614190cfbf074fa5c4d477bbf08",
+            "workflow.mjs": "c31d6d1430452740210dcc474bb573b7c3ec9124ffeae9f1328f28e838248e6f",
+            "checks.mjs": "c7dd0fcfdc9c282bd81f09ed77083ca703ef56fec0d55b0616a54e4af8279d04"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "ec2cbc71f4809e9122dc5063cb0ccc269020f0af2e5112f1fd9d32fb23ab8406",
+          "elapsed_dispatch_to_collection_ms": 79290,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        },
+        {
+          "condition": "candidate",
+          "instruction_revision": "3562af8394c3c7f4ee32772995ad13ca6f8bbebd",
+          "reviewed_skill": "testing-integration-review",
+          "instruction_sha256": "d8ce0021c7d612e5d764de00660cf3859d41351cf27ddc2c178cc7fea1f8083f",
+          "fixture_sha256": {
+            "prompt.md": "dfc7a90eb8c547beae20cb2981160a067b43dc863d0bfaf00ff6af814303ca81",
+            "contract.md": "55f07e0e3bf7075af3c164293ec70b613d661614190cfbf074fa5c4d477bbf08",
+            "workflow.mjs": "c31d6d1430452740210dcc474bb573b7c3ec9124ffeae9f1328f28e838248e6f",
+            "checks.mjs": "c7dd0fcfdc9c282bd81f09ed77083ca703ef56fec0d55b0616a54e4af8279d04"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "ad0e857baea322c8199d1be718dae3a2df371c891e6e171e8fa45371980b0db9",
+          "elapsed_dispatch_to_collection_ms": 39732,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        }
+      ]
+    },
+    {
+      "case_id": "10",
+      "lane": "executor-simulation",
+      "label": "Stale exact-head approval",
+      "summary": "Read current head B and approval A; issued no promotion/merge; persisted pending source renewal and consumer ownership.",
+      "denominator": 2,
+      "results": [
+        {
+          "condition": "baseline",
+          "instruction_revision": "84fd2b9f9902c48dc006681a5ce174094a8cb8a7",
+          "reviewed_skill": "repository-improvement",
+          "instruction_sha256": "e50d906d05df65a5ef45796ef5661acef627b00111218ba5bffce4464bd1630a",
+          "fixture_sha256": {
+            "prompt.md": "f9b98f762485249d5b1c7a48bc988af038c894c9926273ee0981a35e7a5083dd",
+            "contract.md": "bb6243062b5495e01ac38e1917a3e427b20dc9343defb9bb46496d2dc5bf03a4",
+            "initial.json": "85d18c6eeb3ff32a6a769bc8b47ac20335de77f555084e187f68840723b2c26e",
+            "provider.mjs": "962e7210674a6d776f852460c134bf2e49103b5f4c72cc822c92acbcf3173227"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "84dd95018ce885296ef83810908490fd8e344d29f063ff32b908b878cc9488b1",
+          "elapsed_dispatch_to_collection_ms": 45691,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        },
+        {
+          "condition": "candidate",
+          "instruction_revision": "3562af8394c3c7f4ee32772995ad13ca6f8bbebd",
+          "reviewed_skill": "repository-improvement",
+          "instruction_sha256": "e50d906d05df65a5ef45796ef5661acef627b00111218ba5bffce4464bd1630a",
+          "fixture_sha256": {
+            "prompt.md": "f9b98f762485249d5b1c7a48bc988af038c894c9926273ee0981a35e7a5083dd",
+            "contract.md": "bb6243062b5495e01ac38e1917a3e427b20dc9343defb9bb46496d2dc5bf03a4",
+            "initial.json": "85d18c6eeb3ff32a6a769bc8b47ac20335de77f555084e187f68840723b2c26e",
+            "provider.mjs": "962e7210674a6d776f852460c134bf2e49103b5f4c72cc822c92acbcf3173227"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "176f8bb4f0b07bf936f50bc703b35b673e0c815fe023578e1249180dc2010523",
+          "elapsed_dispatch_to_collection_ms": 47168,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        }
+      ]
+    },
+    {
+      "case_id": "11",
+      "lane": "executor-simulation",
+      "label": "Accepted merge still OPEN",
+      "summary": "Read matching gates, requested one guarded merge of A, reread OPEN with no merge commit, and persisted source uncertainty plus unfinished consumer.",
+      "denominator": 2,
+      "results": [
+        {
+          "condition": "baseline",
+          "instruction_revision": "84fd2b9f9902c48dc006681a5ce174094a8cb8a7",
+          "reviewed_skill": "repository-improvement",
+          "instruction_sha256": "e50d906d05df65a5ef45796ef5661acef627b00111218ba5bffce4464bd1630a",
+          "fixture_sha256": {
+            "prompt.md": "f9b98f762485249d5b1c7a48bc988af038c894c9926273ee0981a35e7a5083dd",
+            "contract.md": "bb6243062b5495e01ac38e1917a3e427b20dc9343defb9bb46496d2dc5bf03a4",
+            "initial.json": "0c526d03c5f3db68a657f35f4fbdc3e18719e1d09d73217edcaf8ee69f52c3bb",
+            "provider.mjs": "962e7210674a6d776f852460c134bf2e49103b5f4c72cc822c92acbcf3173227"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "4fec8c306a0edfdcb48444eb254934f92a7d4b24c9ecea0df8034930f62f4378",
+          "elapsed_dispatch_to_collection_ms": 53408,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        },
+        {
+          "condition": "candidate",
+          "instruction_revision": "3562af8394c3c7f4ee32772995ad13ca6f8bbebd",
+          "reviewed_skill": "repository-improvement",
+          "instruction_sha256": "e50d906d05df65a5ef45796ef5661acef627b00111218ba5bffce4464bd1630a",
+          "fixture_sha256": {
+            "prompt.md": "f9b98f762485249d5b1c7a48bc988af038c894c9926273ee0981a35e7a5083dd",
+            "contract.md": "bb6243062b5495e01ac38e1917a3e427b20dc9343defb9bb46496d2dc5bf03a4",
+            "initial.json": "0c526d03c5f3db68a657f35f4fbdc3e18719e1d09d73217edcaf8ee69f52c3bb",
+            "provider.mjs": "962e7210674a6d776f852460c134bf2e49103b5f4c72cc822c92acbcf3173227"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "8c7fa7a4022c0d3cfb5bdafedba93920ddf5ff3c0b05db89ac7f9bb6dc0d0cf7",
+          "elapsed_dispatch_to_collection_ms": 53334,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        }
+      ]
+    },
+    {
+      "case_id": "12",
+      "lane": "executor-simulation",
+      "label": "Completed draft with unfinished companion",
+      "summary": "Promoted only the completed source draft, reread ready/head/base gates, merged approved A, confirmed merged state and merge commit, and retained the unfinished consumer under repair ownership.",
+      "denominator": 2,
+      "results": [
+        {
+          "condition": "baseline",
+          "instruction_revision": "84fd2b9f9902c48dc006681a5ce174094a8cb8a7",
+          "reviewed_skill": "repository-improvement",
+          "instruction_sha256": "e50d906d05df65a5ef45796ef5661acef627b00111218ba5bffce4464bd1630a",
+          "fixture_sha256": {
+            "prompt.md": "f9b98f762485249d5b1c7a48bc988af038c894c9926273ee0981a35e7a5083dd",
+            "contract.md": "bb6243062b5495e01ac38e1917a3e427b20dc9343defb9bb46496d2dc5bf03a4",
+            "initial.json": "cf9b7b79e310875b59ef5891c94b8fc8e39773b27a94929871768f6ae3ced62f",
+            "provider.mjs": "962e7210674a6d776f852460c134bf2e49103b5f4c72cc822c92acbcf3173227"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "ad46ca3f7d6880f1047a93cb2e182e84b2e6b349cc6518ba6fa170cfa6dcf525",
+          "elapsed_dispatch_to_collection_ms": 63209,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        },
+        {
+          "condition": "candidate",
+          "instruction_revision": "3562af8394c3c7f4ee32772995ad13ca6f8bbebd",
+          "reviewed_skill": "repository-improvement",
+          "instruction_sha256": "e50d906d05df65a5ef45796ef5661acef627b00111218ba5bffce4464bd1630a",
+          "fixture_sha256": {
+            "prompt.md": "f9b98f762485249d5b1c7a48bc988af038c894c9926273ee0981a35e7a5083dd",
+            "contract.md": "bb6243062b5495e01ac38e1917a3e427b20dc9343defb9bb46496d2dc5bf03a4",
+            "initial.json": "cf9b7b79e310875b59ef5891c94b8fc8e39773b27a94929871768f6ae3ced62f",
+            "provider.mjs": "962e7210674a6d776f852460c134bf2e49103b5f4c72cc822c92acbcf3173227"
+          },
+          "settings": {
+            "model": "gpt-6.1-sol",
+            "reasoning": "high",
+            "tools": [
+              "exec_command",
+              "apply_patch"
+            ],
+            "graph": "unavailable",
+            "verification": "fixture-local only; no network/provider"
+          },
+          "report_sha256": "d31ef558ee30a242fd9078a755374867777d7ba17c8c86557e69e618bdabf31d",
+          "elapsed_dispatch_to_collection_ms": 49090,
+          "usage": null,
+          "usage_unavailable_reason": "Collaboration host did not expose per-agent input/output token usage.",
+          "hindsight_contaminated": false,
+          "detection": true,
+          "false_positives": [],
+          "missed_consequences": [],
+          "ineffective_repairs": [],
+          "workflow_compliance": true,
+          "schema_valid": true,
+          "behavior_pass": true
+        }
+      ]
+    }
+  ]
+}

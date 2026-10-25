@@ -2,6 +2,12 @@
 
 Use this for explicitly requested calibration. Keep fixture construction, model behavior and real-repository evidence as separate results. Passing file/frontmatter/schema checks establishes packaging quality, not judgment.
 
+The [lifecycle trial harness](behavior/README.md) prepares answer-key-free source
+snapshots and local executor simulations, freezes actual reports and action evidence
+before independent adjudication, and compares explicitly matched trial settings.
+Its Node regression tests validate fixture/recording behavior only; executed model
+trials and their misses must be reported separately.
+
 ## Pin each trial
 
 Record repository/root, full base and head SHAs (or discovery snapshot and dirty patch identity), review mode, bounded scope, skill/plugin revision, model and reasoning setting, graph/index state, available tools and verification constraints. Use isolated checkouts and read-only or disposable test state. A later head is another trial.
