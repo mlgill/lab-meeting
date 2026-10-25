@@ -40,6 +40,7 @@ For an explicit base/head source pair, use `explicit-range` and identify both di
 - Read repository instructions: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING`, and their equivalents.
 - Read the nearest code, tests, examples, and documentation that own the changed behavior.
 - Inspect existing helpers, abstractions, and neighboring workflows before judging the shape of the change.
+- Before deferring checks for missing test dependencies, follow [test preparation](test-preparation.md) under the invoking task's installation authority.
 - Verify that a suspected canonical path exists and serves the same contract before claiming duplication.
 
 ## Separate new defects from old debt
