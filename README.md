@@ -44,6 +44,8 @@ The graph supports caller, impact and near-duplicate investigation; indexing wri
 
 The [versioned delivery contract](plugins/thermonuclear-code-review/references/delivery-contract.md) exports hash-bound resident evidence and required companion relationships for downstream release consumers. Source merge, installed verification and active-runtime verification remain separate.
 
+Version 0.10.0 adds that delivery contract and a generic intake boundary fixture using the real resolver, provider parser and resident lifecycle with controlled external transport. Consumer-owned integration tests keep private composition outside this source package. Release metadata does not establish installation or active-runtime verification.
+
 From the repository root, run the complete dependency-free suite with Python 3.11+:
 
 ```sh
