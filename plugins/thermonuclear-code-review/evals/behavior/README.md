@@ -6,6 +6,10 @@ perform repository delivery, prove agent compliance from instruction text, or tu
 its own deterministic tests into model results. Existing executor simulation
 specifications in `../composition-scenarios.md` remain separately scoped.
 
+The [October 25 executed sample](results-2026-10-25.md) records twelve adjudicated
+trials with explicit settings, report hashes, elapsed observations and limitations.
+Both instruction arms passed; no effectiveness uplift is established.
+
 There are eight before/fixed pairs, a local clean control and three executor
 simulations. Source-review inputs cover completed
 drafts, source/consumer closeout, manual intake, initial receipt interruption,

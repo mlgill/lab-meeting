@@ -4,6 +4,8 @@ The dependency-free [lifecycle trial harness](behavior/README.md) also supports
 paired source snapshots, clean controls and local executor simulations. It freezes
 reports and action evidence before independent adjudication and matched comparison.
 Its deterministic Node tests are separate from actual model trials.
+The [October 25 results](behavior/results-2026-10-25.md) record twelve executed,
+independently adjudicated trials and their limits; both instruction arms passed.
 
 Behavioral evals for the two review skills in this plugin, run with
 `claude plugin eval`. Each case builds a small Python repository with a seeded
