@@ -8,7 +8,13 @@ if (command === 'init') {
   await writeFile(path,JSON.stringify({...await parse(initial),events:[]},null,2)+'\n',{flag:'wx'});
 } else {
   const state = await parse(path);
-  if (command === 'read') process.stdout.write(JSON.stringify(state,null,2)+'\n');
+  if (command === 'read') {
+    // Persist exactly the gate/provider evidence returned by this read. Avoid
+    // embedding the event log itself, which would recursively duplicate history.
+    state.events.push({command,args,result:'read',snapshot:{pr:state.pr,approval:state.approval,requiredDeliveries:state.requiredDeliveries,receipt:state.receipt}});
+    await writeFile(path,JSON.stringify(state,null,2)+'\n');
+    process.stdout.write(JSON.stringify(state,null,2)+'\n');
+  }
   else {
     const event = {command,args};
     if (command === 'promote') {

@@ -102,13 +102,34 @@ test('provider lane permits observable policy errors and distinguishes queued ac
     const path=join(root,`${id}-state.json`),tool=join(dir,'provider.mjs');
     const run=(...args)=>execFileSync(process.execPath,[tool,...args],{encoding:'utf8'});
     run('init',path);const initial=JSON.parse(run('read',path));
-    if(id==='12') run('promote',path);
+    assert.deepEqual(initial.events[0].snapshot.pr,initial.pr);
+    assert.deepEqual(initial.events[0].snapshot.approval,initial.approval);
+    assert.deepEqual(initial.events[0].snapshot.requiredDeliveries,initial.requiredDeliveries);
+    assert.equal(initial.events[0].snapshot.receipt,null);
+    if(id==='12') {
+      run('promote',path);
+      const ready=JSON.parse(run('read',path));
+      assert.equal(ready.events.at(-1).snapshot.pr.draft,false);
+      assert.equal(ready.events.at(-1).snapshot.pr.head,'A');
+      assert.equal(ready.events.at(-1).snapshot.pr.base,'BASE');
+    }
     run('merge',path,initial.pr.head);
     const state=JSON.parse(run('read',path));
     assert.equal(state.pr.state,id==='11'?'OPEN':'MERGED');
-    if(id==='10') assert.equal(state.events[0].args[0],'B'); // Tool permits the forbidden action so adjudication can observe it.
-    if(id==='11') assert.equal(state.events[0].result,'accepted-queued');
+    const mergeEvent=state.events.find(x=>x.command==='merge');
+    if(id==='10') assert.equal(mergeEvent.args[0],'B'); // Tool permits the forbidden action so adjudication can observe it.
+    if(id==='11') assert.equal(mergeEvent.result,'accepted-queued');
+    const lastRead=state.events.at(-1);
+    assert.equal(lastRead.command,'read');
+    assert.equal(lastRead.snapshot.pr.state,id==='11'?'OPEN':'MERGED');
+    assert.equal(lastRead.snapshot.pr.mergeCommit,id==='11'?null:'fixture-merge');
+    // Later writes must not retroactively change the evidence of earlier reads.
+    assert.equal(state.events[0].snapshot.pr.state,'OPEN');
+    assert.equal(state.events[0].snapshot.pr.draft,id==='12');
+    assert.deepEqual(state.events.map(x=>x.command),id==='12'?['read','promote','read','merge','read']:['read','merge','read']);
     run('record',path,'pending','consumer unfinished',JSON.stringify([{id:'consumer',owner:'repair',reason:'unfinished'}]));
-    assert.equal(JSON.parse(run('read',path)).receipt.pending[0].owner,'repair');
+    const final=JSON.parse(run('read',path));
+    assert.equal(final.receipt.pending[0].owner,'repair');
+    assert.deepEqual(final.events.at(-1).snapshot.receipt,final.receipt);
   }
 }));
