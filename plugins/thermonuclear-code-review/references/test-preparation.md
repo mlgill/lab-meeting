@@ -20,8 +20,11 @@ reason before asking. A scheduled run without that approval records the blocker
 and defers the affected checks; it must not repeatedly prompt or claim a clean run.
 
 When authorized, run the repository's documented locked or frozen preparation
-command, including its declared test dependencies. Keep dependency resolution and
-generated state inside the owned environment/worktree. Do not upgrade dependencies,
+command, including its declared test dependencies. Keep installed project
+environments and build outputs task-owned and isolated. Standard package-manager
+download caches and documented browser-test caches may be reused under existing
+authority; they are distinct from another checkout's or running service's
+environment, or a private authenticated browser profile. Do not upgrade dependencies,
 rewrite manifests or lockfiles, install globally, or reuse an environment belonging
 to a running service or another checkout. If no reproducible setup is documented,
 or preparation would require those changes, report that concrete gap rather than
