@@ -20,6 +20,19 @@ Marketplace releases pin an exact source commit. Building or testing this checko
 
 ## Workflows
 
+### Review personas under development
+
+The four review personas are implemented, with two newer areas still being developed and calibrated:
+
+| Persona | Focus | Development status |
+| --- | --- | --- |
+| [`testing-integration-review`](plugins/thermonuclear-code-review/skills/testing-integration-review/SKILL.md) | Test coverage across repository boundaries, durable state, interruption/recovery and supported entrypoints. | Lifecycle guidance and the evaluation harness are implemented. Initial synthetic trials passed; broader real-repository calibration remains open. |
+| [`scientific-validity-review`](plugins/thermonuclear-code-review/skills/scientific-validity-review/SKILL.md) | Whether data selection, splits, metrics, uncertainty and experimental design support the stated scientific claims. | Provisional. Calibration on real scientific repositories with appropriate domain review is still pending. |
+
+`research-code-review` and `thermonuclear-code-review` provide the existing pragmatic and strict structural review perspectives. See the [calibration protocol](plugins/thermonuclear-code-review/evals/calibration-protocol.md) and [executed trial results](plugins/thermonuclear-code-review/evals/behavior/results-2026-10-25.md) for what has been evaluated and what remains unverified.
+
+### Available workflows
+
 - [`research-code-review`](plugins/thermonuclear-code-review/skills/research-code-review/SKILL.md): pragmatic maintainability review for research and experiment code.
 - [`thermonuclear-code-review`](plugins/thermonuclear-code-review/skills/thermonuclear-code-review/SKILL.md): strict structural review, invoked explicitly by name or slash command.
 - [`testing-integration-review`](plugins/thermonuclear-code-review/skills/testing-integration-review/SKILL.md): meaningful test protection across installed artifacts, configuration, transport and recovery.
