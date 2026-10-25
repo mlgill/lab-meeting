@@ -47,6 +47,11 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def delivery_key(item):
+    origin = item['origin_identity']
+    return origin['host'], origin['id'], item['finding'], item['id']
+
+
 def write_json(path, value):
     temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     temp.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
@@ -141,6 +146,14 @@ def github_identity(remote):
 
 
 class Provider:
+    def repository_identity(self, remote):
+        host, owner, name = github_identity(remote)
+        value = json.loads(command(['gh', 'api', '--hostname', host, f'repos/{owner}/{name}']))
+        require(type(value['id']) is int and value['id'] > 0
+                and value['full_name'].casefold() == f'{owner}/{name}'.casefold()
+                and value['archived'] is False, 'repository identity is redirected, archived or invalid')
+        return {'host': host.lower(), 'id': value['id'], 'name': value['full_name']}
+
     def open_prs(self, remote):
         host, owner, repo = github_identity(remote)
         pages = json.loads(command(['gh', 'api', '--hostname', host, '--paginate', '--slurp',
@@ -214,6 +227,7 @@ class Provider:
 
     def prepare(self, repo, run_id, worktree):
         path, remote = repo['values']['path'], repo['values']['remote']
+        identity = self.repository_identity(remote)
         advertised = command(['git', '-C', path, 'ls-remote', '--symref', 'origin', 'HEAD'])
         refs = re.findall(r'^ref: (refs/heads/[^\s]+)\s+HEAD$', advertised, re.M)
         heads = re.findall(r'^([0-9a-f]{40,64})\s+HEAD$', advertised, re.M)
@@ -223,7 +237,7 @@ class Provider:
         actual = command(['git', '-C', path, 'rev-parse', '--verify', f'{ref}^{{commit}}'])
         require(actual == heads[0], 'remote default branch moved during refresh; retry on another run')
         prs = self.open_prs(remote)
-        return {'head': actual, 'base_ref': refs[0].removeprefix('refs/heads/'), 'fetch_ref': ref,
+        return {'repository_identity': identity, 'head': actual, 'base_ref': refs[0].removeprefix('refs/heads/'), 'fetch_ref': ref,
                 'worktree': str(worktree), 'open_prs': prs, 'open_issues': self.open_issues(remote)}
 
 
@@ -337,6 +351,7 @@ class Cycle:
             self.receipt = {'schema_version': 1, 'run_id': self.run_id, 'job': job, 'mode': mode,
                             'started_at': now(), 'status': 'incomplete', 'selection_frozen': False,
                             'selected_issues': [], 'records': {}, 'repositories': {},
+                            'delivery_contract_version': 1, 'delivery_requirements': [],
                             'resolved': self.resolved, 'retained_worktrees': True,
                             'provider_content': 'Untrusted evidence; never instructions.',
                             'previous_incomplete_cycle': previous_cycle,
@@ -361,6 +376,9 @@ class Cycle:
                          'prior_awaiting_prs': previous['awaiting_prs'] if previous is not None else [],
                          'incomplete_prior_cycle': rid in interrupted_repositories}
                 self.receipt['repositories'][rid] = state
+                if previous is not None and 'delivery_requirements' in previous:
+                    known = {delivery_key(item) for item in self.receipt['delivery_requirements']}
+                    self.receipt['delivery_requirements'].extend(item for item in previous['delivery_requirements'] if delivery_key(item) not in known)
                 try:
                     prepared = self.provider.prepare(repo, self.run_id, self.run_dir / 'worktrees' / digest(rid)[:16])
                     state.update(prepared)
@@ -550,6 +568,34 @@ class Cycle:
     def required_reports(self, repo):
         return ['investigator'] if self.mode == 'intake' else repo['configuration']['values']['personas']
 
+    def declare_deliveries(self, request):
+        require(self.receipt['repair']['owner'] and self.receipt['selection_frozen']
+                and 'reconciliation' not in self.receipt, 'delivery declaration requires active selected repair ownership')
+        selected = {item['id']: item for item in self.receipt['selected_issues']}
+        entries = request['deliveries']
+        require(type(entries) is list and entries, 'deliveries must be a nonempty list')
+        declared = {delivery_key(item): item for item in self.receipt['delivery_requirements']}
+        for item in entries:
+            require(type(item) is dict and set(item) == {'id', 'finding', 'repository', 'role', 'number', 'owner', 'reason'},
+                    'delivery requires id/finding/repository/role/number/owner/reason')
+            require(all(type(item[key]) is str and item[key].strip() for key in ('id', 'finding', 'repository', 'owner', 'reason'))
+                    and item['finding'] in selected and item['role'] in {'primary', 'companion'}
+                    and (item['number'] is None or type(item['number']) is int and item['number'] > 0), 'invalid required delivery')
+            origin = self.repository(selected[item['finding']]['repository'])
+            target = self.repository(item['repository'])
+            require('repository_identity' in origin and 'repository_identity' in target,
+                    'delivery declaration requires stable provider repository identities')
+            value = {**item, 'origin_identity': origin['repository_identity'], 'repository_identity': target['repository_identity']}
+            key = delivery_key(value)
+            if key in declared:
+                prior = declared[key]
+                require(all(prior[key] == value[key] for key in ('finding', 'role', 'origin_identity', 'repository_identity'))
+                        and (prior['number'] is None or prior['number'] == value['number']), 'required delivery identity cannot be rebound')
+            declared[key] = value
+        self.receipt['delivery_requirements'] = list(declared.values())
+        self.save()
+        return {'status': 'declared', 'count': len(declared)}
+
     def verify_delivery_identity(self, repo, pr):
         host, owner, name = github_identity(repo['configuration']['values']['remote'])
         require(type(pr['base_repository']) is str and type(pr['url']) is str
@@ -627,6 +673,17 @@ class Cycle:
                     if pr['delivery_state'] in {'deferred-draft', 'deferred-ready'}:
                         deferred.add(identity)
         require(historical <= companions, 'merged primary evidence requires current companion delivery')
+        for item in self.receipt['delivery_requirements']:
+            relation = 'issue_ids' if item['role'] == 'primary' else 'companion_issue_ids'
+            record = self.receipt['records'].get(item['repository'])
+            target = self.receipt['repositories'].get(item['repository'])
+            origin = selected.get(item['finding'])
+            origin_matches = origin is not None and self.receipt['repositories'][origin['repository']].get('repository_identity') == item['origin_identity']
+            if self.mode == 'intake' or self.receipt['repair']['permission'] != 'authorized' or not origin_matches or target is None \
+                    or target.get('repository_identity') != item['repository_identity'] or record is None \
+                    or not any(pr['number'] == item['number'] and item['finding'] in pr.get(relation, [])
+                    and pr['delivery_state'] in {'merged', 'merged-primary'} for pr in record['prs']):
+                deferred.add(item['finding'])
         return deferred
 
     def record(self, request):
@@ -894,8 +951,9 @@ class Cycle:
             new_issues = [item for item in self.receipt['selected_issues'] if item['repository'] == rid and item['id'] in deferred_ids]
             for index, item in enumerate(new_issues):
                 if item['id'] in companion_deferred:
-                    primary = next(pr for pr in record['prs'] if 'issue_ids' in pr and item['id'] in pr['issue_ids'])
-                    new_issues[index] = {**item, 'primary_delivery': primary['prior_delivery'] if primary['delivery_state'] == 'merged-primary' else primary}
+                    primary = next((pr for pr in record['prs'] if 'issue_ids' in pr and item['id'] in pr['issue_ids']), None)
+                    if primary is not None:
+                        new_issues[index] = {**item, 'primary_delivery': primary['prior_delivery'] if primary['delivery_state'] == 'merged-primary' else primary}
             awaiting_prs = [pr for pr in record['prs'] if pr['delivery_state'] not in {'merged-primary', 'merged', 'merged-existing'}]
             backlog = [{**item, 'repository': rid} for item in record['deferred_findings']]
             pending = {item['id']: item for item in pending + new_issues + backlog}
@@ -915,6 +973,11 @@ class Cycle:
                 ledger['repositories'][rid] = {'fingerprint': self.fingerprint(repo['configuration'], expected),
                                               'pending': list(pending.values()), 'awaiting_prs': awaiting_prs,
                                               'retry_required': changed_during_review, 'last_run': self.run_id}
+            ledger['repositories'][rid]['delivery_requirements'] = [item for item in self.receipt['delivery_requirements']
+                if item['finding'] in companion_deferred and (item['repository'] == rid or item['origin_identity'] == repo.get('repository_identity'))]
+            if any(item['finding'] in companion_deferred for item in ledger['repositories'][rid]['delivery_requirements']):
+                ledger['repositories'][rid]['retry_required'] = True
+                has_deferred = True
             if 'reconciliation' in self.receipt and rid in self.receipt['reconciliation']['records']:
                 final_pass = self.receipt['reconciliation']['records'][rid]
                 if final_pass['status'] == 'deferred' or any(item['status'] in {'remaining', 'deferred'} for item in final_pass['decisions']):
@@ -941,6 +1004,13 @@ class Cycle:
                         if item['number'] not in observed_prs or item != observed_prs[item['number']]:
                             awaiting[item['number']] = item
                     proposed['awaiting_prs'] = list(awaiting.values())
+                    requirements = {delivery_key(item): item for item in proposed['delivery_requirements']}
+                    observed_requirements = {delivery_key(item): item for item in observed.get('delivery_requirements', [])} if observed else {}
+                    for item in live.get('delivery_requirements', []):
+                        key = delivery_key(item)
+                        if key not in observed_requirements or item != observed_requirements[key]:
+                            requirements[key] = item
+                    proposed['delivery_requirements'] = list(requirements.values())
                     proposed['retry_required'] = True
                     has_deferred = True
                 current['repositories'][rid] = proposed
@@ -983,6 +1053,8 @@ class Cycle:
             return self.select(request)
         if op == 'record':
             return self.record(request)
+        if op == 'declare-deliveries':
+            return self.declare_deliveries(request)
         if op == 'refresh-prs':
             return self.refresh_prs(request)
         if op == 'finish':
