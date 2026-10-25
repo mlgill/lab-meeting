@@ -7,7 +7,8 @@ of receipts, not another ledger.
 
 ## Declare required deliveries
 
-After `select`, while holding repair ownership and before reconciliation, send:
+After `select`, while holding repair ownership and before any external delivery
+mutation (including PR creation or merge), send:
 
 ```json
 {"op":"declare-deliveries","deliveries":[{"id":"source","finding":"canonical","repository":"source-alias","role":"primary","number":12,"owner":"review-and-repair","reason":"source repair"},{"id":"consumer-pin","finding":"canonical","repository":"consumer-alias","role":"companion","number":null,"owner":"review-and-repair","reason":"required consumer pin is missing"}]}
@@ -61,6 +62,10 @@ Startup `merged-existing` PRs export delivery-only `host:repository-ID:pull:numb
 identities, `role = "existing"` and `finding = null`, with the same merge proof.
 They invent no canonical finding and consume no new-finding allowance. Deferred
 startup PRs remain pending.
+
+A source-linked `not-actionable` outcome retains its reason and hash-bound
+reports as a no-delivery disposition. It cannot erase a previously declared
+obligation. Legacy no-op records claiming no delivery need no invented evidence.
 
 Requirements union across runs; omission cannot remove a companion. Completed
 `merged-primary` continuation can retain an earlier gate only for an identical

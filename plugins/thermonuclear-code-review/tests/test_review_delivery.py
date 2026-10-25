@@ -286,6 +286,51 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(result['deliveries'][0]['role'], 'existing')
         self.assertEqual(result['deliveries'][0]['state'], 'source-verified')
 
+    def test_real_disproved_candidate_and_legacy_noop_claim_no_delivery(self):
+        case = CYCLE_TESTS.CycleTests('runTest')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        cycle = case.start()
+        cycle.receipt['repositories']['a']['repository_identity'] = {**ORIGIN, 'name': 'owner/a'}
+        cycle.receipt['repositories']['b']['repository_identity'] = {**TARGET, 'name': 'owner/b'}
+        case.select(cycle, [{'id': 'candidate', 'repository': 'a', 'summary': 'attempted disproof'}])
+        case.record(cycle, 'a', issues=[{'id': 'candidate', 'status': 'not-actionable', 'reason': 'existing protection disproves trigger'}])
+        case.record(cycle, 'b')
+        case.reconcile_deferred(cycle)
+        cycle.finish()
+        result = DELIVERY.export([cycle.run_dir / 'receipt.json'])
+        self.assertEqual(result['findings'][0]['state'], 'not-actionable')
+        self.assertTrue(result['findings'][0]['disposition_evidence']['reports'])
+        self.assertFalse(result['deliveries'])
+        noop = case.start()
+        case.complete_clean(noop)
+        old_path = noop.run_dir / 'receipt.json'
+        legacy = json.loads(old_path.read_text())
+        legacy.pop('delivery_contract_version')
+        for repo in legacy['repositories'].values():
+            repo.pop('repository_identity', None)
+        old_path.write_text(json.dumps(legacy))
+        self.assertFalse(DELIVERY.export([old_path])['unverified_legacy'])
+        self.assertEqual(DELIVERY.export([cycle.run_dir / 'receipt.json', old_path])['findings'][0]['state'], 'not-actionable')
+
+    def test_not_actionable_cannot_erase_declared_pending_companion(self):
+        case = CYCLE_TESTS.CycleTests('runTest')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        cycle = case.start()
+        cycle.receipt['repositories']['a']['repository_identity'] = ORIGIN
+        cycle.receipt['repositories']['b']['repository_identity'] = TARGET
+        case.select(cycle, [{'id': 'candidate', 'repository': 'a', 'summary': 'candidate'}])
+        cycle.declare_deliveries({'deliveries': [{'id': 'consumer', 'finding': 'candidate', 'repository': 'b',
+            'role': 'companion', 'number': None, 'owner': 'review-and-repair', 'reason': 'required consumer'}]})
+        case.record(cycle, 'a', issues=[{'id': 'candidate', 'status': 'not-actionable', 'reason': 'candidate disproved but prior delivery needs reconciliation'}])
+        case.record(cycle, 'b')
+        case.reconcile_deferred(cycle)
+        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+        result = DELIVERY.export([cycle.run_dir / 'receipt.json'])
+        self.assertEqual(result['findings'][0]['state'], 'pending')
+        self.assertEqual(result['deliveries'][0]['state'], 'pending')
+
 
 if __name__ == '__main__':
     unittest.main()

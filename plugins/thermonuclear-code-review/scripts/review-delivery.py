@@ -63,23 +63,39 @@ def export(paths):
     require(receipts, 'at least one resident receipt is required')
     require([r['started_at'] for r, _, _ in receipts] == sorted(r['started_at'] for r, _, _ in receipts),
             'receipts must be chronological')
-    requirements, observations, findings, legacy, existing = {}, {}, {}, [], {}
+    requirements, observations, findings, legacy, existing, dispositions = {}, {}, {}, [], {}, {}
     for receipt, root, version in receipts:
-        if version is None:
-            legacy.append({'run_id': receipt['run_id'], 'reason': 'legacy delivery contract/evidence is unverified'})
         repositories = receipt['repositories']
         for rid, repo in repositories.items():
             if 'repository_identity' in repo:
                 identity(repo['repository_identity'])
         selected = {item['id']: item for item in receipt['selected_issues']}
+        no_delivery = {}
+        for rid, record in receipt['records'].items():
+            for outcome in record['issues'] if 'issues' in record else []:
+                if outcome['status'] == 'not-actionable' and receipt['status'] in COMPLETED:
+                    require(type(outcome['reason']) is str and outcome['reason'].strip()
+                            and revision(record['reviewed_head']) and record['reviewed_head'] == repositories[rid]['head']
+                            and type(record['reports']) is dict and record['reports'], 'not-actionable disposition requires source-linked reports/reason')
+                    no_delivery[outcome['id']] = {'run_id': receipt['run_id'], 'head': record['reviewed_head'],
+                        'reason': outcome['reason'], 'reports': {name: artifact(root, atom) for name, atom in record['reports'].items()}}
+        if version is None and (any(item['id'] not in no_delivery for item in selected.values())
+                                or any(record['prs'] for record in receipt['records'].values())
+                                or bool(receipt.get('delivery_requirements'))):
+            legacy.append({'run_id': receipt['run_id'], 'reason': 'legacy delivery contract/evidence is unverified'})
         for item in selected.values():
             repo = repositories[item['repository']]
             if 'repository_identity' not in repo:
-                legacy.append({'run_id': receipt['run_id'], 'finding': item['id'], 'reason': 'legacy repository identity is unverified'})
+                if item['id'] not in no_delivery:
+                    legacy.append({'run_id': receipt['run_id'], 'finding': item['id'], 'reason': 'legacy repository identity is unverified'})
                 continue
             origin = repo['repository_identity']
             key = identity(origin) + ':' + item['id']
             findings[key] = {'id': key, 'finding': item['id'], 'repository_identity': origin, 'summary': item['summary']}
+            if item['id'] in no_delivery:
+                dispositions[key] = no_delivery[item['id']]
+            else:
+                dispositions.pop(key, None)
         for item in receipt['delivery_requirements'] if version == 1 else []:
             require(set(item) == {'id', 'finding', 'repository', 'role', 'number', 'owner', 'reason', 'origin_identity', 'repository_identity'},
                     'malformed required delivery')
@@ -97,7 +113,8 @@ def export(paths):
         for rid, record in receipt['records'].items():
             repo = repositories[rid]
             if 'repository_identity' not in repo:
-                legacy.append({'run_id': receipt['run_id'], 'repository': rid, 'reason': 'legacy repository identity is unverified'})
+                if record['prs']:
+                    legacy.append({'run_id': receipt['run_id'], 'repository': rid, 'reason': 'legacy repository identity is unverified'})
                 continue
             target = identity(repo['repository_identity'])
             for pr in record['prs']:
@@ -155,6 +172,8 @@ def export(paths):
         finding['reason'] = 'Release verification remains separate' if finding['state'] == 'source-verified' else 'required deliveries or their evidence remain pending'
         if not primary:
             finding['reason'] = 'complete required delivery set was not declared; review-and-repair must declare primary/companions'
+        if not required and finding['id'] in dispositions:
+            finding.update(state='not-actionable', reason=dispositions[finding['id']]['reason'], disposition_evidence=dispositions[finding['id']])
     return {'schema_version': 1, 'kind': 'review-delivery', 'sources': sources,
             'findings': sorted(findings.values(), key=lambda x: x['id']),
             'deliveries': sorted(deliveries, key=lambda x: x['id']), 'unverified_legacy': legacy}
