@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,writeFile,mkdir,rm,symlink} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,mkdir,rm,symlink,cp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -73,7 +73,17 @@ test('freeze and adjudication bind evidence, reject overwrite, self-review and s
   await adjudicate({trialRoot:out,judgment:judgment(result.report_sha256)});
   await assert.rejects(adjudicate({trialRoot:out,judgment:judgment(result.report_sha256)}),/EEXIST/);
   const path=join(out,'trial.json');const manifest=JSON.parse(await readFile(path));manifest.revision='b'.repeat(40);await writeFile(path,JSON.stringify(manifest));
-  await assert.rejects(compare([out,out]),/metadata changed/);
+  await assert.rejects(compare([out,join(root,'unneeded')]),/metadata changed/);
+}));
+test('comparison rejects duplicated roots, path aliases and copied frozen identities',async()=>withRoot(async root=>{
+  const one=await frozen(root,'one');
+  await adjudicate({trialRoot:one.out,judgment:judgment(one.result.report_sha256)});
+  await assert.rejects(compare([one.out,one.out]),/duplicate trial root/);
+  await assert.rejects(compare([one.out,`${one.out}/../one`]),/duplicate trial root/);
+  const alias=join(root,'alias');await symlink(one.out,alias);
+  await assert.rejects(compare([one.out,alias]),/duplicate trial root alias/);
+  const copy=join(root,'copy');await cp(one.out,copy,{recursive:true});
+  await assert.rejects(compare([one.out,copy]),/duplicate frozen trial identity/);
 }));
 test('matched comparison separates semantic judgment, schema success and missing usage',async()=>withRoot(async root=>{
   const one=await frozen(root,'one');const two=await frozen(root,'two',{...settings,reviewer_id:'reviewer-two'});

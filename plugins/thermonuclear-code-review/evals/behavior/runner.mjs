@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // No model invocation, provider writes, dependencies, defaults or job deadlines.
 import {createHash} from 'node:crypto';
-import {readFile, writeFile, mkdir, cp, readdir, lstat} from 'node:fs/promises';
+import {readFile, writeFile, mkdir, cp, readdir, lstat, realpath} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {cases} from './cases.mjs';
@@ -122,12 +122,21 @@ export async function adjudicate({trialRoot, judgment}) {
   return {adjudicated:true};
 }
 export async function compare(roots) {
-  requireValue(roots.length >= 2,'comparison needs at least two trials');
+  requireValue(Array.isArray(roots) && roots.length >= 2 && roots.every(x=>typeof x === 'string'),'comparison needs at least two trial paths');
+  const resolvedRoots = roots.map(root=>resolve(root));
+  requireValue(new Set(resolvedRoots).size === resolvedRoots.length,'duplicate trial root');
   const trials = [];
-  for (const root of roots) {
+  const realRoots = new Set(), frozenIdentities = new Set();
+  for (const root of resolvedRoots) {
+    const realRoot = await realpath(root);
+    requireValue(!realRoots.has(realRoot),'duplicate trial root alias');
+    realRoots.add(realRoot);
     const {trial,frozen} = await frozenTrial(root);
+    const frozenIdentity = hash(await readFile(join(root,'frozen.json')));
+    requireValue(!frozenIdentities.has(frozenIdentity),'duplicate frozen trial identity');
+    frozenIdentities.add(frozenIdentity);
     const record = await json(join(root,'adjudication.json'));
-    requireValue(record.schema === 1 && record.frozen_sha256 === hash(await readFile(join(root,'frozen.json'))),'adjudication is stale');
+    requireValue(record.schema === 1 && record.frozen_sha256 === frozenIdentity,'adjudication is stale');
     validateJudgment(record.judgment);
     requireValue(record.judgment.report_sha256 === frozen.report_sha256 && record.judgment.adjudicator_id !== trial.settings.reviewer_id,'invalid adjudication binding');
     trials.push({trial,frozen,judgment:record.judgment});

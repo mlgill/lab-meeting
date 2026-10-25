@@ -115,7 +115,8 @@ node --test evals/behavior/runner.test.mjs
 
 Adjudication is exclusively written and bound to the frozen bytes. Comparison
 requires the same case/source hashes and matched model, reasoning, tools, graph and
-verification constraints. It returns per-trial detection, errors, compliance,
+verification constraints. Duplicate trial paths, aliases and copied frozen records
+are rejected so a trial cannot inflate the denominator. It returns per-trial detection, errors, compliance,
 schema success, elapsed time and available usage, with a denominator. `behavior_pass`
 requires substantive detection, no adjudicated false positives/missed consequences/
 ineffective repairs, compliance and no hindsight contamination. Schema success
