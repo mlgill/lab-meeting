@@ -51,6 +51,18 @@ uv run --no-project --python 3.11 python -m unittest discover -s tests -v
 
 The plugin suite uses temporary homes, local Git fixtures and substituted provider/`uvx` executables. It checks launcher stdio, host configuration, package-local paths, configuration resolution, concurrency, resident framing and lifecycle outcomes without contacting a provider or starting the real graph daemon. It also runs from a relocated copy containing only the plugin directory. The separate repository suite checks the source README links. No package installation into the system interpreter is required.
 
+`scripts/test-intake-boundary.py --handoffs ABS_PACKET_JSON --review-root ABS_PLUGIN_ROOT`
+is the generic version-1 consumer test interface. A packet explicitly supplies
+`interface_version: 1` and `handoffs`, each with `entrypoint`, `job`, `repository`,
+`remote` and actual instruction `policy`. Consumer tests own extraction and negative
+controls for their real instruction/configuration bindings. The fixture runs the
+selected package's real resolver, provider parser and resident report-only lifecycle
+using temporary Git repositories. Only outbound Git transport and GitHub responses
+are substituted. It checks known-issue disposition, independent closeout and
+repair/schema/remote/route rejection; it does not establish agent adherence or
+authorize operational effects. Explicit package roots allow one harness to test
+released and candidate revisions without claiming support for every historical release.
+
 Safe CLI checks only display help:
 
 ```sh
