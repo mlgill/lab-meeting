@@ -31,6 +31,7 @@ Send one JSON object per stdin line and inspect each reply. Requests may span mu
 | `{"op":"reconcile",...}` | Record an agent report and verified dispositions for one frozen repository. |
 | `{"op":"select","issues":[{"id":"REPO:issue","repository":"REPO","summary":"Concrete failure"}]}` | Freeze one combined selection before implementation; the new-finding issue ceiling is global. |
 | `{"op":"record",...}` | Record one repository's reviewed/deferred outcome, reports, issue dispositions and PR evidence. |
+| `{"op":"declare-deliveries","deliveries":[...]}` | Declare the complete required delivery set, including missing PRs, after selection and before reconciliation; see the [versioned delivery contract](delivery-contract.md). |
 | `{"op":"finish"}` | Verify completeness, persist eligible baselines, record the outcome and release run resources. |
 | `{"op":"abort"}` | Preserve incomplete-run evidence and release owned resources. |
 

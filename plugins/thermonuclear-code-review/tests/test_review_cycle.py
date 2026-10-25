@@ -1575,7 +1575,8 @@ class RealGitTests(unittest.TestCase):
             before = git(source, 'status', '--porcelain=v1')
             head = git(source, 'rev-parse', 'HEAD')
             provider = CYCLE.Provider()
-            with patch.object(provider, 'open_prs', return_value=[]), patch.object(provider, 'open_issues', return_value=[]):
+            with patch.object(provider, 'open_prs', return_value=[]), patch.object(provider, 'open_issues', return_value=[]), \
+                    patch.object(provider, 'repository_identity', return_value={'host': 'github.com', 'id': 1, 'name': 'fixture/source'}):
                 prepared = provider.prepare({'id': 'fixture', 'values': {'path': str(source), 'remote': str(remote)}}, 'fixture', root / 'isolated')
                 provider.create_worktree({'values': {'path': str(source)}}, prepared)
             self.assertFalse(marker.exists())
