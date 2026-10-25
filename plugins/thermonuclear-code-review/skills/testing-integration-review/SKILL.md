@@ -21,6 +21,41 @@ Read [review-boundary](../../references/review-boundary.md) and [graph assistanc
 - Read the assertions and mock boundaries. A test that replaces the faulty adapter or asserts only that its mock was called can miss the real contract. Explain exactly which incorrect behavior it would still accept.
 - Require targeted checks for a concrete failure mode. A small pure change may need only existing unit coverage. A passing suite, high coverage, absent integration tests or a TODO alone is not a finding.
 
+## Stateful workflows and supported entrypoints
+
+When the changed path persists intent or coordinates external effects, derive its
+actual transitions from source: initial intent, durable receipt, attempted effect,
+provider confirmation, recovery and ordinary completion. Identify which writes
+survive interruption and what a fresh process can reconstruct. An in-memory list
+or a mocked success response cannot establish restart safety. Check interruption
+before the first receipt, an accepted effect without confirmation, and recovery
+followed by the normal closeout only when those transitions affect this change.
+Unknown external outcomes stay uncertain until reconciled; a restart must not
+silently replay them or erase unresolved work.
+
+Trace the supported callers of the affected operation, including manual and
+scheduled entrypoints where both exist. Compare their actual instruction/config
+closures and authority, rather than assuming one imports the other's policy.
+Report the concrete omitted handoff and owning boundary when they differ. Use
+temporary provider fixtures to check report-only intake and semantic deduplication;
+do not replay live operations to test the instruction contract. Distinguish a
+deterministic handoff check from evidence that an agent obeys those instructions.
+
+For multi-repository delivery, follow each required companion after the primary
+source merge. Confirm exact reviewed/tested revisions, dependency pins, current
+owner and next action from durable evidence. Draft status alone does not establish
+unfinished work: distinguish an author-completed, tested and independently
+reviewed draft from active work before applying the authorized readiness handoff.
+Approval for an old head and an accepted merge request are separate from current
+approval and confirmed merged state. Installation and activation need their own
+evidence; source merge alone cannot close a required consumer delivery.
+
+Keep this analysis proportional: trace only consequential changed transitions and
+supported callers. Existing guards and clean controls can disprove a candidate;
+do not demand a repository-wide state matrix, new persona or new test for every
+local change. Recommend the smallest failing-before/passing-after fixture at the
+owning boundary, and identify what its mocks still leave unverified.
+
 Try to disprove each candidate with existing validation, supported usage, caller guarantees and tests. Reproduce safely when feasible; label source-derived findings and unavailable environments honestly. Recommend the smallest regression check that fails before the fix and passes after it. Do not demand live integration runs when a contract fixture proves the relevant property.
 
 ## Report
