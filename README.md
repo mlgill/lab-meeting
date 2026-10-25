@@ -2,17 +2,17 @@
 
 Private source repository for the `thermonuclear-code-review` plugin for Codex and Claude Code. It provides four review personas, bounded implementation instructions, operational issue intake, and scripted repository review cycles.
 
-The source package remains at [`plugins/thermonuclear-code-review/`](plugins/thermonuclear-code-review/) so native marketplace `git-subdir` installs use the same layout in both hosts. The [personal marketplace](https://github.com/mlgill/agent-plugins) owns the catalog and the existing `thermonuclear-code-review@mlgill-agent-plugins` installation identity; this repository owns the plugin source and releases. Authenticated Git access must reach both private repositories.
+The source package remains at [`plugins/thermonuclear-code-review/`](plugins/thermonuclear-code-review/) so native marketplace `git-subdir` installs use the same layout in both hosts. The [distribution catalog](https://github.com/mlgill/mlgill-agent-plugins) owns the catalog and the existing `thermonuclear-code-review@mlgill-agent-plugins` installation identity; this repository owns the plugin source and releases. Authenticated Git access must reach both private repositories.
 
 ## Install
 
 Use a host version that supports `git-subdir` marketplace sources:
 
 ```sh
-codex plugin marketplace add mlgill/agent-plugins --ref main
+codex plugin marketplace add mlgill/mlgill-agent-plugins --ref main
 codex plugin add thermonuclear-code-review@mlgill-agent-plugins
 
-claude plugin marketplace add mlgill/agent-plugins
+claude plugin marketplace add mlgill/mlgill-agent-plugins
 claude plugin install thermonuclear-code-review@mlgill-agent-plugins
 ```
 
@@ -64,4 +64,4 @@ For a release, update both `.codex-plugin/plugin.json` and `.claude-plugin/plugi
 
 ## Source history
 
-Version 0.9.2 extracts this package from `mlgill/agent-plugins` at source commit `5348a39893f136baa4065c7ce7285760d33321d7`, preserving the relevant Git history under its original `plugins/thermonuclear-code-review/` path. The filtered baseline is `56c5a55878a3546da84fc0b833e536b82daab2ae`; filtering rewrites commit IDs. Runtime behavior, the graph package pin, configuration names and state locations are unchanged. Historical evaluation links and commit IDs still identify their original repositories.
+Version 0.9.2 extracts this package from `a private archive repository` at source commit `5348a39893f136baa4065c7ce7285760d33321d7`, preserving the relevant Git history under its original `plugins/thermonuclear-code-review/` path. The filtered baseline is `56c5a55878a3546da84fc0b833e536b82daab2ae`; filtering rewrites commit IDs. Runtime behavior, the graph package pin, configuration names and state locations are unchanged. Historical evaluation links and commit IDs still identify their original repositories.
