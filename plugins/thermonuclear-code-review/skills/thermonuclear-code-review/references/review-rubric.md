@@ -81,6 +81,16 @@ Tests should protect the simplified contract, not mirror private implementation 
 - public behavior that exists only in a plan or review description;
 - comments explaining tangled code that a better model could remove.
 
+## 9. Configuration and policy ownership
+
+- Are mutable environment facts or operational decisions embedded in multiple implementations, entrypoints or instructions? Trace the real consumers and effective values before calling them duplicates.
+- Does one intended change require coordinated edits across those locations, or can competing copies, defaults or undocumented overrides produce different behavior?
+- What is the smallest sensible set of authoritative sources, grouped by owner, scope, sensitivity and change lifecycle? Prefer an existing configuration mechanism and derive dependent representations or reference the owning policy instead of maintaining independent copies.
+- Keep implementation invariants local when they are not settings. Separate reusable behavior from deployment-specific values, private policy and secret material; centralizing a secret must not put it into ordinary configuration or documentation.
+- Preserve intentional scope boundaries and explicit override precedence. Independent owners or lifecycles can justify several files; a single global file, universal schema or new configuration framework can add more coupling than it removes.
+
+A finding needs a concrete drift, portability, or change-coordination cost, the affected consumers, and a simpler ownership boundary that preserves behavior. File count or repeated text alone is insufficient. Generated outputs and verified pinned copies are not independently maintained sources; check their generation or synchronization contract before recommending consolidation. Propose only the configuration surfaces needed to remove the demonstrated cost, with explicit validation and migration of existing consumers.
+
 ## Finding strength
 
 Treat an issue as a blocker only when the current structure creates a concrete regression, substantial ongoing complexity, unsafe partial state, or a clearly avoidable architecture split. Use a strong improvement when the cost is real but the best boundary requires judgment. Label a suggestion as a judgment call when multiple designs are comparably sound. In the findings block, these labels become the `severity` values `blocker`, `strong-improvement`, and `judgment-call`.

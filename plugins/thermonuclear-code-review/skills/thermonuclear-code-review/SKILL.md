@@ -22,6 +22,7 @@ For a non-trivial change, read [references/review-rubric.md](references/review-r
 - Treat scattered feature checks, repeated mode branches, parallel implementations, unclear ownership, and partial-update flows as design problems when a concrete simpler structure exists.
 - Require abstractions to reduce the number of concepts a reader must hold. Thin wrappers, generic machinery around one shape, cast-heavy contracts, and optional parameters that hide invariants do not earn their keep.
 - Prefer extending the canonical layer over adding a near-duplicate path. Verify the canonical layer first; do not infer duplication from names alone.
+- Inspect configuration and policy ownership across code, entrypoints and documentation. Look for coordinated edits or divergent copies that could be replaced by a small, coherent set of authoritative sources; apply the rubric's configuration criteria rather than treating fewer files as an end in itself.
 - Treat a file crossing roughly 1,000 lines, or growing far beyond local norms, as a strong prompt to inspect decomposition. It is evidence, not an automatic defect; generated files, cohesive tables, and unavoidable protocol definitions can justify size.
 - Flag avoidable sequential work and non-atomic updates when they make control flow or failure recovery materially harder. Do not turn this into a micro-optimization exercise.
 - Report correctness, safety, security, or data-loss issues discovered during the audit ahead of maintainability findings, even though structural quality is the primary focus.
