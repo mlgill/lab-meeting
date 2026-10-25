@@ -36,6 +36,8 @@ silently replay them or erase unresolved work.
 Trace the supported callers of the affected operation, including manual and
 scheduled entrypoints where both exist. Compare their actual instruction/config
 closures and authority, rather than assuming one imports the other's policy.
+Compare each caller against its documented contract: narrower manual authority can
+be intentional and must remain intact. A difference alone is not a defect.
 Report the concrete omitted handoff and owning boundary when they differ. Use
 temporary provider fixtures to check report-only intake and semantic deduplication;
 do not replay live operations to test the instruction contract. Distinguish a
