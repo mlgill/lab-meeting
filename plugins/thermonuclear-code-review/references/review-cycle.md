@@ -12,6 +12,15 @@ Use `scheduled` only on a scheduler-fired turn with that job explicitly enabled.
 
 With Codex terminal tools, start `exec_command` with `tty: true` and retain its returned session ID. Use `write_stdin` to collect the initial response and send each newline-terminated JSON request. A short output-yield interval is not an execution timeout. A client that cannot maintain interactive stdin cannot run this resident workflow; report that capability gap rather than substituting disconnected invocations. Direct reviewer skills remain usable independently.
 
+After reading startup, send `{"op":"summary"}` followed by a newline through
+that same session and inspect its successful reply before investigation or
+delegation. A startup packet alone does not prove that stdin is still open.
+An exited session or missing/error reply is a transport/readiness gap: preserve
+the incomplete outcome and stop dependent work rather than launching another
+cycle. One roundtrip does not guarantee future liveness; record and finish still
+need acknowledgments. Kept-open pipe clients are supported under the same
+request/reply contract.
+
 Before its initial response, the launcher switches terminal stdin to noncanonical, non-echoing machine input so long JSON records bypass terminal keyboard-editing limits. It preserves terminal signal handling and restores the original settings on normal exit, abort, EOF, setup failure or interruption. Terminal setup failure ends the run with an error; it never falls back to a size-limited input mode. Pipe stdin receives no terminal changes.
 
 The launcher verifies all local machine, checkout and fetch/push identities before any network access. It resolves each remote's advertised default branch and exact commit, fetches into a unique run ref, obtains open PRs and open issue descriptions/comments, and prepares a detached worktree only when review is needed. It preserves the source branch, index, tracked edits and untracked files. Checkout hooks and recursive submodule setup are disabled for preparation. Repository installation and tests remain deliberate agent actions under that repository's instructions.

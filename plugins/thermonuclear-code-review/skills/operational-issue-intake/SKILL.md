@@ -54,6 +54,29 @@ write, start the same resident launcher used by periodic review:
 uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" intake --config "$CONFIG_PATH" --job "$INTAKE_JOB_ID" --repository "$OWNER_REPOSITORY_ID"
 ```
 
+For Codex terminal tools, use this launch recipe with synthetic absolute paths
+replaced by the resolved paths above. Retain the returned `session_id`:
+
+```javascript
+const resident = await tools.exec_command({
+  cmd: "uv run --no-project /absolute/plugin/root/scripts/review-cycle.py intake --config /absolute/repository-review.toml --job INTAKE_JOB --repository OWNER_REPOSITORY",
+  tty: true,
+  yield_time_ms: 1000
+});
+const sessionId = resident.session_id;
+// Read the startup packet, collecting it on this session if necessary.
+await tools.write_stdin({session_id: sessionId, chars: '{"op":"summary"}\n', yield_time_ms: 1000});
+```
+
+Inspect the successful summary reply from this same resident session before
+final investigation, delegating the investigator, or publishing an issue. Startup
+output alone proves emission, not bidirectional readiness. If the session exited
+or the summary reply is missing or an error, preserve the incomplete outcome,
+report the transport/readiness gap and stop dependent work; do not start a
+replacement cycle. This roundtrip proves current readiness only. Continue to
+require record and finish acknowledgments. Supported clients with a kept-open
+pipe remain valid; see the authoritative [transport and resident protocol](../../references/review-cycle.md#start-and-inspect).
+
 `--repository` must be an explicit member of the configured job. All configured
 identities are verified before network access; only the chosen owner gets a
 worktree and investigator report. Start at most one intake cycle per source
