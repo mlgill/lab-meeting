@@ -10,6 +10,11 @@ Find the smallest, clearest design that preserves the requested behavior. Look b
 
 This is a review skill. Inspect and report when the user asks for review; do not edit code, post comments, or change external state unless the user also asks for those actions. If implementation is requested, keep behavior stable and verify in proportion to the change.
 
+When acting as the required independent repair reviewer, assess every original
+source acceptance criterion and any blocker/alternatives alongside the patch using
+the [shared acceptance contract](../../references/review-cycle.md#issue-acceptance-contract-v1).
+Approval of a bounded patch alone cannot establish whole-issue completion.
+
 ## Establish the review boundary
 
 Read [../../references/review-boundary.md](../../references/review-boundary.md) before forming conclusions, and apply the thermonuclear audit effort level named there. When the change touches Python, apply [../../references/python-uv.md](../../references/python-uv.md).

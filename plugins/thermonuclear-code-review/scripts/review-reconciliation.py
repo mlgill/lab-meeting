@@ -12,6 +12,7 @@ def snapshot(cycle):
     cycle_require(cycle, 'reconciliation' not in cycle.receipt, 'reconciliation snapshot is already frozen')
     selected = {rid for rid, repo in cycle.receipt['repositories'].items() if repo['selected']}
     cycle_require(cycle, set(cycle.receipt['records']) == selected, 'record every repository before ending repair')
+    cycle.completion_verify()
     # Delivery is over even if provider refresh fails. Never reacquire or begin
     # a second repair batch. The explicit failed snapshot can be deferred honestly.
     cycle.release_repair()

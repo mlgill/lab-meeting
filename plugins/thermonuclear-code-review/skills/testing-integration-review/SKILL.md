@@ -13,6 +13,11 @@ Inspect and report unless implementation is also requested. Local tests must use
 
 Read [review-boundary](../../references/review-boundary.md) and [graph assistance](../../references/codebase-memory-review.md); perform the graph status check and use task-directed source verification. Apply [Python guidance](../../references/python-uv.md) when relevant. Use [discovery reports](../../references/discovery-report.md) only for an explicitly requested repository audit; otherwise use the diff report below.
 
+When acting as the required independent repair reviewer, assess every original
+source acceptance criterion and any blocker/alternatives alongside the patch using
+the [shared acceptance contract](../../references/review-cycle.md#issue-acceptance-contract-v1).
+Approval of a bounded patch alone cannot establish whole-issue completion.
+
 ## Evidence to seek
 
 - Trace the advertised entry point through installed package contents, import resolution, configuration parsing and the first useful operation. A source-checkout test is not evidence that an installed wheel, executable or plugin works. Check the artifact actually shipped when packaging changes are material.

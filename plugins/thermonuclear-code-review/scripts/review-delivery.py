@@ -6,12 +6,16 @@
 
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
 import sys
 
 COMPLETED = {'completed', 'completed-with-deferrals'}
+_spec = importlib.util.spec_from_file_location('review_completion', Path(__file__).with_name('review-completion.py'))
+completion = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(completion)
 
 def require(condition, message):
     if not condition:
@@ -70,6 +74,8 @@ def export(paths):
             if 'repository_identity' in repo:
                 identity(repo['repository_identity'])
         selected = {item['id']: item for item in receipt['selected_issues']}
+        completion_version = receipt.get('completion_contract_version')
+        require(completion_version is None or type(completion_version) is int and completion_version == 1, 'unsupported completion contract version')
         no_delivery = {}
         for rid, record in receipt['records'].items():
             for outcome in record['issues'] if 'issues' in record else []:
@@ -92,6 +98,20 @@ def export(paths):
             origin = repo['repository_identity']
             key = identity(origin) + ':' + item['id']
             findings[key] = {'id': key, 'finding': item['id'], 'repository_identity': origin, 'summary': item['summary']}
+            assessment_record = receipt['records'].get(item['repository'])
+            status = {'state': 'unknown', 'reason': 'legacy or incomplete issue acceptance is unverified'}
+            if completion_version == 1 and assessment_record is not None:
+                require(assessment_record['reviewed_head'] == repo['head'], 'completion source head differs from repository snapshot')
+                assessments = assessment_record['completion_assessments']
+                matches = [assessment for assessment in assessments if assessment['finding'] == item['id']]
+                require(len(matches) == 1, 'missing or duplicate issue completion assessment')
+                assessment = matches[0]
+                completion.validate(item, assessment_record, assessment, lambda atom: artifact(root, atom),
+                                    receipt['resolved']['values'].get('final_review') is True)
+                if receipt['status'] in COMPLETED:
+                    status = {'state': assessment['source_status'], 'operational_status': assessment['operational_status'],
+                              'run_id': receipt['run_id'], 'assessment': assessment}
+            findings[key]['completion'] = status
             if item['id'] in no_delivery:
                 dispositions[key] = no_delivery[item['id']]
             else:
@@ -174,13 +194,15 @@ def export(paths):
             finding['reason'] = 'complete required delivery set was not declared; review-and-repair must declare primary/companions'
         if not required and finding['id'] in dispositions:
             finding.update(state='not-actionable', reason=dispositions[finding['id']]['reason'], disposition_evidence=dispositions[finding['id']])
-    return {'schema_version': 1, 'kind': 'review-delivery', 'sources': sources,
+    return {'schema_version': 1, 'completion_contract_version': 1, 'kind': 'review-delivery', 'sources': sources,
             'findings': sorted(findings.values(), key=lambda x: x['id']),
             'deliveries': sorted(deliveries, key=lambda x: x['id']), 'unverified_legacy': legacy}
 
 
 def validate(value):
     require(value['schema_version'] == 1 and value['kind'] == 'review-delivery', 'unsupported delivery export version/kind')
+    require(type(value.get('completion_contract_version')) is int and value['completion_contract_version'] == 1,
+            'legacy or unsupported export has unknown completion; regenerate from retained receipts')
     for source in value['sources']:
         require(sha(Path(source['path'])) == source['sha256'], 'source receipt hash mismatch')
     require(export([source['path'] for source in value['sources']]) == value, 'delivery export differs from source receipts')

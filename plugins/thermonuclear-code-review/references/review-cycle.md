@@ -51,7 +51,8 @@ Send one JSON object per stdin line and inspect each reply. Requests may span mu
 
 Winning `acquire-repair` refreshes the current default source and open PR/issue context before selection. A changed default head gets a new isolated repair worktree; inspect `summary` and revalidate findings against the new head and competing PRs. Earlier duplicate checks are insufficient after another repair completes. The compact packet exposes explicit repair permission and ownership, never infers authorization from configured PR delivery alone. A nonempty implementation selection and PR outcomes require granted ownership. Use an explicit empty selection when no implementation is warranted. Review-only delivery allows no implementation selection and needs no fix allowance. A rejected operation returns an error and keeps the resident run available for a corrected request; it does not silently accept a partial result.
 
-Selection entries require `id`, `repository` and `summary`. A verified external
+Selection entries require `id`, `repository`, `summary` and the versioned
+`acceptance_criteria` described below. A verified external
 backlog candidate may additionally include `existing_issue_numbers: [7]` with
 one or more positive provider issue numbers from that repository's original
 startup issue snapshot. The launcher validates every reference against that
@@ -99,7 +100,7 @@ A repository record identifies:
 Always include the list/map fields that apply, including explicit empty arrays. For a clean reviewed repository without prior pending work:
 
 ```json
-{"op":"record","repository":"REPO","status":"no-op","reviewed_head":"FULL_SOURCE_SHA","reports":{"testing-integration-review":"reports/REPO-integration.md"},"issues":[],"prs":[],"pending":[],"pending_resolutions":[],"deferred_findings":[],"issue_backlog":[],"filed_issues":[]}
+{"op":"record","repository":"REPO","status":"no-op","reviewed_head":"FULL_SOURCE_SHA","reports":{"testing-integration-review":"reports/REPO-integration.md"},"issues":[],"prs":[],"pending":[],"pending_resolutions":[],"deferred_findings":[],"issue_backlog":[],"filed_issues":[],"completion_assessments":[]}
 ```
 
 ### Explicit merge delivery
@@ -296,3 +297,66 @@ an interrupted overlapping run. A new repair also nonblockingly acquires the leg
 `cycle.lock`, preventing overlap with a still-running old repair; reviews do not need
 it. Never delete lock files or kill owners to acquire ownership. OS process exit
 releases leases. Existing source-job operational leases/no-replay rules remain separate.
+
+## Issue acceptance contract v1
+
+New receipts retain `schema_version: 1` with additive
+`completion_contract_version: 1`. Each selected issue includes nonempty
+`acceptance_criteria`: objects with unique `id`, `description`, and `scope`
+(`source` or `outside-authority`), including at least one source criterion. Derive
+these from the original problem and current invocation, before choosing a partial
+patch. Keep external operational acceptance explicitly outside source authority.
+
+Each new `record` request explicitly supplies `completion_assessments`, exactly
+one per selected finding in that repository, or `[]` for no selection. Omission
+rejects the request without changing its receipt. Legacy receipt reading remains
+supported separately. An assessment has this shape:
+
+```json
+{"version":1,"finding":"canonical","authority":"Authorized source repair; operational acceptance requires separate authority",
+ "context":{"selection":"SHA256_OF_SELECTED_ISSUE","source_head":"EXACT_REVIEWED_START_HEAD","reports":{"PERSONA":{"path":"discovery.md","sha256":"HASH"}},"prs":[{"number":12,"head":"EXACT_PRIMARY_PR_HEAD"}]},
+ "report":{"path":"acceptance.md","sha256":"HASH"},"source_status":"blocked","operational_status":"not-applicable",
+ "criteria":[{"id":"A","status":"satisfied","evidence":[{"path":"tests.md","sha256":"HASH"}]},
+ {"id":"B","status":"unresolved","evidence":[{"path":"investigation.md","sha256":"HASH"}],
+  "blocker_kind":"unrecoverable","blocker":"Original signing evidence absent from retained sources",
+  "alternatives":[{"approach":"Inspect retained source and provider history","result":"No original signing evidence"},{"approach":"Replay operation","result":"Outside authority and cannot recover original intent"}],
+  "why_stop":"Available authorized sources cannot establish historical identity","next_condition":"Owner supplies independently authenticated original evidence"}],
+ "review":{"reviewer":"Independent patch reviewer identity","independent":true,"approved":true,"report":{"path":"independent-review.md","sha256":"HASH"}}}
+```
+
+Paths are relative to the run directory; every artifact includes its expected
+SHA-256. `scripts/review-completion.py` provides `fingerprint(issue)` for selection
+identity and `context(issue, verified_record)` for the exact source/reports/primary
+PR linkage. Context reports equal the hashed persona reports, and source head
+equals the record's reviewed starting head. Assessment evidence names the actual
+implementation/test or investigation artifacts; narrative reports carry the
+criterion-to-evidence reasoning. Companion delivery has its own exact-head gate.
+
+Assess each criterion exactly once. `source_status` is `source_complete` only if
+all source criteria are satisfied, otherwise `blocked`. Every unresolved criterion
+needs evidence, concrete blocker, alternatives/results, why stopping is justified,
+and next enabling condition. `blocker_kind` is `authority`, `security`, `ownership`,
+`external`, `unrecoverable` or `disproportionate`; the label alone proves nothing.
+Remaining authorized implementation/debugging/tests or repairable dependency setup
+requires continued work, not relabeling as a blocker. Established boundaries need
+no futile replay. `outside-authority` criteria remain unresolved, with
+`operational_status: "outside-authority"`; otherwise use `not-applicable`.
+
+Where final independent review is required, the same patch reviewer approves all
+criteria and blocker judgments; `review.report` must equal the primary PR's final
+review artifact where present. No extra review tier is introduced. The runtime
+checks identity, coverage, status consistency and hashes, not truth of prose or
+reviewer independence. PR delivery state never implies issue completion or closure.
+
+Missing/contradictory/stale assessments reject record. Assessments and current PR
+heads/readiness are checked again before reconciliation releases ownership, and
+at finish. Rejected requests leave the same selected repair available for correction
+before freeze; selection cannot reopen. Blocked source retains pending/retry state
+even when a PR was delivered. Outside-authority operational acceptance is recorded
+as a separate deferral; it alone does not retry source repair. Document withdrawal
+or forbidden operations as unresolved, never passed, and require fresh authority
+before considering them again. Abort and
+interruption stay incomplete; busy/empty-selection paths require no assessments.
+Legacy receipts remain readable with unknown/unverified completion; never invent
+criteria, reviewer approval or historical provenance for them. Unsupported contract
+versions reject. A pinned older resident cannot be hot-swapped by a source update.

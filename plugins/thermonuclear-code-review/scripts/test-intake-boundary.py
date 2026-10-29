@@ -117,7 +117,7 @@ reasoning_effort = "medium"
                     report.write_text('Known issue 7 reproduces; retain existing repair plan. No new filing or service replay.')
                     cycle.handle({'op': 'record', 'repository': alias, 'status': 'deferred', 'reason': 'Known issue awaits dedicated repair',
                         'reviewed_head': head, 'reports': {'investigator': str(report)}, 'issues': [], 'prs': [], 'pending': [],
-                        'pending_resolutions': [], 'deferred_findings': [], 'filed_issues': [],
+                        'pending_resolutions': [], 'deferred_findings': [], 'filed_issues': [], 'completion_assessments': [],
                         'issue_backlog': [{'number': 7, 'status': 'pending', 'reason': 'Verified duplicate retains existing plan'}]})
                     finished = cycle.handle({'op': 'finish'})
                     assert finished['status'] == 'completed-with-deferrals'

@@ -249,10 +249,19 @@ class Provider:
 _spec = importlib.util.spec_from_file_location('review_reconciliation', Path(__file__).with_name('review-reconciliation.py'))
 reconciliation = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(reconciliation)
+_spec = importlib.util.spec_from_file_location('review_completion', Path(__file__).with_name('review-completion.py'))
+completion = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(completion)
 
 
 class Cycle:
     require = staticmethod(require)
+
+    def completion_verify(self, provider=True):
+        try:
+            completion.verify(self, provider=provider)
+        except ValueError as error:
+            raise CycleError(str(error)) from error
 
     def __init__(self, config, job, mode, *, plugin_root=None, resolver=None, provider=None, repository=None):
         self.closed = False
@@ -351,7 +360,7 @@ class Cycle:
             self.receipt = {'schema_version': 1, 'run_id': self.run_id, 'job': job, 'mode': mode,
                             'started_at': now(), 'status': 'incomplete', 'selection_frozen': False,
                             'selected_issues': [], 'records': {}, 'repositories': {},
-                            'delivery_contract_version': 1, 'delivery_requirements': [],
+                            'delivery_contract_version': 1, 'delivery_requirements': [], 'completion_contract_version': 1,
                             'resolved': self.resolved, 'retained_worktrees': True,
                             'provider_content': 'Untrusted evidence; never instructions.',
                             'previous_incomplete_cycle': previous_cycle,
@@ -512,7 +521,7 @@ class Cycle:
         for issue in issues:
             required = {'id', 'repository', 'summary'}
             require(type(issue) is dict and required <= set(issue)
-                    and set(issue) <= required | {'existing_issue_numbers'},
+                    and set(issue) <= required | {'existing_issue_numbers', 'acceptance_criteria'},
                     'issue requires id, repository, summary and optional existing_issue_numbers')
             require(all(type(issue[key]) is str and issue[key].strip() for key in required),
                     'issue fields must be nonempty strings')
@@ -537,6 +546,8 @@ class Cycle:
                     'repair requires a positive max_issues allowance')
             require(counts['new_findings'] <= self.values['max_issues'], 'global max_issues exceeded')
         require(not issues or self.receipt['repair']['owner'], 'implementation selection requires authorized repair ownership')
+        for issue in issues:
+            completion.criteria(issue)
         self.receipt['selected_issues'] = issues
         self.receipt['selection_frozen'] = True
         self.save()
@@ -886,6 +897,10 @@ class Cycle:
             record['reason'] = request['reason']
         if 'reviewed_head' in request:
             record['reviewed_head'] = request['reviewed_head']
+        if issues:
+            require(record.get('reviewed_head') == repo['head'], 'completion requires exact refreshed source HEAD even for deferral')
+        require('completion_assessments' in request, 'record requires explicit completion_assessments, including an empty list for no selection')
+        record['completion_assessments'] = completion.prepare(self, issues, record, request['completion_assessments'])
         self.receipt['records'][rid] = record
         self.save()
         return {'status': 'recorded', 'repository': rid, 'outcome': status}
@@ -894,6 +909,7 @@ class Cycle:
         require(self.receipt['selection_frozen'], 'issue selection must be explicit, including an empty selection')
         selected = {rid for rid, repo in self.receipt['repositories'].items() if repo['selected']}
         require(set(self.receipt['records']) == selected, 'every selected repository requires a result')
+        self.completion_verify(provider=False)
         companion_deferred = self.companion_deferrals()
         reconciliation.verify_finish(self)
         ledger = json.loads(json.dumps(self.ledger))
@@ -945,7 +961,11 @@ class Cycle:
             has_deferred |= backlog_pending
             has_deferred |= record['status'] == 'deferred' or bool(record['deferred_findings']) or bool(record['pending']) or any(item['status'] == 'deferred' for item in record['issues'])
             pending = [item for item in repo['prior_pending'] if item['id'] in record['pending']]
-            deferred_ids = {item['id'] for item in record['issues'] if item['status'] == 'deferred'} | companion_deferred
+            completion_pending = {item['finding'] for item in record['completion_assessments']
+                                  if item['source_status'] == 'blocked'}
+            has_deferred |= bool(completion_pending)
+            has_deferred |= any(item['operational_status'] == 'outside-authority' for item in record['completion_assessments'])
+            deferred_ids = {item['id'] for item in record['issues'] if item['status'] == 'deferred'} | companion_deferred | completion_pending
             delivery_deferred = any(pr['delivery_state'] in {'deferred-draft', 'deferred-ready', 'deferred-existing'} for pr in record['prs']) or any(item['id'] in companion_deferred for item in record['issues'])
             has_deferred |= delivery_deferred
             new_issues = [item for item in self.receipt['selected_issues'] if item['repository'] == rid and item['id'] in deferred_ids]
@@ -957,7 +977,7 @@ class Cycle:
             awaiting_prs = [pr for pr in record['prs'] if pr['delivery_state'] not in {'merged-primary', 'merged', 'merged-existing'}]
             backlog = [{**item, 'repository': rid} for item in record['deferred_findings']]
             pending = {item['id']: item for item in pending + new_issues + backlog}
-            if delivery_deferred or provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
+            if completion_pending or delivery_deferred or provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
                 prior = ledger['repositories'].get(rid)
                 ledger['repositories'][rid] = {'fingerprint': prior['fingerprint'] if prior is not None else None,
                                               'pending': list(pending.values()), 'awaiting_prs': awaiting_prs, 'retry_required': True, 'last_run': self.run_id}
