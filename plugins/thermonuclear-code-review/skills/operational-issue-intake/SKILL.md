@@ -54,8 +54,9 @@ write, start the same resident launcher used by periodic review:
 uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" intake --config "$CONFIG_PATH" --job "$INTAKE_JOB_ID" --repository "$OWNER_REPOSITORY_ID"
 ```
 
-For Codex terminal tools, use this launch recipe with synthetic absolute paths
-replaced by the resolved paths above. Retain the returned `session_id`:
+For Codex terminal tools, use these `functions.exec` recipes with synthetic
+absolute paths replaced by the resolved paths above. Emit the launch result and
+preserve its returned `session_id` across calls:
 
 ```javascript
 const resident = await tools.exec_command({
@@ -63,19 +64,40 @@ const resident = await tools.exec_command({
   tty: true,
   yield_time_ms: 1000
 });
-const sessionId = resident.session_id;
-// Read the startup packet, collecting it on this session if necessary.
-await tools.write_stdin({session_id: sessionId, chars: '{"op":"summary"}\n', yield_time_ms: 1000});
+text(resident);
+if (resident.session_id !== undefined) store("intakeResidentSessionId", resident.session_id);
 ```
 
-Inspect the successful summary reply from this same resident session before
-final investigation, delegating the investigator, or publishing an issue. Startup
-output alone proves emission, not bidirectional readiness. If the session exited
-or the summary reply is missing or an error, preserve the incomplete outcome,
-report the transport/readiness gap and stop dependent work; do not start a
-replacement cycle. This roundtrip proves current readiness only. Continue to
-require record and finish acknowledgments. Supported clients with a kept-open
-pipe remain valid; see the authoritative [transport and resident protocol](../../references/review-cycle.md#start-and-inspect).
+Inspect the emitted result. Collect startup output on that same session until
+the complete startup packet is available. Then send the readiness request once:
+
+```javascript
+const sessionId = load("intakeResidentSessionId");
+const summaryReply = await tools.write_stdin({session_id: sessionId, chars: '{"op":"summary"}\n', yield_time_ms: 1000});
+text(summaryReply);
+```
+
+A short yield may return a running session with no reply yet, or only part of a
+packet. This is pending output, not a readiness failure. To collect the remaining
+startup or summary output, repeat this on the preserved session without resending
+the request:
+
+```javascript
+const sessionId = load("intakeResidentSessionId");
+const output = await tools.write_stdin({session_id: sessionId, chars: "", yield_time_ms: 1000});
+text(output);
+```
+
+Inspect the complete successful summary reply from this same resident session
+before final investigation, delegating the investigator, or publishing an issue.
+Startup output alone proves emission, not bidirectional readiness. If the resident
+is confirmed to have exited before readiness, returns an error, or the transport
+cannot preserve interactive stdin, preserve the incomplete outcome, report the
+gap and stop dependent work; do not start a replacement cycle. Keep collecting
+pending output on the same session without a deadline. This roundtrip proves
+current readiness only. Continue to require record and finish acknowledgments.
+Supported clients with a kept-open pipe remain valid; see the authoritative
+[transport and resident protocol](../../references/review-cycle.md#start-and-inspect).
 
 `--repository` must be an explicit member of the configured job. All configured
 identities are verified before network access; only the chosen owner gets a

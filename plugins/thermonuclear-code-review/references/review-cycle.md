@@ -15,9 +15,14 @@ With Codex terminal tools, start `exec_command` with `tty: true` and retain its 
 After reading startup, send `{"op":"summary"}` followed by a newline through
 that same session and inspect its successful reply before investigation or
 delegation. A startup packet alone does not prove that stdin is still open.
-An exited session or missing/error reply is a transport/readiness gap: preserve
-the incomplete outcome and stop dependent work rather than launching another
-cycle. One roundtrip does not guarantee future liveness; record and finish still
+When using `functions.exec`, emit each tool result with `text(...)` and preserve
+the returned session ID across calls, for example with `store`/`load`. A short
+yield with a running session and no complete reply means output is pending.
+Collect subsequent output with empty `write_stdin` calls on that same session;
+do not resend the request or impose a deadline. Only a confirmed exit before
+readiness, an error reply, or inability to preserve interactive stdin establishes
+a transport/readiness gap: preserve the incomplete outcome and stop dependent
+work rather than launching another cycle. One roundtrip does not guarantee future liveness; record and finish still
 need acknowledgments. Kept-open pipe clients are supported under the same
 request/reply contract.
 
