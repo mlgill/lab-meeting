@@ -97,11 +97,11 @@ class ConcurrencyTests(unittest.TestCase):
         with self.assertRaisesRegex(CYCLE.CycleError, 'final'):
             busy.acquire_repair()
         with self.assertRaisesRegex(CYCLE.CycleError, 'ownership'):
-            busy.select({'issues': [{'id': 'x', 'repository': 'a', 'summary': 'bug'}]})
+            busy.select({'issues': [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'x', 'repository': 'a', 'summary': 'bug'}]})
 
     def test_same_job_finish_merges_new_pending_and_awaiting_prs(self):
         owner = self.f.start()
-        self.f.select(owner, [{'id': 'repair', 'repository': 'a', 'summary': 'Fixture repair'}])
+        self.f.select(owner, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'repair', 'repository': 'a', 'summary': 'Fixture repair'}])
         def action(cycle, output, control):
             output.write(json.dumps({'ready': True}) + '\n'); output.flush()
             control.readline()
@@ -208,7 +208,7 @@ class ReconciliationTests(unittest.TestCase):
         self.addCleanup(self.f.doCleanups)
         self.f.provider.add_issue(7)
         self.cycle = self.f.start()
-        self.f.select(self.cycle, [{'id': 'repair', 'repository': 'a', 'summary': 'Fixture repair'}])
+        self.f.select(self.cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'repair', 'repository': 'a', 'summary': 'Fixture repair'}])
         for rid in ('a', 'b'):
             self.f.record(self.cycle, rid, status='deferred', reason='Fixture repair complete to authorized boundary',
                 issues=[{'id': 'repair', 'status': 'deferred'}] if rid == 'a' else [],
@@ -284,7 +284,7 @@ class ReconciliationTests(unittest.TestCase):
         # Recreate the snapshot fixture with no provider issue changes after repair.
         fresh = self.f.start()
         self.cycle.close('incomplete', 'fixture reset')
-        self.f.select(fresh, [{'id': 'second', 'repository': 'a', 'summary': 'Other repair'}])
+        self.f.select(fresh, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'second', 'repository': 'a', 'summary': 'Other repair'}])
         for rid in ('a', 'b'):
             self.f.record(fresh, rid, status='deferred', reason='Fixture boundary',
                 issues=[{'id': 'second', 'status': 'deferred'}] if rid == 'a' else [],
@@ -294,7 +294,7 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(packet['repositories']['a']['issue_numbers'], [7, 8])
         # A failed refresh freezes explicit unknown context and still releases repair.
         failed = self.f.start()
-        self.f.select(failed, [{'id': 'third', 'repository': 'a', 'summary': 'Fixture repair'}])
+        self.f.select(failed, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'third', 'repository': 'a', 'summary': 'Fixture repair'}])
         for rid in ('a', 'b'):
             self.f.record(failed, rid, status='deferred', reason='Fixture boundary',
                 issues=[{'id': 'third', 'status': 'deferred'}] if rid == 'a' else [],

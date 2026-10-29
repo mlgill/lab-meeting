@@ -51,6 +51,17 @@ Export `kind = "review-delivery"`, `schema_version = 1` contains `sources`
 `deliveries` (required relationship, target identity, nullable PR, owner,
 state/reason/evidence), and `unverified_legacy`.
 
+Exports now explicitly include additive `completion_contract_version: 1`.
+Each finding's `completion` is independent of delivery `state`: `unknown` for
+legacy/incomplete acceptance, or the validated assessment's `source_complete` /
+`blocked`, with its separate operational status and hash-bound assessment.
+The [issue acceptance contract](review-cycle.md#issue-acceptance-contract-v1)
+governs this evidence. Export/validate use the same validator as the resident;
+they never infer acceptance from a source-verified PR. Existing receipt schemas
+remain readable without fabricated completion. Regenerate older exports from
+retained receipts to obtain explicitly unknown completion; unknown contract
+versions reject. Consumers must keep delivery and acceptance decisions separate.
+
 Merged proof retains reviewed/tested head, integration base, merge revision, PR
 URL and hash-bound review/merge-gate reports. The resident reads provider merge
 state/parents; export rechecks the recorded exact-head gate and artifacts. A

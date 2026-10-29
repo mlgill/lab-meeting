@@ -49,7 +49,7 @@ def fixture(root, run='one', *, completed=True, companion=False, previous=None):
                      'origin_identity': ORIGIN, 'repository_identity': TARGET}]
     value = {'schema_version': 1, 'delivery_contract_version': 1, 'run_id': run, 'started_at': run,
              'status': 'completed' if completed else 'incomplete',
-             'selected_issues': [{'id': 'finding', 'repository': 'source', 'summary': 'canonical defect'}],
+             'selected_issues': [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'finding', 'repository': 'source', 'summary': 'canonical defect'}],
              'delivery_requirements': requirements,
              'repositories': {'source': {'repository_identity': ORIGIN}, 'consumer': {'repository_identity': TARGET}},
              'records': {'source': {'prs': [pr]}, 'consumer': {'prs': []}}}
@@ -141,7 +141,7 @@ class DeliveryTests(unittest.TestCase):
         cycle = case.start()
         for rid, repo in cycle.receipt['repositories'].items():
             repo['repository_identity'] = ORIGIN if rid == 'a' else TARGET
-        case.select(cycle, [{'id': 'finding', 'repository': 'a', 'summary': 'fixture'}])
+        case.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'finding', 'repository': 'a', 'summary': 'fixture'}])
         item = {'id': 'catalog', 'finding': 'finding', 'repository': 'b', 'role': 'companion',
                 'number': None, 'owner': 'review-and-repair', 'reason': 'required pin update missing'}
         cycle.handle({'op': 'declare-deliveries', 'deliveries': [item]})
@@ -195,7 +195,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(intake.finish()['status'], 'completed-with-deferrals')
         self.assertEqual(len(json.loads(intake.ledger_path.read_text())['repositories']['b']['delivery_requirements']), 1)
         second = case.start()
-        case.select(second, [{'id': 'one', 'repository': 'a', 'summary': 'resume catalog'}])
+        case.select(second, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'resume catalog'}])
         second.declare_deliveries({'deliveries': [{**declarations[1], 'number': 2}]})
         report = second.run_dir / 'resume.md'
         report.write_text('Independent current head review and test evidence')
@@ -241,7 +241,7 @@ class DeliveryTests(unittest.TestCase):
         cycle = case.start()
         cycle.receipt['repositories']['a']['repository_identity'] = ORIGIN
         cycle.receipt['repositories']['b']['repository_identity'] = TARGET
-        case.select(cycle, [{'id': 'one', 'repository': 'a', 'summary': 'first'}, {'id': 'two', 'repository': 'a', 'summary': 'second'}])
+        case.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'first'}, {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'two', 'repository': 'a', 'summary': 'second'}])
         item = {'id': 'catalog', 'finding': 'one', 'repository': 'b', 'role': 'companion', 'number': None,
                 'owner': 'review-and-repair', 'reason': 'missing'}
         cycle.declare_deliveries({'deliveries': [item, {**item, 'finding': 'two'}]})
@@ -262,7 +262,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual({item['finding'] for item in retained}, {'one', 'two', 'three'})
         # Reused aliases cannot settle or rebind an obligation to a new provider repository.
         rebound = case.start()
-        case.select(rebound, [{'id': 'one', 'repository': 'a', 'summary': 'same finding'}])
+        case.select(rebound, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'same finding'}])
         rebound.receipt['repositories']['a']['repository_identity'] = ORIGIN
         rebound.receipt['repositories']['b']['repository_identity'] = {**TARGET, 'id': 999}
         with self.assertRaisesRegex(CYCLE_TESTS.CYCLE.CycleError, 'cannot be rebound'):
@@ -293,7 +293,7 @@ class DeliveryTests(unittest.TestCase):
         cycle = case.start()
         cycle.receipt['repositories']['a']['repository_identity'] = {**ORIGIN, 'name': 'owner/a'}
         cycle.receipt['repositories']['b']['repository_identity'] = {**TARGET, 'name': 'owner/b'}
-        case.select(cycle, [{'id': 'candidate', 'repository': 'a', 'summary': 'attempted disproof'}])
+        case.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'candidate', 'repository': 'a', 'summary': 'attempted disproof'}])
         case.record(cycle, 'a', issues=[{'id': 'candidate', 'status': 'not-actionable', 'reason': 'existing protection disproves trigger'}])
         case.record(cycle, 'b')
         case.reconcile_deferred(cycle)
@@ -320,7 +320,7 @@ class DeliveryTests(unittest.TestCase):
         cycle = case.start()
         cycle.receipt['repositories']['a']['repository_identity'] = ORIGIN
         cycle.receipt['repositories']['b']['repository_identity'] = TARGET
-        case.select(cycle, [{'id': 'candidate', 'repository': 'a', 'summary': 'candidate'}])
+        case.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'candidate', 'repository': 'a', 'summary': 'candidate'}])
         cycle.declare_deliveries({'deliveries': [{'id': 'consumer', 'finding': 'candidate', 'repository': 'b',
             'role': 'companion', 'number': None, 'owner': 'review-and-repair', 'reason': 'required consumer'}]})
         case.record(cycle, 'a', issues=[{'id': 'candidate', 'status': 'not-actionable', 'reason': 'candidate disproved but prior delivery needs reconciliation'}])
