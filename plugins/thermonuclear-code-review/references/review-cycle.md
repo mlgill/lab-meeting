@@ -100,7 +100,7 @@ A repository record identifies:
 Always include the list/map fields that apply, including explicit empty arrays. For a clean reviewed repository without prior pending work:
 
 ```json
-{"op":"record","repository":"REPO","status":"no-op","reviewed_head":"FULL_SOURCE_SHA","reports":{"testing-integration-review":"reports/REPO-integration.md"},"issues":[],"prs":[],"pending":[],"pending_resolutions":[],"deferred_findings":[],"issue_backlog":[],"filed_issues":[]}
+{"op":"record","repository":"REPO","status":"no-op","reviewed_head":"FULL_SOURCE_SHA","reports":{"testing-integration-review":"reports/REPO-integration.md"},"issues":[],"prs":[],"pending":[],"pending_resolutions":[],"deferred_findings":[],"issue_backlog":[],"filed_issues":[],"completion_assessments":[]}
 ```
 
 ### Explicit merge delivery
@@ -307,8 +307,10 @@ New receipts retain `schema_version: 1` with additive
 these from the original problem and current invocation, before choosing a partial
 patch. Keep external operational acceptance explicitly outside source authority.
 
-Each `record` supplies `completion_assessments`, exactly one per selected finding
-in that repository (empty for no selection). An assessment has this shape:
+Each new `record` request explicitly supplies `completion_assessments`, exactly
+one per selected finding in that repository, or `[]` for no selection. Omission
+rejects the request without changing its receipt. Legacy receipt reading remains
+supported separately. An assessment has this shape:
 
 ```json
 {"version":1,"finding":"canonical","authority":"Authorized source repair; operational acceptance requires separate authority",

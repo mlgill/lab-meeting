@@ -899,7 +899,8 @@ class Cycle:
             record['reviewed_head'] = request['reviewed_head']
         if issues:
             require(record.get('reviewed_head') == repo['head'], 'completion requires exact refreshed source HEAD even for deferral')
-        record['completion_assessments'] = completion.prepare(self, issues, record, request.get('completion_assessments', []))
+        require('completion_assessments' in request, 'record requires explicit completion_assessments, including an empty list for no selection')
+        record['completion_assessments'] = completion.prepare(self, issues, record, request['completion_assessments'])
         self.receipt['records'][rid] = record
         self.save()
         return {'status': 'recorded', 'repository': rid, 'outcome': status}

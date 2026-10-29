@@ -201,7 +201,8 @@ def export(paths):
 
 def validate(value):
     require(value['schema_version'] == 1 and value['kind'] == 'review-delivery', 'unsupported delivery export version/kind')
-    require(value.get('completion_contract_version') == 1, 'legacy export has unknown completion; regenerate from retained receipts')
+    require(type(value.get('completion_contract_version')) is int and value['completion_contract_version'] == 1,
+            'legacy or unsupported export has unknown completion; regenerate from retained receipts')
     for source in value['sources']:
         require(sha(Path(source['path'])) == source['sha256'], 'source receipt hash mismatch')
     require(export([source['path'] for source in value['sources']]) == value, 'delivery export differs from source receipts')

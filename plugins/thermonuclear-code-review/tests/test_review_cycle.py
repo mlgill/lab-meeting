@@ -1467,7 +1467,16 @@ class TransportTests(unittest.TestCase):
             request = {'op': 'record', 'repository': rid, 'status': 'no-op', 'reviewed_head': SHA,
                        'reports': {PERSONA: str(report)}, 'issues': [], 'prs': [], 'pending': [],
                        'pending_resolutions': [], 'deferred_findings': [], 'issue_backlog': [],
-                       'filed_issues': [], 'reason': reason}
+                       'filed_issues': [], 'reason': reason, 'completion_assessments': []}
+            if rid == 'a':
+                missing = dict(request)
+                del missing['completion_assessments']
+                before = Path(ready['receipt_path']).read_bytes()
+                self.send(master, missing)
+                rejected = receive()
+                self.assertEqual(rejected['status'], 'error')
+                self.assertIn('explicit completion_assessments', rejected['error'])
+                self.assertEqual(Path(ready['receipt_path']).read_bytes(), before)
             self.assertGreater(len(json.dumps(request).encode()), 4096)
             self.send(master, request, chunks=None if rid == 'a' else 7)
             self.assertEqual(receive()['status'], 'recorded')
@@ -1497,7 +1506,7 @@ class TransportTests(unittest.TestCase):
                         self.send(master, {'op': 'record', 'repository': rid, 'status': 'no-op',
                                   'reviewed_head': SHA, 'reports': {PERSONA: str(report)},
                                   'issues': [], 'prs': [], 'pending': [], 'pending_resolutions': [],
-                                  'deferred_findings': [], 'issue_backlog': [], 'filed_issues': []})
+                                  'deferred_findings': [], 'issue_backlog': [], 'filed_issues': [], 'completion_assessments': []})
                         self.assertEqual(receive()['status'], 'recorded')
                     os.write(master, b'{"op":"finish"}')
                     os.kill(pid, ending)

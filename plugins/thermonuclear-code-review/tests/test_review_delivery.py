@@ -103,6 +103,10 @@ class DeliveryTests(unittest.TestCase):
     def test_unknown_versions_tampering_and_repository_collision_reject(self):
         path, raw = fixture(self.root, companion=True)
         export = DELIVERY.export([path])
+        boolean_version = copy.deepcopy(export)
+        boolean_version['completion_contract_version'] = True
+        with self.assertRaisesRegex(ValueError, 'unsupported export'):
+            DELIVERY.validate(boolean_version)
         forged = copy.deepcopy(export)
         forged['findings'][0]['state'] = 'complete'
         with self.assertRaisesRegex(ValueError, 'differs'):
