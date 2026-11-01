@@ -34,12 +34,15 @@ class FakeProvider:
         self.issues_failed = False
         self.failed = set()
         self.prepared = []
+        self.identities = {rid: {'host': 'github.com', 'id': number, 'name': 'owner/' + rid}
+                           for rid, number in (('a', 1), ('b', 2))}
 
     def prepare(self, repo, run_id, worktree):
         self.prepared.append(repo['id'])
         if repo['id'] in self.failed:
             raise CYCLE.CycleError('observed fetch failure')
-        return {'head': SHA, 'base_ref': 'main', 'fetch_ref': f'refs/review-cycle/{run_id}',
+        return {'repository_identity': copy.deepcopy(self.identities[repo['id']]),
+                'head': SHA, 'base_ref': 'main', 'fetch_ref': f'refs/review-cycle/{run_id}',
                 'worktree': str(worktree), 'open_prs': self.open_prs(repo['values']['remote']),
                 'open_issues': self.open_issues(repo['values']['remote'])}
 
@@ -166,7 +169,7 @@ class CycleTests(unittest.TestCase):
 
     def select(self, cycle, issues=None):
         if issues and cycle.values['delivery'] in {'pr', 'merge'} and cycle.receipt['repair']['permission'] == 'not-requested':
-            cycle.acquire_repair()
+            cycle.acquire_repair(['a', 'b'])
         cycle.select({'issues': [] if issues is None else issues})
 
     def record(self, cycle, rid='a', status='no-op', issues=None, prs=None, **extra):
@@ -321,7 +324,7 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(cycle.summary()['repair']['permission'], 'report-only')
         issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:synthetic-defect', 'repository': 'a', 'summary': 'Synthetic code failure'}
         with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
-            cycle.acquire_repair()
+            cycle.acquire_repair(['a', 'b'])
         self.assertEqual(self.provider.prepared, ['a'])
         self.assertEqual(cycle.repair_locks, [])
         with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
@@ -381,7 +384,7 @@ class CycleTests(unittest.TestCase):
         for mode in ('manual', 'scheduled'):
             cycle = self.start(mode)
             self.assertTrue(cycle.summary()['repair_allowed'])
-            self.assertEqual(cycle.acquire_repair()['permission'], 'authorized')
+            self.assertEqual(cycle.acquire_repair(['a', 'b'])['permission'], 'authorized')
             issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:repair', 'repository': 'a', 'summary': 'Authorized fixture repair'}
             cycle.select({'issues': [issue]})
             self.assertEqual(cycle.receipt['selected_issues'], [issue])
@@ -435,7 +438,7 @@ class CycleTests(unittest.TestCase):
         for number in range(1, 6):
             self.provider.add_issue(number)
         cycle = self.start()
-        cycle.acquire_repair()
+        cycle.acquire_repair(['a', 'b'])
         existing = [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': f'a:existing-{number}', 'repository': 'a',
                      'summary': 'Validated existing external defect',
                      'existing_issue_numbers': [number]} for number in range(1, 6)]
@@ -458,7 +461,7 @@ class CycleTests(unittest.TestCase):
         self.provider.add_issue(7)
         self.provider.add_issue(8)
         cycle = self.start()
-        cycle.acquire_repair()
+        cycle.acquire_repair(['a', 'b'])
         issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:mixed', 'repository': 'a',
                  'summary': 'Existing reports #7/#8 and current persona independently confirm same cause',
                  'existing_issue_numbers': [7, 8]}
@@ -472,7 +475,7 @@ class CycleTests(unittest.TestCase):
         cycle = self.start()
         # Only a had #7 at startup. A matching ID or title is not provenance.
         cycle.receipt['repositories']['b']['open_issues'] = []
-        cycle.acquire_repair()
+        cycle.acquire_repair(['a', 'b'])
         issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:reported-7', 'repository': 'a', 'summary': 'Issue #7'}
         for fields, message in [
                 ({'existing_issue_numbers': [999]}, 'startup snapshot'),
@@ -492,7 +495,7 @@ class CycleTests(unittest.TestCase):
     def test_same_provider_number_in_distinct_repositories_is_not_duplicate(self):
         self.provider.add_issue(7)
         cycle = self.start()
-        cycle.acquire_repair()
+        cycle.acquire_repair(['a', 'b'])
         cycle.select({'issues': [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': f'{rid}:existing', 'repository': rid,
                                  'summary': 'Distinct repository defect',
                                  'existing_issue_numbers': [7]} for rid in ('a', 'b')]})
@@ -502,7 +505,7 @@ class CycleTests(unittest.TestCase):
     def test_concurrent_arrival_not_exempt_until_next_startup(self):
         cycle = self.start()
         self.provider.add_issue(7)
-        cycle.acquire_repair()
+        cycle.acquire_repair(['a', 'b'])
         cycle.refresh_prs({'repository': 'a'})
         issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:arrival', 'repository': 'a', 'summary': 'Concurrent issue',
                  'existing_issue_numbers': [7]}
@@ -510,7 +513,7 @@ class CycleTests(unittest.TestCase):
             cycle.select({'issues': [issue]})
         cycle.close('incomplete', 'Fixture restart')
         next_cycle = self.start()
-        next_cycle.acquire_repair()
+        next_cycle.acquire_repair(['a', 'b'])
         next_cycle.select({'issues': [issue]})
         self.assertEqual(next_cycle.summary()['selection_counts']['existing_backlog'], 1)
 
@@ -525,7 +528,7 @@ class CycleTests(unittest.TestCase):
         self.resolved['values']['max_issues'] = 0
         zero = self.start()
         with self.assertRaisesRegex(CYCLE.CycleError, 'positive max_issues'):
-            zero.acquire_repair()
+            zero.acquire_repair(['a', 'b'])
         with self.assertRaisesRegex(CYCLE.CycleError, 'positive max_issues'):
             zero.select({'issues': [issue]})
         zero.close('incomplete', 'Fixture restart')
@@ -1173,7 +1176,7 @@ class CycleTests(unittest.TestCase):
             self.provider.add_pr(draft=startup_draft)
         self.provider.open_prs = lambda remote: copy.deepcopy([pr for pr in self.provider.prs if pr['base_repository'] == remote.removeprefix('https://github.com/').removesuffix('.git')])
         cycle = self.start()
-        cycle.acquire_repair()
+        cycle.acquire_repair(['a', 'b'])
         self.select(cycle, [] if existing else [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'Fixture repair'}])
         report = cycle.run_dir / 'merge.md'
         report.write_text('Independent exact-head approval; focused tests, base and dependencies verified; guarded merge')

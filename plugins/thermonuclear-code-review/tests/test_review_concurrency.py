@@ -68,13 +68,112 @@ class ConcurrencyTests(unittest.TestCase):
             self.assertEqual(os.waitstatus_to_exitcode(status), 0)
         return receive, control, wait
 
+    def test_disjoint_process_repairs_succeed_while_same_repository_is_busy(self):
+        owner = self.f.start()
+        self.assertTrue(owner.handle({'op': 'acquire-repair', 'repositories': ['a']})['owner'])
+        def action(cycle, output, control):
+            output.write(json.dumps(cycle.handle({'op': 'acquire-repair', 'repositories': ['b']})) + '\n')
+            output.flush()
+            control.readline()
+        receive, control, wait = self.child(action, 'other-job')
+        self.assertTrue(receive()['owner'])
+        # Both owners are alive. Each destination excludes another writer.
+        for rid in ('a', 'b'):
+            blocked = self.f.start()
+            self.assertEqual(blocked.acquire_repair([rid])['permission'], 'busy')
+        control.write('done\n'); control.flush(); wait()
+        fresh = self.f.start()
+        self.assertTrue(fresh.acquire_repair(['b'])['owner'])
+        self.assertTrue(owner.receipt['repair']['owner'])
+
+    def test_overlap_rolls_back_partial_acquisition(self):
+        # Hold the last identity in acquisition order, forcing a partial lock.
+        owner = self.f.start()
+        owner.acquire_repair(['b'])
+        blocked = self.f.start()
+        self.assertEqual(blocked.acquire_repair(['a', 'b'])['permission'], 'busy')
+        self.assertEqual(blocked.repair_locks, [])
+        independent = self.f.start()
+        self.assertTrue(independent.acquire_repair(['a'])['owner'])
+
+    def test_aliases_share_provider_identity_and_unowned_selection_is_rejected(self):
+        owner = self.f.start()
+        owner.acquire_repair(['a'])
+        # A different config key and remote spelling still identifies repository 1.
+        self.f.resolved['repositories'][0]['id'] = 'alias'
+        self.f.resolved['repositories'][0]['values']['remote'] = 'git@github.com:OWNER/A.git'
+        self.f.provider.identities['alias'] = {'host': 'GITHUB.COM', 'id': 1, 'name': 'OWNER/A'}
+        original = self.f.provider.prepare
+        def aliased(repo, run, worktree):
+            result = original(repo, run, worktree)
+            if repo['id'] == 'alias':
+                result['repository_identity'] = {'host': 'GITHUB.COM', 'id': 1, 'name': 'OWNER/A'}
+            return result
+        with patch.object(self.f.provider, 'prepare', side_effect=aliased):
+            alias = self.f.start()
+            self.assertEqual(alias.acquire_repair(['alias'])['permission'], 'busy')
+        with self.assertRaisesRegex(CYCLE.CycleError, 'scoped repair ownership'):
+            owner.select({'issues': [{'id': 'outside', 'repository': 'b', 'summary': 'Unowned repair'}]})
+        self.assertFalse(owner.receipt['selection_frozen'])
+
+    def test_scope_validation_and_refresh_failure_release_ownership(self):
+        for scope in ([], ['a', 'a'], 'a', [None], ['unknown']):
+            cycle = self.f.start()
+            with self.assertRaises(CYCLE.CycleError):
+                cycle.acquire_repair(scope)
+            self.assertEqual(cycle.repair_locks, [])
+        cycle = self.f.start()
+        self.f.provider.failed.add('a')
+        with self.assertRaisesRegex(CYCLE.CycleError, 'fetch failure'):
+            cycle.acquire_repair(['a'])
+        self.assertEqual(cycle.repair_locks, [])
+        self.f.provider.failed.clear()
+        self.assertTrue(self.f.start().acquire_repair(['a'])['owner'])
+
+    def test_unowned_companion_declaration_and_pr_record_are_rejected(self):
+        cycle = self.f.start()
+        cycle.acquire_repair(['a'])
+        self.f.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Scoped repair'}])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'scoped repair ownership'):
+            cycle.declare_deliveries({'deliveries': [{'id': 'consumer', 'finding': 'fix',
+                'repository': 'b', 'role': 'companion', 'number': None,
+                'owner': 'fixture', 'reason': 'Required companion'}]})
+        self.f.provider.add_pr()
+        with self.assertRaisesRegex(CYCLE.CycleError, 'scoped repair ownership'):
+            self.f.record(cycle, 'b', status='pr-open', prs=[{'number': 1,
+                'expected_head': 'b' * 40, 'companion_issue_ids': ['fix']}])
+
+    def test_changed_identity_during_refresh_releases_all_locks(self):
+        cycle = self.f.start()
+        self.f.provider.identities['a']['id'] = 99
+        with self.assertRaisesRegex(CYCLE.CycleError, 'identity changed'):
+            cycle.acquire_repair(['a'])
+        self.assertEqual(cycle.repair_locks, [])
+        self.assertFalse(cycle.receipt['repair']['owner'])
+        self.f.provider.identities['a']['id'] = 1
+        self.assertTrue(self.f.start().acquire_repair(['a'])['owner'])
+
+    def test_legacy_exclusive_and_new_shared_compatibility_in_both_directions(self):
+        for name in ('cycle.lock', 'repair.lock'):
+            cycle = self.f.start()
+            legacy = CYCLE.acquire_lock(cycle.state / name)
+            try:
+                self.assertEqual(cycle.acquire_repair(['a'])['permission'], 'busy')
+            finally:
+                legacy.close()
+        current = self.f.start()
+        current.acquire_repair(['a'])
+        for name in ('cycle.lock', 'repair.lock'):
+            with self.assertRaises(BlockingIOError):
+                CYCLE.acquire_lock(current.state / name)
+
     def test_review_and_filing_finish_while_repair_busy_same_and_other_job(self):
         owner = self.f.start()
-        self.assertTrue(owner.acquire_repair()['owner'])
+        self.assertTrue(owner.acquire_repair(['a', 'b'])['owner'])
         self.f.resolved['values']['max_filed_issues'] = 1
         for job in ('weekly', 'other-job'):
             def action(cycle, output, control):
-                decision = cycle.acquire_repair()
+                decision = cycle.acquire_repair(['a', 'b'])
                 self.f.provider.add_issue()
                 cycle.refresh_prs({'repository': 'a'})
                 self.f.select(cycle)
@@ -92,10 +191,10 @@ class ConcurrencyTests(unittest.TestCase):
             self.assertTrue(owner.receipt['repair']['owner'])
             wait()
         busy = self.f.start()
-        self.assertEqual(busy.acquire_repair()['permission'], 'busy')
+        self.assertEqual(busy.acquire_repair(['a', 'b'])['permission'], 'busy')
         owner.close('incomplete', 'fixture release')
         with self.assertRaisesRegex(CYCLE.CycleError, 'final'):
-            busy.acquire_repair()
+            busy.acquire_repair(['a', 'b'])
         with self.assertRaisesRegex(CYCLE.CycleError, 'ownership'):
             busy.select({'issues': [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'x', 'repository': 'a', 'summary': 'bug'}]})
 
@@ -127,13 +226,13 @@ class ConcurrencyTests(unittest.TestCase):
 
     def test_crashed_process_releases_repair_without_deleting_lock(self):
         def action(cycle, output, control):
-            output.write(json.dumps(cycle.acquire_repair()) + '\n'); output.flush()
+            output.write(json.dumps(cycle.acquire_repair(['a', 'b'])) + '\n'); output.flush()
             # Abrupt exit leaves an incomplete receipt, kernel releases leases.
         receive, control, wait = self.child(action)
         self.assertTrue(receive()['owner'])
         wait()
         fresh = self.f.start()
-        self.assertTrue(fresh.acquire_repair()['owner'])
+        self.assertTrue(fresh.acquire_repair(['a', 'b'])['owner'])
         self.assertIsNotNone(fresh.summary()['previous_incomplete_cycle'])
         self.assertTrue((fresh.state / 'repair.lock').exists())
 
@@ -142,11 +241,11 @@ class ConcurrencyTests(unittest.TestCase):
         legacy = CYCLE.acquire_lock(owner.state / 'cycle.lock')
         self.addCleanup(legacy.close)
         other = self.f.start()
-        self.assertEqual(other.acquire_repair()['permission'], 'busy')
+        self.assertEqual(other.acquire_repair(['a', 'b'])['permission'], 'busy')
         self.f.resolved['values']['max_issues'] = 0
         zero = self.f.start()
         with self.assertRaisesRegex(CYCLE.CycleError, 'positive'):
-            zero.acquire_repair()
+            zero.acquire_repair(['a', 'b'])
 
     def test_changed_legacy_ledger_cannot_overwrite_new_pending(self):
         current = self.f.start()
@@ -192,7 +291,7 @@ class ConcurrencyTests(unittest.TestCase):
         def changed(repo, run_id, worktree):
             return {**original(repo, run_id, worktree), 'head': 'c' * 40}
         with patch.object(self.f.provider, 'prepare', side_effect=changed):
-            current.acquire_repair()
+            current.acquire_repair(['a', 'b'])
         repo = current.receipt['repositories']['a']
         self.assertEqual(repo['head'], 'c' * 40)
         self.assertNotEqual(repo['worktree'], original_path)
@@ -231,7 +330,7 @@ class ReconciliationTests(unittest.TestCase):
     def test_frozen_changed_snapshot_releases_owner_and_no_second_batch(self):
         self.assertEqual(self.packet['repositories']['a']['changed_issue_numbers'], [7, 8])
         fresh = self.f.start()
-        self.assertTrue(fresh.acquire_repair()['owner'])
+        self.assertTrue(fresh.acquire_repair(['a', 'b'])['owner'])
         self.f.provider.add_issue(9)
         with self.assertRaisesRegex(CYCLE.CycleError, 'owner|frozen'):
             CYCLE.reconciliation.snapshot(self.cycle)

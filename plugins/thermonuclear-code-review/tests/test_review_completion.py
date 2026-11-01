@@ -171,7 +171,7 @@ class CompletionTests(unittest.TestCase):
             def send(request):
                 transport.send(master, request)
                 return receive()
-            self.assertEqual(send({'op': 'acquire-repair'})['permission'], 'authorized')
+            self.assertEqual(send({'op': 'acquire-repair', 'repositories': ['a', 'b']})['permission'], 'authorized')
             issue = {'id': 'AB', 'repository': 'a', 'summary': 'A and B acceptance',
                      'acceptance_criteria': [{'id': key, 'description': 'Source accepts ' + key, 'scope': 'source'} for key in ('A', 'B')]}
             self.assertEqual(send({'op': 'select', 'issues': [issue]})['status'], 'selected')
@@ -211,7 +211,7 @@ class CompletionTests(unittest.TestCase):
             report.write_text(report.read_text().removesuffix('\nChanged evidence'))
             self.assertEqual(send({'op': 'reconciliation-snapshot'})['status'], 'frozen')
             self.assertEqual(send({'op': 'select', 'issues': []})['status'], 'error')
-            self.assertEqual(send({'op': 'acquire-repair'})['status'], 'error')
+            self.assertEqual(send({'op': 'acquire-repair', 'repositories': ['a', 'b']})['status'], 'error')
             for rid in ('a', 'b'):
                 self.assertEqual(send({'op': 'reconcile', 'repository': rid, 'status': 'reviewed', 'report': str(report), 'decisions': []})['status'], 'reconciled')
             self.assertEqual(send({'op': 'finish'})['status'], 'completed' if complete else 'completed-with-deferrals')
