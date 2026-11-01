@@ -388,6 +388,26 @@ class ReconciliationTests(unittest.TestCase):
         self.submit([self.deferred(7, 'unknown'), self.deferred(8, 'failed')], status='deferred')
         self.assertNotIn('readback', self.cycle.receipt['reconciliation']['records']['a']['decisions'][0])
 
+    def test_implemented_closure_requires_current_source_and_closed_provider_readback(self):
+        url = f'https://github.com/owner/a/commit/{fixture.SHA}'
+        self.f.provider.commit_url = lambda remote, head: f'https://github.com/owner/a/commit/{head}'
+        comment = f'Repair and required delivery verified at {url}; ordinary monitoring continues.'
+        self.readbacks[7]['comments'] = [{'id': 1, 'body': comment, 'updated_at': 'now'}]
+        decision = {'number': 7, 'status': 'redundant', 'reason': 'Bounded repair verified',
+                    'write_status': 'confirmed', 'body': self.readbacks[7]['body'], 'comment': comment,
+                    'canonical': {'kind': 'implementation', 'head': fixture.SHA, 'url': url}}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'closure not confirmed'):
+            self.submit([decision, self.deferred(8)])
+        self.readbacks[7]['state'] = 'closed'
+        decision['canonical']['head'] = 'e' * 40
+        with self.assertRaisesRegex(CYCLE.CycleError, 'current implementation'):
+            self.submit([decision, self.deferred(8)])
+        decision['canonical']['head'] = fixture.SHA
+        self.assertEqual(self.submit([decision, self.deferred(8)])['status'], 'reconciled')
+        result = self.cycle.receipt['reconciliation']['records']['a']['decisions'][0]
+        self.assertEqual(result['readback']['state'], 'closed')
+        self.assertEqual(result['readback']['comments'][0]['body'], comment)
+
     def test_readback_mismatch_and_report_tampering_fail_closed(self):
         decision = {'number': 7, 'status': 'remaining', 'reason': 'Partial work', 'write_status': 'confirmed',
                     'body': 'Unconfirmed body', 'comment': 'Unconfirmed comment', 'remaining_work': 'Implement Y'}

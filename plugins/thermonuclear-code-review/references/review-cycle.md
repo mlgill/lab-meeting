@@ -261,6 +261,15 @@ before verifying successful dispositions, and exact provider body/comment/state 
 Refresh relevant state before the agent publishes its writes too. Never replace an
 issue body without retaining useful existing context. The launcher performs no writes.
 
+Apply [bounded repair closure](issue-closure.md) to each decision. Verified defect
+resolution, required delivery and meaningful validation permit closure; optional
+ordinary future observation does not require `remaining`. Genuine missing proof
+or unfinished delivery stays concrete and actionable. A source-only pass hands
+required outside-authority work to its delivery owner for final closeout and
+preserves its immutable source assessment. Account explicitly for resolved prior
+pending observations with `pending_resolutions`; a historical receipt alone must
+not resurrect a currently closed, verified repair.
+
 - `remaining`: keep the issue open, update its repair plan with implemented/covered
   portions and concrete remainder, include `remaining_work`, intended exact `body`
   and posted `comment`, and require `write_status: "confirmed"` readback.
