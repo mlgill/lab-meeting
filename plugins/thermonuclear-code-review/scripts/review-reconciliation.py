@@ -20,7 +20,7 @@ def snapshot(cycle):
     cycle.receipt['reconciliation'] = state
     cycle.save()
     for rid, repo in cycle.receipt['repositories'].items():
-        if repo['preparation'] != 'ready' or not repo['selected']:
+        if rid not in cycle.receipt['repair']['repositories']:
             continue
         try:
             current = cycle.provider.prepare(repo['configuration'], cycle.run_id + '-reconcile', cycle.run_dir / 'unused')

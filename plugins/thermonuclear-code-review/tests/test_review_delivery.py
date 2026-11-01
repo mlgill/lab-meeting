@@ -141,6 +141,7 @@ class DeliveryTests(unittest.TestCase):
     def test_resident_declaration_persists_missing_companion_and_forbids_rebind(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
+        case.provider.identities = {'a': ORIGIN, 'b': TARGET}
         self.addCleanup(case.doCleanups)
         cycle = case.start()
         for rid, repo in cycle.receipt['repositories'].items():
@@ -174,6 +175,7 @@ class DeliveryTests(unittest.TestCase):
     def test_real_resident_missing_companion_then_continuation_then_settled_noop(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
+        case.provider.identities = {'a': ORIGIN, 'b': TARGET}
         self.addCleanup(case.doCleanups)
         identities = {'a': {**ORIGIN, 'name': 'owner/a'}, 'b': {**TARGET, 'name': 'owner/b'}}
         case.resolved['values']['max_filed_issues'] = 0
@@ -238,6 +240,7 @@ class DeliveryTests(unittest.TestCase):
     def test_concurrent_requirements_with_same_local_label_are_preserved(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
+        case.provider.identities = {'a': ORIGIN, 'b': TARGET}
         self.addCleanup(case.doCleanups)
         case.resolved['values']['max_filed_issues'] = 0
         for repo in case.resolved['repositories']:
@@ -275,6 +278,7 @@ class DeliveryTests(unittest.TestCase):
     def test_actual_existing_pr_merge_exports_delivery_without_finding(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
+        case.provider.identities = {'a': ORIGIN, 'b': TARGET}
         self.addCleanup(case.doCleanups)
         cycle, pr, _ = case.merge_fixture(existing=True)
         cycle.receipt['repositories']['a']['repository_identity'] = {**ORIGIN, 'name': 'owner/a'}
@@ -293,6 +297,7 @@ class DeliveryTests(unittest.TestCase):
     def test_real_disproved_candidate_and_legacy_noop_claim_no_delivery(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
+        case.provider.identities = {'a': ORIGIN, 'b': TARGET}
         self.addCleanup(case.doCleanups)
         cycle = case.start()
         cycle.receipt['repositories']['a']['repository_identity'] = {**ORIGIN, 'name': 'owner/a'}
@@ -320,6 +325,7 @@ class DeliveryTests(unittest.TestCase):
     def test_not_actionable_cannot_erase_declared_pending_companion(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
+        case.provider.identities = {'a': ORIGIN, 'b': TARGET}
         self.addCleanup(case.doCleanups)
         cycle = case.start()
         cycle.receipt['repositories']['a']['repository_identity'] = ORIGIN

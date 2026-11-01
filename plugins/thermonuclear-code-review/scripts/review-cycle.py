@@ -59,11 +59,11 @@ def write_json(path, value):
     temp.replace(path)
 
 
-def acquire_lock(path):
+def acquire_lock(path, *, shared=False):
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     lock = os.fdopen(fd, 'w')
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
     except BaseException:
         lock.close()
         raise
@@ -454,29 +454,49 @@ class Cycle:
                 'repositories': repositories, 'retained_worktrees': True,
                 'previous_incomplete_cycle': self.receipt['previous_incomplete_cycle']}
 
-    def acquire_repair(self):
+    def acquire_repair(self, repositories):
         require(self.mode != 'intake', 'operational intake is report-only; repair ownership is prohibited')
         require(not self.receipt['selection_frozen'], 'request repair before freezing selection')
         require(self.values['delivery'] in {'pr', 'merge'}, 'review-only delivery cannot acquire repair')
         require(self.values['max_issues'] > 0, 'repair requires a positive max_issues allowance')
         require(self.receipt['repair']['permission'] == 'not-requested', 'repair decision is final for this run')
+        require(type(repositories) is list and repositories
+                and all(type(rid) is str for rid in repositories)
+                and len(set(repositories)) == len(repositories), 'repair requires explicit distinct repositories')
+        identities = {}
+        for rid in repositories:
+            repo = self.repository(rid)
+            require(repo['preparation'] == 'ready', 'cannot own an unprepared repository')
+            identity = repo['repository_identity']
+            require(type(identity['host']) is str and identity['host']
+                    and type(identity['id']) is int and identity['id'] > 0, 'invalid repair repository identity')
+            identities[rid] = (identity['host'].lower(), identity['id'])
         try:
-            # Old runners hold cycle.lock throughout their run. Taking both locks
-            # nonblocking prevents repair overlap during an installed-version migration.
+            # Shared compatibility leases exclude old exclusive global owners,
+            # while allowing new owners of disjoint repositories to coexist.
             for name in ('repair.lock', 'cycle.lock'):
-                self.repair_locks.append(acquire_lock(self.state / name))
+                self.repair_locks.append(acquire_lock(self.state / name, shared=True))
+            for identity in sorted(set(identities.values())):
+                self.repair_locks.append(acquire_lock(self.state / ('repair-repository-' + digest(identity) + '.lock')))
         except BlockingIOError:
             self.release_repair()
             self.receipt['repair'] = {'permission': 'busy', 'owner': False}
             self.save()
             return self.receipt['repair']
-        self.receipt['repair'] = {'permission': 'authorized', 'owner': True, 'started_at': now()}
+        except BaseException:
+            self.release_repair()
+            raise
+        self.receipt['repair'] = {'permission': 'authorized', 'owner': True, 'started_at': now(),
+                                  'repositories': sorted(repositories)}
         try:
             start_issues = {}
             for rid, repo in self.receipt['repositories'].items():
-                if repo['preparation'] != 'ready' or not repo['selected']:
+                if rid not in identities:
                     continue
                 prepared = self.provider.prepare(repo['configuration'], self.run_id + '-repair', self.run_dir / 'worktrees' / ('repair-' + digest(rid)[:16]))
+                identity = prepared['repository_identity']
+                require((identity['host'].lower(), identity['id']) == identities[rid],
+                        'repository identity changed after repair acquisition')
                 # A review may have waited behind another repair. Refresh both
                 # source and PR reality after winning ownership, before selection.
                 if prepared['head'] != repo['head']:
@@ -501,6 +521,10 @@ class Cycle:
         self.repair_locks.clear()
         if self.receipt is not None:
             self.receipt['repair']['owner'] = False
+
+    def require_repair_repository(self, rid):
+        require(self.receipt['repair']['owner'] and rid in self.receipt['repair']['repositories'],
+                'repository requires scoped repair ownership')
 
     @staticmethod
     def selection_counts(issues):
@@ -547,6 +571,7 @@ class Cycle:
             require(counts['new_findings'] <= self.values['max_issues'], 'global max_issues exceeded')
         require(not issues or self.receipt['repair']['owner'], 'implementation selection requires authorized repair ownership')
         for issue in issues:
+            self.require_repair_repository(issue['repository'])
             completion.criteria(issue)
         self.receipt['selected_issues'] = issues
         self.receipt['selection_frozen'] = True
@@ -594,6 +619,7 @@ class Cycle:
                     and (item['number'] is None or type(item['number']) is int and item['number'] > 0), 'invalid required delivery')
             origin = self.repository(selected[item['finding']]['repository'])
             target = self.repository(item['repository'])
+            self.require_repair_repository(item['repository'])
             require('repository_identity' in origin and 'repository_identity' in target,
                     'delivery declaration requires stable provider repository identities')
             value = {**item, 'origin_identity': origin['repository_identity'], 'repository_identity': target['repository_identity']}
@@ -786,6 +812,8 @@ class Cycle:
         require(status != 'pr-open' or bool(prs), 'pr-open requires verified PRs')
         require(self.values['delivery'] in {'pr', 'merge'} or not prs, 'review-only delivery does not authorize PRs')
         require(not prs or (self.receipt['repair']['owner'] and self.receipt['repair']['permission'] == 'authorized'), 'PR outcomes require authorized repair owner')
+        if prs:
+            self.require_repair_repository(rid)
         require(not prs or self.values['max_issues'] > 0, 'PR delivery requires a positive max_issues allowance')
         if 'max_prs' in self.values:
             other_count = sum(len(rec['prs']) for key, rec in self.receipt['records'].items() if key != rid)
@@ -1064,7 +1092,7 @@ class Cycle:
         if op == 'summary':
             return self.summary()
         if op == 'acquire-repair':
-            return self.acquire_repair()
+            return self.acquire_repair(request['repositories'])
         if op == 'reconciliation-snapshot':
             return reconciliation.snapshot(self)
         if op == 'reconcile':
