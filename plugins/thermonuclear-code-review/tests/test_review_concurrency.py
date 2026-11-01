@@ -133,7 +133,8 @@ class ConcurrencyTests(unittest.TestCase):
     def test_unowned_companion_declaration_and_pr_record_are_rejected(self):
         cycle = self.f.start()
         cycle.acquire_repair(['a'])
-        self.f.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Scoped repair'}])
+        self.f.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Scoped repair',
+            'acceptance_criteria': [{'id': 'source', 'scope': 'source', 'description': 'Resolve fixture defect'}]}])
         with self.assertRaisesRegex(CYCLE.CycleError, 'scoped repair ownership'):
             cycle.declare_deliveries({'deliveries': [{'id': 'consumer', 'finding': 'fix',
                 'repository': 'b', 'role': 'companion', 'number': None,
