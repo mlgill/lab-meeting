@@ -154,6 +154,25 @@ class ConcurrencyTests(unittest.TestCase):
         self.f.provider.identities['a']['id'] = 1
         self.assertTrue(self.f.start().acquire_repair(['a'])['owner'])
 
+    def test_subset_ownership_finishes_full_review_without_unowned_reconciliation(self):
+        cycle = self.f.start()
+        cycle.acquire_repair(['a'])
+        self.f.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Scoped finding',
+            'acceptance_criteria': [{'id': 'source', 'scope': 'source', 'description': 'Resolve fixture defect'}]}])
+        self.f.record(cycle, 'a', issues=[{'id': 'fix', 'status': 'not-actionable',
+            'reason': 'Existing source protection disproves the candidate'}])
+        self.f.record(cycle, 'b')
+        packet = cycle.handle({'op': 'reconciliation-snapshot'})
+        self.assertEqual(set(packet['repositories']), {'a'})
+        self.assertEqual(packet['repositories']['a']['issue_numbers'], [])
+        report = cycle.run_dir / 'scoped-reconciliation.md'
+        report.write_text('Verified owned source; no open issues require reconciliation.')
+        cycle.handle({'op': 'reconcile', 'repository': 'a', 'status': 'reviewed',
+            'report': str(report), 'decisions': []})
+        self.assertEqual(cycle.finish()['status'], 'completed')
+        ledger = json.loads(cycle.ledger_path.read_text())
+        self.assertEqual(set(ledger['repositories']), {'a', 'b'})
+
     def test_legacy_exclusive_and_new_shared_compatibility_in_both_directions(self):
         for name in ('cycle.lock', 'repair.lock'):
             cycle = self.f.start()

@@ -235,7 +235,9 @@ other repairs may proceed. The operation freezes once, even if provider refresh 
 It never starts another repair or automatically absorbs later arrivals. Repair records
 and issue selection are then immutable. `finish` requires the explicit final reports.
 
-The returned `context_path` is a private hashed artifact with each repository's exact
+The returned `context_path` is a private hashed artifact for the explicitly owned repair
+repositories only; other reviewed repositories keep their recorded review outcomes and
+do not need a post-repair reconciliation report. It contains each owned repository's exact
 fresh default `head`, `fetch_ref`, open PRs and issues. Inspect updated source using
 `git -C CONFIGURED_SOURCE show FETCH_REF:path/to/file` or the exact fetched SHA;
 the original repair worktree may predate this context. Do not edit another repair's
