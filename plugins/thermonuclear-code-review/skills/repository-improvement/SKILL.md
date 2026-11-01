@@ -31,6 +31,11 @@ Overlapping edits require coordination, serialization or deferral. If provider a
 
 ## Select and disprove
 
+Before freezing criteria, apply [bounded repair closure](../../references/issue-closure.md)
+to original issue requirements and prior pending work. Retain necessary defect
+and delivery proof; distinguish optional future observation and document any
+authorized removal of an unnecessary condition without rewriting history.
+
 One persona can review, select and implement directly. Multiple personas contribute their specialty findings; the invoking agent collects all their reports before selecting from the combined pool. A missing report is an explicit coverage limit, not evidence of a clean review. No separate prioritization agent is necessary. Preserve each finding's origin and corroborating or challenging evidence when deduplicating; agreement is not proof and personas have no individual quota.
 
 For each candidate retain its snapshot, concrete trigger/consequence, strongest evidence, attempted disproof, smallest useful repair, verification path and cost/risk. Compare candidates across the bounded set. Select the most consequential, reproducible and inexpensive-to-review issues within the allowances; defer uncertain, broad or low-impact cleanup with a brief reason. Existing debt must remain labeled as discovery, not a regression in an unrelated PR. Do not lower the threshold to produce a change. Zero selected issues is a successful result.
@@ -102,6 +107,13 @@ the runtime checks linkage and integrity, not the truth of arbitrary prose.
 Keep PR delivery, source completion, outside-authority operational acceptance and
 issue closure distinct. Full source completion can coexist with pending operational
 acceptance. No assessment grants deployment, replay, closure or broader authority.
+
+Apply the same [closure contract](../../references/issue-closure.md) at final
+repair/delivery closeout. Close and read back fully verified repairs within
+current authority; keep concrete missing delivery or unresolved work with its
+owner. Hand required outside-authority work and existing evidence to the delivery
+owner for its finite final decision. Ordinary future monitoring does not block
+closure or justify reviving a closed issue from a stale pending receipt.
 
 Keep one compact [run record](../../references/review-run-record.md), separate from persistent configuration. It preserves finding provenance across shared PRs without a database, reviewer leaderboard or automatic prompt rewriting. Report no-op, deferred, local patch, committed, open PR and merged distinctly. For a resident repair, record delivery and call `reconciliation-snapshot` to release exclusive repair ownership. Make [one finite fresh issue pass](../../references/review-cycle.md#one-post-repair-pass), retaining worthwhile partial work and improved plans, and verifying any redundant-issue closure with explanation/link. Submit the agent report and dispositions through `reconcile` before finish. End the bounded pass when selected work reaches the authorized stopping point; do not begin another batch automatically.
 

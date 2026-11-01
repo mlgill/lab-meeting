@@ -73,6 +73,11 @@ Every issue must include:
 - Meaningful regression and integration validation, expected pass/fail behavior,
   blockers, dependencies, and merge/deployment/operational verification gates.
 
+Apply [bounded repair closure](issue-closure.md) when defining those gates:
+require evidence that resolves the reported defect and verifies necessary
+delivery, and keep ordinary future regression observation nonblocking. Describe
+the specific missing proof when scheduled behavior genuinely needs validation.
+
 Before publication, author a clean summary from permitted source facts. Never
 copy raw email/package content, account data, addresses, tokens, credentials,
 request payloads, detailed operational IDs, sensitive local paths or raw logs

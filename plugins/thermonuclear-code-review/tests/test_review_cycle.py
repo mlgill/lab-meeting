@@ -754,6 +754,29 @@ class CycleTests(unittest.TestCase):
         second.finish()
         self.assertEqual(json.loads(second.ledger_path.read_text())['repositories']['a']['pending'], [])
 
+    def test_closed_provider_does_not_erase_pending_without_explicit_resolution(self):
+        self.resolved['repositories'] = self.resolved['repositories'][:1]
+        self.provider.add_issue(7)
+        first = self.start()
+        self.select(first)
+        self.record(first, status='deferred', reason='Historical pending observation',
+                    deferred_findings=[{'id': 'observation', 'summary': 'Ordinary observation retained by old run'}],
+                    issue_backlog=[{'number': 7, 'status': 'pending', 'reason': 'Original repair evidence pending'}])
+        first.finish()
+        historical = (first.run_dir / 'receipt.json').read_bytes()
+        # Provider's current open-issue snapshot excludes the now-closed issue.
+        self.provider.issues = []
+        second = self.start()
+        self.assertEqual(second.receipt['repositories']['a']['open_issues'], [])
+        self.select(second)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'every prior pending'):
+            self.record(second)
+        self.record(second, pending_resolutions=[{'id': 'observation',
+                    'reason': 'Provider issue 7 closed; source, required delivery and direct validation verified; no remaining defect'}])
+        second.finish()
+        self.assertEqual(json.loads(second.ledger_path.read_text())['repositories']['a']['pending'], [])
+        self.assertEqual((first.run_dir / 'receipt.json').read_bytes(), historical)
+
 
     def test_external_pr_changes_are_not_silently_baselined(self):
         cycle = self.start()
