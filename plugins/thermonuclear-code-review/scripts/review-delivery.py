@@ -64,7 +64,6 @@ def export(paths):
         runs.add(value['run_id'])
         sources.append({'path': str(path), 'sha256': sha(path), 'run_id': value['run_id']})
         receipts.append((value, path.parent, version))
-    require(receipts, 'at least one resident receipt is required')
     require([r['started_at'] for r, _, _ in receipts] == sorted(r['started_at'] for r, _, _ in receipts),
             'receipts must be chronological')
     requirements, observations, findings, legacy, existing, dispositions = {}, {}, {}, [], {}, {}
@@ -212,7 +211,7 @@ def validate(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('export').add_argument('receipts', nargs='+')
+    sub.add_parser('export').add_argument('receipts', nargs='*')
     sub.add_parser('validate').add_argument('export')
     args = parser.parse_args()
     try:
