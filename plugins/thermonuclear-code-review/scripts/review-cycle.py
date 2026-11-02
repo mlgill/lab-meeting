@@ -410,7 +410,8 @@ class Cycle:
     def fingerprint(self, repo, prepared):
         identities = [{key: pr[key] for key in ('number', 'head', 'head_ref', 'head_repository', 'base', 'base_ref', 'base_repository', 'draft')}
                       for pr in prepared['open_prs']]
-        return digest({'repository': repo['values'], 'model_assignments': repo['model_assignments'], 'policy': self.values, 'review_mode': self.mode,
+        return digest({'repository': repo['values'], 'model_assignments': repo['model_assignments'], 'policy': self.values,
+                       'review_mode': 'intake' if self.mode == 'intake' else 'review',
                        'head': prepared['head'], 'open_prs': identities, 'open_issues': prepared['open_issues'],
                        'plugin': self.receipt['pin']['plugin_sha256']})
 

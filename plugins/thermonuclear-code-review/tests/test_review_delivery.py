@@ -9,6 +9,8 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -68,6 +70,19 @@ class DeliveryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+
+    def test_empty_export_cli_has_no_claims_and_cannot_forge_delivery(self):
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/review-delivery.py'), 'export'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        empty = json.loads(result.stdout)
+        self.assertEqual(DELIVERY.validate(empty), DELIVERY.export([]))
+        self.assertTrue(all(empty[key] == [] for key in ('sources', 'findings', 'deliveries', 'unverified_legacy')))
+        first, _ = fixture(self.root)
+        forged = DELIVERY.export([first])
+        forged['sources'] = []
+        with self.assertRaisesRegex(ValueError, 'differs from source receipts'):
+            DELIVERY.validate(forged)
 
     def test_missing_companion_and_multi_run_resume_preserve_requirement(self):
         first, _ = fixture(self.root)

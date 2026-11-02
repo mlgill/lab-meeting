@@ -41,6 +41,9 @@ uv run ABS_PLUGIN/scripts/review-delivery.py validate ABS_PRIVATE/handoff.json
 ```
 
 Supply relevant history chronologically, including interrupted continuations.
+An explicit export with no receipt arguments produces an empty handoff with no
+source or delivery claims. Consumers must still carry forward unfinished prior
+obligations; an empty current export does not resolve them.
 Run IDs must be unique. Sources retain exact paths and SHA-256 hashes. Validation
 regenerates the output and checks hash-bound report artifacts in their original
 run directories. Retain these files together; relocation requires a new export.

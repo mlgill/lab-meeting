@@ -218,6 +218,20 @@ class CycleTests(unittest.TestCase):
                 self.record(cycle, rid)
         return cycle.finish()
 
+    def test_switching_manual_and_scheduled_reuses_unchanged_review(self):
+        self.resolved['values']['schedule']['enabled'] = True
+        self.complete_clean(self.start('manual'))
+        for mode in ('scheduled', 'manual'):
+            cycle = self.start(mode)
+            self.assertFalse(any(repo['selected'] for repo in cycle.receipt['repositories'].values()))
+            self.assertFalse((cycle.run_dir / 'worktrees').exists())
+            self.complete_clean(cycle)
+
+        # A provider change still requires review across the same mode switch.
+        self.provider.add_issue()
+        cycle = self.start('scheduled')
+        self.assertTrue(all(repo['selected'] for repo in cycle.receipt['repositories'].values()))
+
     def test_unchanged_head_pending_issue_eligible_and_explicit_accounting(self):
         self.provider.add_issue()
         first = self.start()
@@ -299,6 +313,16 @@ class CycleTests(unittest.TestCase):
                 role: {'values': {'model': f'{role}-fixture', 'reasoning_effort': 'medium'},
                        'sources': {'model': 'fixture', 'reasoning_effort': 'fixture'}}
                 for role in ('investigator', 'reviewer', 'implementer')}
+
+    def test_intake_does_not_satisfy_full_review_for_the_same_job(self):
+        self.intake_config()
+        self.resolved['values']['schedule']['enabled'] = True
+        intake = self.start('intake', 'a')
+        self.complete_clean(intake)
+        self.assertEqual(intake.receipt['records']['a']['reports'].keys(), {'investigator'})
+        full_review = self.start('scheduled')
+        self.assertTrue(full_review.receipt['repositories']['a']['selected'])
+        self.assertEqual(full_review.required_reports(full_review.receipt['repositories']['a']), [PERSONA])
 
     def test_intake_membership_policy_and_lock_fail_before_provider(self):
         self.intake_config()
