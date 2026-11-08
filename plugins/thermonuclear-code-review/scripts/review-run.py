@@ -5,6 +5,7 @@
 """Validate one explicit review configuration and preview a local run; never execute it."""
 
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import platform
@@ -13,6 +14,10 @@ import subprocess
 import sys
 import tomllib
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+_spec = importlib.util.spec_from_file_location('review_check', Path(__file__).with_name('review-check.py'))
+checks = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(checks)
 
 
 PERSONAS = {
@@ -195,7 +200,15 @@ def read_config(path):
     for name, repo in repos.items():
         string(name, "repository ID")
         label = f"repositories.{name}"
-        table(repo, {"path", "remote", "personas", "exclude", "model_policy"}, {"path", "personas"}, label)
+        table(repo, {"path", "remote", "personas", "exclude", "model_policy", "checks"}, {"path", "personas"}, label)
+        if "checks" in repo:
+            require(type(repo['checks']) is list and repo['checks'], f'{label}.checks: expected explicit nonempty check list')
+            try:
+                for check in repo['checks']:
+                    checks.validate_declaration(check)
+            except ValueError as error:
+                raise ConfigError(f'{label}.checks: {error}') from error
+            require(len({check['id'] for check in repo['checks']}) == len(repo['checks']), f'{label}.checks: duplicate check id')
         if "model_policy" in repo:
             validate_model_policy(repo["model_policy"], f"{label}.model_policy")
         string(repo["path"], f"{label}.path")
