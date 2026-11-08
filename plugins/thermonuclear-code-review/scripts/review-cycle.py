@@ -456,6 +456,7 @@ class Cycle:
                         except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
                             entry['state'] = 'stale'
                     item['checks'].append(entry)
+                item['coverage_status'] = 'complete' if all(check['state'] == 'passed' for check in item['checks']) else 'deferred'
             repositories.append(item)
         return {'status': 'active' if not self.closed else self.receipt['status'], 'run_id': self.run_id, 'mode': self.mode,
                 'repair_allowed': self.mode != 'intake' and self.values['delivery'] in {'pr', 'merge'} and self.values['max_issues'] > 0,
@@ -634,6 +635,11 @@ class Cycle:
             self.check_result(repo, check)
         return dict(repo['check_results'])
 
+    def check_coverage(self, repo, results):
+        if results is None:
+            return None
+        return [checks.summary(self.check_result(repo, check)) for check in repo['configuration']['values']['checks']]
+
     def run_check(self, request):
         require(set(request) == {'op', 'repository', 'check'}, 'run-check requires repository and declared check id only')
         require(not self.closed, 'check execution requires an active resident')
@@ -804,6 +810,10 @@ class Cycle:
         check_results = self.verify_checks(repo)
         status = request['status']
         require(status in {'no-op', 'deferred', 'pr-open', 'merged'}, 'invalid repository status')
+        check_coverage = self.check_coverage(repo, check_results)
+        if check_coverage is not None:
+            require(status != 'no-op' or all(item['state'] == 'passed' for item in check_coverage),
+                    'nonpassing declared checks cannot record no-op coverage; retain explicit deferral')
         issues = [issue for issue in self.receipt['selected_issues'] if issue['repository'] == rid]
         outcomes = request['issues']
         require(type(outcomes) is list and all(type(item) is dict and set(item) == ({'id', 'status', 'reason'} if item.get('status') == 'not-actionable' else {'id', 'status'}) for item in outcomes), 'issues must contain id/status outcomes and a reason for not-actionable')
@@ -993,6 +1003,8 @@ class Cycle:
                   'reports': report_hashes, 'issue_backlog': backlog, 'issue_snapshot': source_issues, 'filed_issues': filed, 'pending': retained, 'pending_resolutions': resolutions, 'deferred_findings': deferred_findings}
         if check_results is not None:
             record['check_results'] = check_results
+            record['check_coverage'] = check_coverage
+            record['coverage_status'] = 'complete' if all(item['state'] == 'passed' for item in check_coverage) else 'deferred'
         if 'reason' in request:
             record['reason'] = request['reason']
         if 'reviewed_head' in request:
@@ -1023,6 +1035,15 @@ class Cycle:
             check_results = self.verify_checks(repo)
             if check_results is not None:
                 require(record.get('check_results') == check_results, 'declared check changed after record; record fresh coverage')
+                coverage = self.check_coverage(repo, check_results)
+                checks_deferred = any(item['state'] != 'passed' for item in coverage)
+                require(record.get('check_coverage') == coverage
+                        and record.get('coverage_status') == ('deferred' if checks_deferred else 'complete'),
+                        'declared check coverage must match execution outcomes')
+                require(record['status'] != 'no-op' or not checks_deferred, 'nonpassing declared checks cannot finish no-op coverage')
+                has_deferred |= checks_deferred
+            else:
+                checks_deferred = False
             # Verify report bytes and open PR heads again at the final commit boundary.
             for report in record['reports'].values():
                 require(self.artifact(report['path']) == report, 'report changed after recording')
@@ -1081,7 +1102,7 @@ class Cycle:
             awaiting_prs = [pr for pr in record['prs'] if pr['delivery_state'] not in {'merged-primary', 'merged', 'merged-existing'}]
             backlog = [{**item, 'repository': rid} for item in record['deferred_findings']]
             pending = {item['id']: item for item in pending + new_issues + backlog}
-            if completion_pending or delivery_deferred or provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
+            if checks_deferred or completion_pending or delivery_deferred or provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
                 prior = ledger['repositories'].get(rid)
                 ledger['repositories'][rid] = {'fingerprint': prior['fingerprint'] if prior is not None else None,
                                               'pending': list(pending.values()), 'awaiting_prs': awaiting_prs, 'retry_required': True, 'last_run': self.run_id}

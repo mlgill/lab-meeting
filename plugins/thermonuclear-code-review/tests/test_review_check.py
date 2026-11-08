@@ -164,26 +164,42 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
             cycle.finish()
         lock.write_bytes(original)
         self.assertTrue(cycle.finish()['status'].startswith('completed'))
+        self.assertFalse(json.loads(cycle.ledger_path.read_text())['repositories']['a']['retry_required'])
 
     def test_resident_stores_setup_failure_and_forbidden_coverage_without_running_test(self):
-        for disposition in ('authorized', 'forbidden'):
-            with self.subTest(disposition=disposition):
+        for expected in ('setup-failed', 'test-failed', 'forbidden'):
+            with self.subTest(expected=expected):
                 case = CYCLES.CycleTests('runTest')
                 case.setUp()
                 self.addCleanup(case.doCleanups)
-                check = {**self.check, 'setup': [sys.executable, '-c', 'raise SystemExit(9)'],
-                         'authorization': {**self.check['authorization'], 'disposition': disposition}}
+                check = {**self.check,
+                         'authorization': {**self.check['authorization'], 'disposition': 'forbidden' if expected == 'forbidden' else 'authorized'}}
+                if expected == 'test-failed':
+                    check['test'] = ['.task-env/bin/python', '-c', 'import local_dependency; raise SystemExit(8)']
+                else:
+                    check['setup'] = [sys.executable, '-c', 'raise SystemExit(9)']
                 case.resolved['repositories'][0]['values']['checks'] = [check]
                 cycle = case.start()
                 cycle.receipt['repositories']['a']['worktree'] = str(self.repo)
                 case.select(cycle)
                 result = cycle.handle({'op': 'run-check', 'repository': 'a', 'check': 'import'})
-                self.assertEqual(result['state'], 'setup-failed' if disposition == 'authorized' else 'forbidden')
-                self.assertEqual(result['test'], 'not-run')
+                self.assertEqual(result['state'], expected)
+                self.assertEqual(result['test'], 'failed' if expected == 'test-failed' else 'not-run')
+                with self.assertRaisesRegex(CYCLES.CYCLE.CycleError, 'cannot record no-op coverage'):
+                    case.record(cycle)
                 case.record(cycle, status='deferred', reason='Structured check boundary recorded')
                 case.record(cycle, 'b')
                 self.assertEqual(cycle.summary()['repositories'][0]['checks'][0]['state'], result['state'])
-                self.assertTrue(cycle.finish()['status'].startswith('completed'))
+                self.assertEqual(cycle.summary()['repositories'][0]['coverage_status'], 'deferred')
+                # Finalization also rejects a forged clean status after recording.
+                cycle.receipt['records']['a']['status'] = 'no-op'
+                with self.assertRaisesRegex(CYCLES.CYCLE.CycleError, 'cannot finish no-op coverage'):
+                    cycle.finish()
+                cycle.receipt['records']['a']['status'] = 'deferred'
+                self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+                ledger = json.loads(cycle.ledger_path.read_text())
+                self.assertTrue(ledger['repositories']['a']['retry_required'])
+                self.assertTrue(case.start().receipt['repositories']['a']['selected'])
 
     def test_missing_authority_and_escaping_paths_are_rejected_before_execution(self):
         for change in ({'cwd': '..'}, {'identity_files': ['/tmp/manifest']},

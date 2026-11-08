@@ -89,6 +89,15 @@ can justify limited coverage without inventing an application failure. These
 results do not replace independent review, meaningful test selection or judgment
 about whether a real failure requires more authorized work.
 
+The repository's `coverage_status` is derived as `complete` only when every
+declared check passed; otherwise it is `deferred`. Nonpassing checks cannot be
+recorded or finalized as `no-op`. Even when source PR delivery has a separate
+successful status, deferred executable coverage keeps the run's outcome
+`completed-with-deferrals` and the repository's existing ledger `retry_required`.
+An unchanged repository remains selected on the next ordinary pass. No immediate
+retry loop or repeated prompt is introduced; a configured prohibition remains
+explicitly unattempted until its authority changes.
+
 For direct local use outside a resident, the same runner accepts an explicit JSON
 check declaration and an existing evidence directory:
 
