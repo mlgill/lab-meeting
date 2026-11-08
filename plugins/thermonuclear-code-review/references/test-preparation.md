@@ -44,3 +44,60 @@ passing test. An initial missing-dependency error is not a product defect or a
 reason to defer without attempting the authorized setup. A failed setup is not
 evidence that application tests failed; retain its actionable blocker without
 repeating the same unsuccessful attempt absent new evidence.
+
+## Execute and retain declared checks
+
+For a repository opting into configured
+[executable checks](review-configuration.md#opt-in-executable-checks), use the
+resident command after its isolated checkout is prepared:
+
+```json
+{"op":"run-check","repository":"example","check":"declared-tests"}
+```
+
+The resident reads the exact declaration from its resolved configuration, runs
+the existing setup argv from the declared directory, then runs the test argv
+only after successful setup with unchanged source/lock identity. It adds no
+timeout, scheduler, environment manager, package selection or global installation.
+Commands own their declared task-local environments and existing package-manager
+semantics. Environments from other checkouts do not establish preparation here.
+
+Results and private logs live inside the existing run directory and are stored
+as hash-bound `check_results` references in its repository and final record. The
+structured result includes exact commands, setup/test exit codes and states,
+source revision, tracked-diff digest, identity-file hashes, authority artifact
+hash and resolved checkout path/device/inode. It distinguishes `passed`,
+`setup-failed`, `test-failed` and `forbidden`. A missing executable is a setup
+failure, not an application failure. Forbidden commands are explicitly
+unattempted. Setup changes to tracked source or manifests/locks invalidate
+coverage and prevent the affected test from running. Changed source after a test
+also invalidates its result.
+
+`record` and `finish` validate every declared check's result, original logs,
+declaration, current source/locks, authority and exact checkout identity. Another
+checkout or stale result cannot certify the new environment. Re-run after a
+relevant source/lock/authority change and re-record if the execution changed
+after recording. An opted-in prepared repository cannot bypass this boundary
+with a free-text missing-dependency deferral. A repository whose checkout
+preparation itself failed remains explicitly unavailable; no check result or
+test claim is fabricated for its absent source.
+
+The resident summary derives the preparation/check portion from stored results:
+each check has `id`, `state`, `setup` and `test`. Pending execution is `not-run`;
+changed or invalid evidence is `stale`. A setup failure or evidenced prohibition
+can justify limited coverage without inventing an application failure. These
+results do not replace independent review, meaningful test selection or judgment
+about whether a real failure requires more authorized work.
+
+For direct local use outside a resident, the same runner accepts an explicit JSON
+check declaration and an existing evidence directory:
+
+```sh
+uv run ABS_PLUGIN/scripts/review-check.py --worktree ABS_TASK_CHECKOUT --check ABS_CHECK.json --evidence-directory ABS_PRIVATE_EVIDENCE
+```
+
+It returns a structured outcome and its result path, including failed setup/test
+outcomes. Exit zero means execution was recorded; read `state` to assess the
+outcome. A direct CLI result does not populate or satisfy another resident's
+record. The resident runs and stores its own evidence. Retain private logs locally;
+do not copy arbitrary tool output into provider issues or public reports.

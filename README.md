@@ -62,6 +62,12 @@ recording and finish. An explicit hash-bound label correction can recover an
 already finalized recurrence collision while preserving both original receipts,
 PR identities, approval evidence and separate downstream obligations.
 
+Version 0.11.4 adds opt-in declared setup/check execution. The resident runs the
+authorized repository commands in its isolated checkout and retains structured,
+hash-bound outcomes. Recording and finish reject missing or stale check evidence;
+the summary distinguishes failed setup, failed tests and evidenced prohibitions.
+Consumer configuration owns command choices and setup authority.
+
 Version 0.11.1 adds a shared [bounded closure contract](plugins/thermonuclear-code-review/references/issue-closure.md):
 verified repairs receive a finite provider disposition after required delivery,
 while ordinary future monitoring remains nonblocking. Concrete unfinished work

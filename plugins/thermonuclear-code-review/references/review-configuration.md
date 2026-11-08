@@ -49,7 +49,7 @@ not count as integer budgets.
 | Location | Fields |
 | --- | --- |
 | Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, `model_policy`, and `jobs` table. |
-| `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string and `exclude` string array (may be empty), and `model_policy`. |
+| `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string, `exclude` string array (may be empty), `model_policy`, and explicitly declared `checks`. |
 | `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `selection`, `refresh`, `schedule`. |
 | `jobs.ID.schedule` | Required boolean `enabled`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
 
@@ -97,6 +97,42 @@ successful configuration resolution is not permission to merge.
 `scope` and `exclude` are instructions to the reviewer; the helper does not
 interpret patterns or filter files. Keep exclusion meaning unambiguous in the
 scope and follow existing repository instructions.
+
+### Opt-in executable checks
+
+Repositories may declare a nonempty `checks` array. Each entry requires exactly
+`id`, relative `cwd`, nonempty argv arrays `setup` and `test`, nonempty unique
+`identity_files` containing the tracked manifests, lockfiles and existing setup
+scripts, and `authorization`. IDs must be unique within the repository. No command
+or dependency is inferred. Absolute or parent-traversing checkout paths reject.
+
+```toml
+[[repositories.example.checks]]
+id = "declared-tests"
+cwd = "."
+setup = ["bash", "scripts/setup-tests.sh"]
+test = ["bash", "scripts/test.sh"]
+identity_files = ["package.json", "package-lock.json", "scripts/setup-tests.sh", "scripts/test.sh"]
+authorization = { disposition = "authorized", reason = "Explicit task-owned locked setup authority", evidence = "/absolute/private/review-policy.md" }
+```
+
+Resolve these commands from the repository's own manifests/setup instructions;
+examples are not setup recommendations. Keep consumer-specific command choices
+and authority in the invoking configuration. `authorization` requires exactly
+`disposition` (`authorized` or `forbidden`), nonempty `reason`, and an absolute
+path to a nonempty evidence file. A specific authority, security or runtime
+incompatibility boundary uses `forbidden` with that evidenced reason; it runs
+neither command. This declaration is not a new approval mechanism and grants no
+permission beyond the invoking user's authority. It must cover hooks, public
+downloads and task-local destinations while preserving exclusions and user-only
+gates. No global installs, upgrades, live service operations or new timeouts are
+authorized by opting in.
+
+Use the resident's `run-check` operation for these declarations; see
+[test preparation](test-preparation.md#execute-and-retain-declared-checks).
+Repositories without `checks` retain their existing behavior. An older package
+rejects the new key, so release the reviewed producer and its private configuration
+companion together before enabling it. No scheduler or separate ledger is added.
 
 Schedule metadata does not register or synchronize a schedule. Both boolean
 values validate, but the runtime must reject scheduled invocation unless

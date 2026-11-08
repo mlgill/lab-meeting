@@ -252,6 +252,9 @@ _spec.loader.exec_module(reconciliation)
 _spec = importlib.util.spec_from_file_location('review_completion', Path(__file__).with_name('review-completion.py'))
 completion = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(completion)
+_spec = importlib.util.spec_from_file_location('review_check', Path(__file__).with_name('review-check.py'))
+checks = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(checks)
 
 
 class Cycle:
@@ -442,6 +445,17 @@ class Cycle:
             item['model_assignments'] = repo['configuration']['model_assignments']
             if rid in self.receipt['records']:
                 item['result'] = self.receipt['records'][rid]['status']
+            if 'checks' in repo['configuration']['values']:
+                item['checks'] = []
+                for check in repo['configuration']['values']['checks']:
+                    entry = {'id': check['id'], 'state': 'not-run', 'setup': 'not-attempted', 'test': 'not-run'}
+                    if 'check_results' in repo and check['id'] in repo['check_results']:
+                        try:
+                            result = self.check_result(repo, check)
+                            entry = checks.summary(result)
+                        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+                            entry['state'] = 'stale'
+                    item['checks'].append(entry)
             repositories.append(item)
         return {'status': 'active' if not self.closed else self.receipt['status'], 'run_id': self.run_id, 'mode': self.mode,
                 'repair_allowed': self.mode != 'intake' and self.values['delivery'] in {'pr', 'merge'} and self.values['max_issues'] > 0,
@@ -605,6 +619,40 @@ class Cycle:
     def required_reports(self, repo):
         return ['investigator'] if self.mode == 'intake' else repo['configuration']['values']['personas']
 
+    def check_result(self, repo, check):
+        atom = repo['check_results'][check['id']]
+        require(self.artifact(atom['path']) == atom, 'check result artifact changed')
+        return checks.validate(self.run_dir / atom['path'], repo['worktree'], check)
+
+    def verify_checks(self, repo):
+        if 'checks' not in repo['configuration']['values'] or repo['preparation'] != 'ready':
+            return None
+        declared = repo['configuration']['values']['checks']
+        require('check_results' in repo and set(repo['check_results']) == {check['id'] for check in declared},
+                'execute every declared check through run-check before recording coverage')
+        for check in declared:
+            self.check_result(repo, check)
+        return dict(repo['check_results'])
+
+    def run_check(self, request):
+        require(set(request) == {'op', 'repository', 'check'}, 'run-check requires repository and declared check id only')
+        require(not self.closed, 'check execution requires an active resident')
+        require('reconciliation' not in self.receipt, 'check execution frozen after repair ends')
+        repo = self.repository(request['repository'])
+        require(repo['preparation'] == 'ready' and repo['worktree'], 'check requires a prepared isolated task checkout')
+        require('checks' in repo['configuration']['values'], 'repository has no opted-in checks')
+        matches = [check for check in repo['configuration']['values']['checks'] if check['id'] == request['check']]
+        require(len(matches) == 1, 'unknown declared check')
+        directory = self.run_dir / 'checks'
+        directory.mkdir(mode=0o700, exist_ok=True)
+        path = checks.run(repo['worktree'], matches[0], directory)
+        atom = self.artifact(str(path))
+        if 'check_results' not in repo:
+            repo['check_results'] = {}
+        repo['check_results'][request['check']] = atom
+        self.save()
+        return {'repository': request['repository'], **checks.summary(json.loads(path.read_text())), 'evidence': atom}
+
     def verify_historical_delivery_labels(self, entries):
         """Settled ledger entries still reserve their immutable delivery labels."""
         current = {delivery_key(item): item for item in entries}
@@ -753,6 +801,7 @@ class Cycle:
         require(self.receipt['selection_frozen'], 'freeze issue selection before recording results')
         rid = request['repository']
         repo = self.repository(rid)
+        check_results = self.verify_checks(repo)
         status = request['status']
         require(status in {'no-op', 'deferred', 'pr-open', 'merged'}, 'invalid repository status')
         issues = [issue for issue in self.receipt['selected_issues'] if issue['repository'] == rid]
@@ -942,6 +991,8 @@ class Cycle:
         record = {'status': status, 'recorded_at': now(), 'issues': outcomes, 'prs': verified_prs,
                   'selection_counts': self.selection_counts(issues), 'filed_issue_count': len(filed),
                   'reports': report_hashes, 'issue_backlog': backlog, 'issue_snapshot': source_issues, 'filed_issues': filed, 'pending': retained, 'pending_resolutions': resolutions, 'deferred_findings': deferred_findings}
+        if check_results is not None:
+            record['check_results'] = check_results
         if 'reason' in request:
             record['reason'] = request['reason']
         if 'reviewed_head' in request:
@@ -969,6 +1020,9 @@ class Cycle:
                                for record in self.receipt['reconciliation']['records'].values())
         for rid in selected:
             repo, record = self.receipt['repositories'][rid], self.receipt['records'][rid]
+            check_results = self.verify_checks(repo)
+            if check_results is not None:
+                require(record.get('check_results') == check_results, 'declared check changed after record; record fresh coverage')
             # Verify report bytes and open PR heads again at the final commit boundary.
             for report in record['reports'].values():
                 require(self.artifact(report['path']) == report, 'report changed after recording')
@@ -1123,6 +1177,8 @@ class Cycle:
             return self.select(request)
         if op == 'record':
             return self.record(request)
+        if op == 'run-check':
+            return self.run_check(request)
         if op == 'declare-deliveries':
             return self.declare_deliveries(request)
         if op == 'refresh-prs':
