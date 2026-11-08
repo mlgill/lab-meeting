@@ -22,6 +22,12 @@ local labels may repeat across findings. Owner/reason identify the next workflow
 and unfinished work; they confer no authority. Deployment targets belong to the
 consumer.
 
+A later recurrence for the same finding needs a fresh local label, for example
+`source-pr34`. Finalized receipts reserve their bound labels even after settled
+work leaves the pending ledger. Declaration and finish reject a historical label
+bound to another PR, role or repository; declaring a null PR cannot evade this
+check. Continuing the same delivery may retain its label and exact identity.
+
 Preparation reads numeric provider ID, full name and archived state. Redirected
 names and archives defer. Declarations require stable identities for both ends;
 reused aliases/PR numbers cannot rebind old work. Legacy injected providers can
@@ -48,6 +54,40 @@ Run IDs must be unique. Sources retain exact paths and SHA-256 hashes. Validatio
 regenerates the output and checks hash-bound report artifacts in their original
 run directories. Retain these files together; relocation requires a new export.
 Outputs contain private paths and belong in private evidence, never issue bodies.
+
+### Correct an already finalized label collision
+
+If an earlier runner finalized a distinct recurrence under an already bound label,
+preserve both original receipts. Prepare a separate private JSON correction with
+exactly these fields:
+
+```json
+{"schema_version":1,"kind":"delivery-label-correction","source":{"path":"ABS_RECEIPT","sha256":"EXACT_RECEIPT_SHA256","run_id":"EXACT_RUN_ID"},"delivery":{"id":"source","finding":"canonical","repository":"source-alias","role":"primary","number":34,"owner":"review-and-repair","reason":"source repair","origin_identity":{"host":"github.com","id":123,"name":"owner/source"},"repository_identity":{"host":"github.com","id":123,"name":"owner/source"}},"new_id":"source-pr34","reason":"Distinct recurrence incorrectly reused the earlier label"}
+```
+
+`source` must match one export source exactly, including its resolved absolute
+path. `delivery` must equal that receipt's original declaration in full. Only
+the local label changes. The original finding, repositories, PR, head, approval
+and merge evidence remain untouched. A correction requires a chronological
+earlier declaration with the same label/role/repository identities and a
+different bound PR. New labels must be unused within that finding's history;
+duplicate amendments and cross-repository corrections reject. This does not
+create missing review evidence or authorize release.
+
+After independent review of the correction and its original evidence, use:
+
+```sh
+uv run ABS_PLUGIN/scripts/review-delivery.py export --correction ABS_CORRECTION.json ABS_RUN_1/receipt.json ABS_RUN_2/receipt.json > ABS_PRIVATE/handoff.json
+uv run ABS_PLUGIN/scripts/review-delivery.py validate ABS_PRIVATE/handoff.json
+```
+
+Repeat `--correction` only for separate declarations. Corrected exports add
+`corrections`, a list of exact correction paths and SHA-256 hashes. Validation
+checks those hashes and regenerates the handoff from the original receipts and
+amendments. Retain all originals and correction artifacts. Consumers must retain
+the old delivery and its outstanding targets separately from the newly named
+recurrence; this correction never transfers installed or activation success.
+Exports without corrections retain their existing shape and behavior.
 
 Export `kind = "review-delivery"`, `schema_version = 1` contains `sources`
 (receipt path/hash/run), `findings` (origin identity, canonical ID, state/reason),

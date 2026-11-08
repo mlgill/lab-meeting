@@ -46,7 +46,7 @@ def artifact(root, atom):
     return atom
 
 
-def export(paths):
+def export(paths, correction_paths=()):
     """Union required deliveries across chronological receipts; latest evidence wins.
 
     An interrupted update supersedes old success conservatively. Omission never
@@ -66,6 +66,39 @@ def export(paths):
         receipts.append((value, path.parent, version))
     require([r['started_at'] for r, _, _ in receipts] == sorted(r['started_at'] for r, _, _ in receipts),
             'receipts must be chronological')
+    # Corrections are explicit, hash-bound naming amendments, never replacement
+    # receipts or permission to alter a PR identity or its approval evidence.
+    corrections, renames = [], {}
+    declared_keys = {(identity(item['origin_identity']), item['finding'], item['id'])
+                     for receipt, _, version in receipts if version == 1 for item in receipt['delivery_requirements']}
+    for raw in correction_paths:
+        path = Path(raw).resolve(strict=True)
+        correction = json.loads(path.read_text())
+        require(type(correction) is dict and set(correction) == {'schema_version', 'kind', 'source', 'delivery', 'new_id', 'reason'}
+                and type(correction['schema_version']) is int and correction['schema_version'] == 1
+                and correction['kind'] == 'delivery-label-correction', 'invalid delivery label correction')
+        require(type(correction['reason']) is str and correction['reason'].strip()
+                and type(correction['new_id']) is str and correction['new_id'].strip(), 'correction requires new label and reason')
+        matches = [index for index, source in enumerate(sources) if source == correction['source']]
+        require(len(matches) == 1, 'correction source receipt/hash mismatch')
+        index = matches[0]
+        receipt, _, version = receipts[index]
+        item = correction['delivery']
+        require(version == 1 and item in receipt['delivery_requirements'], 'correction declaration differs from source receipt')
+        key = (identity(item['origin_identity']), item['finding'], item['id'])
+        earlier = [prior for old, _, contract in receipts[:index] if contract == 1 for prior in old['delivery_requirements']
+                   if (identity(prior['origin_identity']), prior['finding'], prior['id']) == key]
+        require(earlier and all(all(prior[field] == item[field] for field in ('role', 'origin_identity', 'repository_identity'))
+                               for prior in earlier)
+                and type(item['number']) is int and any(type(prior['number']) is int and prior['number'] != item['number'] for prior in earlier),
+                'correction requires an earlier same-repository delivery label collision')
+        new_key = (key[0], key[1], correction['new_id'])
+        require(new_key not in declared_keys, 'correction label already declared')
+        rename_key = (receipt['run_id'], key)
+        require(rename_key not in renames, 'duplicate correction for source declaration')
+        declared_keys.add(new_key)
+        renames[rename_key] = correction['new_id']
+        corrections.append({'path': str(path), 'sha256': sha(path)})
     requirements, observations, findings, legacy, existing, dispositions = {}, {}, {}, [], {}, {}
     for receipt, root, version in receipts:
         repositories = receipt['repositories']
@@ -123,6 +156,9 @@ def export(paths):
                     and (item['number'] is None or type(item['number']) is int and item['number'] > 0), 'invalid required delivery')
             finding = origin + ':' + item['finding']
             require(finding in findings, 'required delivery lacks canonical finding provenance')
+            rename_key = (receipt['run_id'], (origin, item['finding'], item['id']))
+            if rename_key in renames:
+                item = {**item, 'id': renames[rename_key]}
             key = finding + ':' + item['id']
             if key in requirements:
                 prior = requirements[key]
@@ -193,9 +229,12 @@ def export(paths):
             finding['reason'] = 'complete required delivery set was not declared; review-and-repair must declare primary/companions'
         if not required and finding['id'] in dispositions:
             finding.update(state='not-actionable', reason=dispositions[finding['id']]['reason'], disposition_evidence=dispositions[finding['id']])
-    return {'schema_version': 1, 'completion_contract_version': 1, 'kind': 'review-delivery', 'sources': sources,
+    result = {'schema_version': 1, 'completion_contract_version': 1, 'kind': 'review-delivery', 'sources': sources,
             'findings': sorted(findings.values(), key=lambda x: x['id']),
             'deliveries': sorted(deliveries, key=lambda x: x['id']), 'unverified_legacy': legacy}
+    if corrections:
+        result['corrections'] = corrections
+    return result
 
 
 def validate(value):
@@ -204,18 +243,26 @@ def validate(value):
             'legacy or unsupported export has unknown completion; regenerate from retained receipts')
     for source in value['sources']:
         require(sha(Path(source['path'])) == source['sha256'], 'source receipt hash mismatch')
-    require(export([source['path'] for source in value['sources']]) == value, 'delivery export differs from source receipts')
+    corrections = value['corrections'] if 'corrections' in value else []
+    require(type(corrections) is list, 'invalid correction references')
+    for correction in corrections:
+        require(type(correction) is dict and set(correction) == {'path', 'sha256'}
+                and sha(Path(correction['path'])) == correction['sha256'], 'correction hash/path mismatch')
+    require(export([source['path'] for source in value['sources']], [item['path'] for item in corrections]) == value,
+            'delivery export differs from source receipts')
     return value
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('export').add_argument('receipts', nargs='*')
+    exporter = sub.add_parser('export')
+    exporter.add_argument('receipts', nargs='*')
+    exporter.add_argument('--correction', action='append', default=[], help='explicit hash-bound delivery label correction JSON')
     sub.add_parser('validate').add_argument('export')
     args = parser.parse_args()
     try:
-        value = export(args.receipts) if args.command == 'export' else validate(json.loads(Path(args.export).read_text()))
+        value = export(args.receipts, args.correction) if args.command == 'export' else validate(json.loads(Path(args.export).read_text()))
         print(json.dumps(value, indent=2, sort_keys=True))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as error:
