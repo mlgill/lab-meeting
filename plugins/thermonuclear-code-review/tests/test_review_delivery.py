@@ -71,11 +71,83 @@ class DeliveryTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
+    def test_explicit_correction_preserves_both_prs_and_revalidates_provenance(self):
+        first, _ = fixture(self.root, 'one', companion=True)
+        second, raw = fixture(self.root, 'two', companion=True)
+        raw['delivery_requirements'][0]['number'] = 3
+        raw['records']['source']['prs'][0].update(number=3, url='https://github.com/example/source/pull/3')
+        second.write_text(json.dumps(raw))
+        with self.assertRaisesRegex(ValueError, 'identity changed'):
+            DELIVERY.export([first, second])
+        correction = {'schema_version': 1, 'kind': 'delivery-label-correction',
+                      'source': {'path': str(second.resolve()), 'sha256': DELIVERY.sha(second), 'run_id': 'two'},
+                      'delivery': raw['delivery_requirements'][0], 'new_id': 'source-pr3', 'reason': 'distinct recurrence'}
+        path = self.root / 'correction.json'
+        path.write_text(json.dumps(correction))
+        result = DELIVERY.export([first, second], [path])
+        self.assertEqual({item['number'] for item in result['deliveries'] if item['role'] == 'primary'}, {1, 3})
+        self.assertEqual(DELIVERY.validate(result), result)
+        cli = subprocess.run([sys.executable, str(ROOT / 'scripts/review-delivery.py'), 'export',
+                              '--correction', str(path), str(first), str(second)], capture_output=True, text=True)
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        self.assertEqual(json.loads(cli.stdout), result)
+        for mutation, error in (({'new_id': 'catalog'}, 'already declared'),
+                                ({'source': {**correction['source'], 'sha256': 'f' * 64}}, 'source receipt/hash'),
+                                ({'source': {**correction['source'], 'run_id': 'one'}}, 'source receipt/hash'),
+                                ({'delivery': {**correction['delivery'], 'repository_identity': TARGET}}, 'declaration differs')):
+            path.write_text(json.dumps({**correction, **mutation}))
+            with self.assertRaisesRegex(ValueError, error):
+                DELIVERY.export([first, second], [path])
+            with self.assertRaisesRegex(ValueError, 'correction hash/path'):
+                DELIVERY.validate(result)
+        path.write_text(json.dumps(correction))
+        with self.assertRaisesRegex(ValueError, 'source receipt/hash'):
+            DELIVERY.export([first], [path])
+        with self.assertRaisesRegex(ValueError, 'duplicate|already declared'):
+            DELIVERY.export([first, second], [path, path])
+        self.assertEqual(json.loads(second.read_text()), raw)
+        for malformed in ({**correction, 'unexpected': True}, {**correction, 'schema_version': True},
+                          {key: value for key, value in correction.items() if key != 'reason'}):
+            path.write_text(json.dumps(malformed))
+            with self.assertRaisesRegex(ValueError, 'invalid delivery label correction'):
+                DELIVERY.export([first, second], [path])
+        # A genuinely different earlier target cannot be renamed into a recurrence.
+        earlier = json.loads(first.read_text())
+        earlier['delivery_requirements'][0]['repository_identity'] = TARGET
+        first.write_text(json.dumps(earlier))
+        path.write_text(json.dumps(correction))
+        with self.assertRaisesRegex(ValueError, 'same-repository delivery label collision'):
+            DELIVERY.export([first, second], [path])
+
+    def test_resident_rejects_recurrent_label_before_save_and_finish(self):
+        case = CYCLE_TESTS.CycleTests('runTest')
+        case.setUp()
+        case.provider.identities = {'a': ORIGIN, 'b': TARGET}
+        self.addCleanup(case.doCleanups)
+        cycle = case.start()
+        for rid, repo in cycle.receipt['repositories'].items():
+            repo['repository_identity'] = ORIGIN if rid == 'a' else TARGET
+        case.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve recurrence', 'scope': 'source'}],
+                             'id': 'finding', 'repository': 'a', 'summary': 'recurrence'}])
+        item = {'id': 'source', 'finding': 'finding', 'repository': 'a', 'role': 'primary',
+                'number': 3, 'owner': 'review-and-repair', 'reason': 'new recurrence'}
+        old, _ = fixture(cycle.state / 'runs', 'old', companion=True)
+        for number in (3, None):
+            with self.assertRaisesRegex(CYCLE_TESTS.CYCLE.CycleError, 'historical delivery label'):
+                cycle.declare_deliveries({'deliveries': [{**item, 'number': number}]})
+        self.assertEqual(cycle.receipt['delivery_requirements'], [])
+        cycle.declare_deliveries({'deliveries': [{**item, 'id': 'source-pr3'}]})
+        self.assertEqual(cycle.receipt['delivery_requirements'][0]['number'], 3)
+        cycle.receipt['delivery_requirements'][0]['id'] = 'source'
+        with self.assertRaisesRegex(CYCLE_TESTS.CYCLE.CycleError, 'historical delivery label'):
+            cycle.finish()
+
     def test_empty_export_cli_has_no_claims_and_cannot_forge_delivery(self):
         result = subprocess.run([sys.executable, str(ROOT / 'scripts/review-delivery.py'), 'export'],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         empty = json.loads(result.stdout)
+        self.assertNotIn('corrections', empty)
         self.assertEqual(DELIVERY.validate(empty), DELIVERY.export([]))
         self.assertTrue(all(empty[key] == [] for key in ('sources', 'findings', 'deliveries', 'unverified_legacy')))
         first, _ = fixture(self.root)

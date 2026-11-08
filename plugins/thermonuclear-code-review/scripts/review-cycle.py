@@ -605,6 +605,25 @@ class Cycle:
     def required_reports(self, repo):
         return ['investigator'] if self.mode == 'intake' else repo['configuration']['values']['personas']
 
+    def verify_historical_delivery_labels(self, entries):
+        """Settled ledger entries still reserve their immutable delivery labels."""
+        current = {delivery_key(item): item for item in entries}
+        if not current:
+            return
+        for path in sorted((self.state / 'runs').glob('*/receipt.json')):
+            if path.parent == self.run_dir:
+                continue
+            prior = json.loads(path.read_text())
+            if prior['status'] not in {'completed', 'completed-with-deferrals'}:
+                continue
+            for item in prior['delivery_requirements'] if prior.get('delivery_contract_version') == 1 else []:
+                key = delivery_key(item)
+                if key in current:
+                    value = current[key]
+                    require(all(item[field] == value[field] for field in ('role', 'origin_identity', 'repository_identity'))
+                            and (item['number'] is None or item['number'] == value['number']),
+                            'historical delivery label already bound; use a fresh local delivery id for recurrence')
+
     def declare_deliveries(self, request):
         require(self.receipt['repair']['owner'] and self.receipt['selection_frozen']
                 and 'reconciliation' not in self.receipt, 'delivery declaration requires active selected repair ownership')
@@ -630,6 +649,7 @@ class Cycle:
                 require(all(prior[key] == value[key] for key in ('finding', 'role', 'origin_identity', 'repository_identity'))
                         and (prior['number'] is None or prior['number'] == value['number']), 'required delivery identity cannot be rebound')
             declared[key] = value
+        self.verify_historical_delivery_labels(declared.values())
         self.receipt['delivery_requirements'] = list(declared.values())
         self.save()
         return {'status': 'declared', 'count': len(declared)}
@@ -936,6 +956,7 @@ class Cycle:
 
     def finish(self):
         require(self.receipt['selection_frozen'], 'issue selection must be explicit, including an empty selection')
+        self.verify_historical_delivery_labels(self.receipt['delivery_requirements'])
         selected = {rid for rid, repo in self.receipt['repositories'].items() if repo['selected']}
         require(set(self.receipt['records']) == selected, 'every selected repository requires a result')
         self.completion_verify(provider=False)

@@ -57,6 +57,11 @@ The graph supports caller, impact and near-duplicate investigation; indexing wri
 
 The [versioned delivery contract](plugins/thermonuclear-code-review/references/delivery-contract.md) exports hash-bound resident evidence and required companion relationships for downstream release consumers. Source merge, installed verification and active-runtime verification remain separate.
 
+Version 0.11.3 rejects reuse of finalized delivery labels for a different PR before
+recording and finish. An explicit hash-bound label correction can recover an
+already finalized recurrence collision while preserving both original receipts,
+PR identities, approval evidence and separate downstream obligations.
+
 Version 0.11.1 adds a shared [bounded closure contract](plugins/thermonuclear-code-review/references/issue-closure.md):
 verified repairs receive a finite provider disposition after required delivery,
 while ordinary future monitoring remains nonblocking. Concrete unfinished work
