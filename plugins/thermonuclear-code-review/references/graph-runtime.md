@@ -8,6 +8,25 @@ The native runtime adds `cbm-daemon-<uid>/cbm-<16-hex-key>.sock`. The launcher c
 
 This relocates only runtime rendezvous/coordination, including held cohort markers. It does not move the graph database, change cache environment variables, install global settings or add launchd/cron jobs. Use the same launcher for scheduled and interactive clients. Separate runtime namespaces must not share an active graph cache.
 
+## Preflight
+
+`python3 scripts/code-graph.py launcher-preflight` applies the runtime policy above, sends one `cli list_projects` request through the pinned client and prints one JSON line: `{"state": "available"}` (exit 0) or `{"state": "unavailable", "error": "..."}` (exit 3). It reads the runtime directory and queries locks without taking any; it writes nothing itself. The argument is recognized only when it is the sole argument; everything else is forwarded to the client unchanged.
+
+Before any client starts, the launcher also requires the runtime parent and an existing `cbm-daemon-<uid>` directory to be writable by the calling process. A sandbox can deny writes to a directory whose mode permits them; the client then cannot create its locks or sockets. The launcher reports that directory and exits instead of starting a client that cannot work.
+
+## Leftover records from a dead daemon
+
+After a clean exit the cohort directory normally still holds socket records (`cbm-<key>.sock`, `.anc`, `.sock.identity`, `.sock.pending`) and the next client recovers them. When a daemon dies and leaves a record the client cannot verify, every client refuses to start with `a pre-coordination or unverified CBM generation is active` although no daemon is running. The preflight reports this as `condition: "leftover-runtime-records"` when all three hold: the client printed that refusal, no process holds an fcntl lock on any `cbm-<key>.lifetime.lock`, and socket records are present. A refusal while a lifetime lock is held is a live generation; follow the client's own message.
+
+Remediation is a maintenance action that needs explicit authorization from the machine's owner; neither the launcher nor a review performs it:
+
+1. Confirm that no CBM client, frontend or daemon process is running for this user, including sessions of other hosts that share the daemon, and that the preflight still reports the condition.
+2. Move the `cbm-daemon-<uid>` directory aside under a dated name within the same runtime parent. Do not delete it and do not edit individual records.
+3. Start a client through the launcher; it creates a new cohort directory. Run the preflight again and confirm `available`.
+4. Remove the dated copy only after the new runtime has been verified.
+
+The rule against deleting, recreating or changing held markers is unchanged: a directory with a live lock holder is not leftover state.
+
 ## Why the persistent parent matters
 
 macOS temporary-directory cleanup can remove old coordination marker paths while a daemon still holds their inodes. A recreated path then refers to a different inode, and new clients correctly refuse to join the unverified cohort. Moving the supported runtime parent outside the system temporary tree prevents that specific cleanup mechanism; it does not disable the refusal or repair a live split cohort.

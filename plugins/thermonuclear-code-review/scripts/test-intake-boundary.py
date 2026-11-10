@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import platform
 import subprocess
+import sys
 import tempfile
 from unittest.mock import patch
 
@@ -95,7 +96,10 @@ reasoning_effort = "medium"
                     ref = argv[-1].split(':', 1)[1]
                     return real_command(['git', '-C', str(repo), 'update-ref', ref, head])
                 return real_command(argv)
-            with patch.object(cycle_module, 'command', side_effect=transport):
+            # The resident's graph probe would reach the real per-user graph runtime; substitute its report.
+            probe = [sys.executable, '-c', 'print(\'{"state": "available"}\')']
+            with patch.object(cycle_module, 'command', side_effect=transport), \
+                    patch.object(cycle_module, 'graph_probe_argv', create=True, side_effect=lambda root: probe):
                 cycle = cycle_module.Cycle(config, job, 'intake', repository=alias)
                 try:
                     summary = cycle.summary()

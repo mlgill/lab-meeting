@@ -338,6 +338,11 @@ def command(argv):
     return result.stdout.strip()
 
 
+def graph_probe_argv(plugin_root):
+    """The launcher's own preflight: one real client request through the pinned package and runtime."""
+    return [sys.executable, str(Path(plugin_root) / 'scripts/code-graph.py'), 'launcher-preflight']
+
+
 def load_resolver(root):
     spec = importlib.util.spec_from_file_location('review_run', root / 'scripts/review-run.py')
     module = importlib.util.module_from_spec(spec)
@@ -474,8 +479,9 @@ class Cycle:
         except ValueError as error:
             raise CycleError(str(error)) from error
 
-    def __init__(self, config, job, mode, *, plugin_root=None, resolver=None, provider=None, repository=None):
+    def __init__(self, config, job, mode, *, plugin_root=None, resolver=None, provider=None, repository=None, graph_probe=None):
         self.closed = False
+        self.graph_process = None
         self.started = False
         self.lock = None
         self.repair_locks = []
@@ -542,10 +548,13 @@ class Cycle:
             with bookkeeping(self.state):
                 self.ledger = import_legacy(self.ledger_path, self.legacy_ledger_path)
             require(self.ledger['schema_version'] == 1, 'unsupported ledger schema')
-            for baseline in self.ledger['repositories'].values():
+            baseline_plugins = {}
+            for rid, baseline in self.ledger['repositories'].items():
                 previous_receipt = self.state / 'runs' / baseline['last_run'] / 'receipt.json'
                 try:
-                    valid = json.loads(previous_receipt.read_text())['status'] in {'completed', 'completed-with-deferrals'}
+                    completed = json.loads(previous_receipt.read_text())
+                    valid = completed['status'] in {'completed', 'completed-with-deferrals'}
+                    baseline_plugins[rid] = completed['pin']['plugin_sha256']
                 except (OSError, ValueError, KeyError):
                     valid = False
                 if not valid:
@@ -595,6 +604,7 @@ class Cycle:
                                    'plugin_files': hashes, 'plugin_sha256': digest(hashes),
                                    'skills': [str(path) for path in sorted((pinned / 'skills').glob('*/SKILL.md'))]}
             self.provider = provider if provider is not None else Provider()
+            self.start_graph_probe(graph_probe if graph_probe is not None else graph_probe_argv(pinned))
             for repo in self.active_repositories:
                 rid = repo['id']
                 previous = self.ledger['repositories'].get(rid)
@@ -612,7 +622,12 @@ class Cycle:
                     state['fingerprint'] = self.fingerprint(repo, prepared)
                     state['preparation'] = 'ready'
                     if mode != 'intake' and self.values['selection'] == 'changed-or-pending' and previous is not None:
-                        state['selected'] = (previous['fingerprint'] != state['fingerprint'] or bool(previous['pending']) or previous['retry_required'] or rid in interrupted_repositories)
+                        # Baselines written before fingerprints excluded the plugin revision still match
+                        # when everything else is unchanged; the revision is the one their own run pinned.
+                        known = {state['fingerprint']}
+                        if rid in baseline_plugins:
+                            known.add(self.fingerprint(repo, prepared, legacy_plugin=baseline_plugins[rid]))
+                        state['selected'] = (previous['fingerprint'] not in known or bool(previous['pending']) or previous['retry_required'] or rid in interrupted_repositories)
                     state['selection_reason'] = 'review-required' if state['selected'] else 'unchanged-without-pending-work'
                     if state['selected']:
                         self.provider.create_worktree(repo, prepared)
@@ -661,7 +676,7 @@ class Cycle:
         intents.clear()
 
     @classmethod
-    def resume(cls, config, job, run_id, *, take_over=False, plugin_root=None, resolver=None, provider=None):
+    def resume(cls, config, job, run_id, *, take_over=False, plugin_root=None, resolver=None, provider=None, graph_probe=None):
         """Continue an interrupted run in this process from its receipt.
 
         A run whose resident process is alive is refused with Busy unless
@@ -671,6 +686,7 @@ class Cycle:
         """
         self = cls.__new__(cls)
         self.closed = True
+        self.graph_process = None
         self.started = True
         self.lock = None
         self.repair_locks = []
@@ -720,6 +736,8 @@ class Cycle:
                 receipt.pop(key, None)
             receipt.update(takeover='unavailable', takeover_error='resident opened no control channel')
             self.settle_ledger_intent()
+            # The previous resident's probe is gone with it; this process observes the graph itself.
+            self.start_graph_probe(graph_probe if graph_probe is not None else graph_probe_argv(receipt['pin']['plugin_root']))
             self.closed = False
             self.save()
         except BaseException:
@@ -733,13 +751,62 @@ class Cycle:
             resuming.close()
         return self
 
-    def fingerprint(self, repo, prepared):
+    def fingerprint(self, repo, prepared, legacy_plugin=None):
+        """What makes a repository worth reviewing again. The plugin revision is receipt metadata, not part of it."""
         identities = [{key: pr[key] for key in ('number', 'head', 'head_ref', 'head_repository', 'base', 'base_ref', 'base_repository', 'draft')}
                       for pr in prepared['open_prs']]
-        return digest({'repository': repo['values'], 'model_assignments': repo['model_assignments'], 'policy': self.values,
-                       'review_mode': 'intake' if self.mode == 'intake' else 'review',
-                       'head': prepared['head'], 'open_prs': identities, 'open_issues': prepared['open_issues'],
-                       'plugin': self.receipt['pin']['plugin_sha256']})
+        value = {'repository': repo['values'], 'model_assignments': repo['model_assignments'], 'policy': self.values,
+                 'review_mode': 'intake' if self.mode == 'intake' else 'review',
+                 'head': prepared['head'], 'open_prs': identities, 'open_issues': prepared['open_issues']}
+        if legacy_plugin is not None:
+            value['plugin'] = legacy_plugin
+        return digest(value)
+
+    def start_graph_probe(self, argv):
+        """Start the launcher probe without waiting for it: a client that blocks must not block the run."""
+        self.receipt['graph'] = {'state': 'checking'}
+        try:
+            with open(self.run_dir / 'graph-probe.out', 'wb') as output, open(self.run_dir / 'graph-probe.err', 'wb') as errors:
+                self.graph_process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=errors)
+        except OSError as error:
+            self.receipt['graph'] = {'state': 'unavailable', 'error': f'graph probe could not start: {error}'}
+
+    def graph_state(self, ended=False):
+        """The probe's report once its process has exited; `checking` while it runs.
+
+        At the end of the run a probe that still has not exited is stopped and
+        reported unavailable. No deadline is applied in between.
+        """
+        state = self.receipt['graph']
+        if state['state'] != 'checking':
+            return state
+        code = self.graph_process.poll()
+        if code is None:
+            if not ended:
+                return state
+            self.graph_process.kill()
+            self.graph_process.wait()
+            state = {'state': 'unavailable', 'error': 'graph probe had not exited when the run ended'}
+        else:
+            try:
+                state = json.loads((self.run_dir / 'graph-probe.out').read_text())
+                require(type(state) is dict and (state.get('state') == 'available'
+                        or state.get('state') == 'unavailable' and type(state.get('error')) is str and bool(state['error'].strip())),
+                        'report is not a graph state')
+            except (OSError, ValueError) as error:
+                detail = (self.run_dir / 'graph-probe.err').read_text(errors='replace').strip()[-2000:]
+                state = {'state': 'unavailable', 'error': f'graph probe exited {code} without a usable report ({error}): {detail}'}
+        self.receipt['graph'] = state
+        return state
+
+    def degraded(self):
+        """Reasons this run reviewed with less than its configured evidence; empty when none."""
+        reasons = [f"{rid}: graph unavailable: {record['graph']['error']}"
+                   for rid, record in self.receipt['records'].items() if record['graph']['state'] == 'unavailable']
+        current = self.graph_state()
+        if current['state'] == 'unavailable':
+            reasons.append('graph unavailable: ' + current['error'])
+        return reasons
 
     def save(self):
         for rid, repo in self.receipt['repositories'].items():
@@ -766,6 +833,7 @@ class Cycle:
         for rid, repo in self.receipt['repositories'].items():
             item = {key: repo[key] for key in ('id', 'head', 'worktree', 'preparation', 'selected', 'selection_reason', 'reason', 'pr_context_path', 'issue_context_path', 'prior_pending', 'prior_awaiting_prs', 'incomplete_prior_cycle') if key in repo}
             item['required_reports'] = self.required_reports(repo)
+            item['graph'] = self.receipt['records'][rid]['graph'] if rid in self.receipt['records'] else self.graph_state()
             item['configuration'] = repo['configuration']['values']
             item['model_assignments'] = repo['configuration']['model_assignments']
             if rid in self.receipt['records']:
@@ -785,6 +853,7 @@ class Cycle:
             repositories.append(item)
         return {'status': 'active' if not self.closed else self.receipt['status'], 'run_id': self.run_id, 'mode': self.mode,
                 **progress(self.receipt),
+                'graph': self.graph_state(), 'degraded': bool(self.degraded()), 'degraded_reasons': self.degraded(),
                 'repair_allowed': self.mode != 'intake' and self.values['delivery'] in {'pr', 'merge'} and self.values['max_issues'] > 0,
                 'run_directory': str(self.run_dir), 'receipt_path': str(self.run_dir / 'receipt.json'),
                 'pinned_skill_paths': self.receipt['pin']['skills'], 'settings': self.values,
@@ -1328,7 +1397,10 @@ class Cycle:
                     entry['final_review'] = {**review, 'report': self.artifact(review['report'])}
                 verified_prs.append(entry)
         require(delivered == {item['id'] for item in outcomes if item['status'] in {'pr-open', 'merged'}}, 'missing PR verification for delivered issue')
-        record = {'status': status, 'recorded_at': now(), 'issues': outcomes, 'prs': verified_prs,
+        graph = self.graph_state()
+        if graph['state'] == 'checking':
+            graph = {'state': 'unavailable', 'error': 'graph probe had not exited when this repository was recorded'}
+        record = {'status': status, 'recorded_at': now(), 'graph': graph, 'issues': outcomes, 'prs': verified_prs,
                   'selection_counts': self.selection_counts(issues), 'filed_issue_count': len(filed),
                   'reports': report_hashes, 'issue_backlog': backlog, 'issue_snapshot': source_issues, 'filed_issues': filed, 'pending': retained, 'pending_resolutions': resolutions, 'deferred_findings': deferred_findings}
         if check_results is not None:
@@ -1529,6 +1601,9 @@ class Cycle:
             return
         try:
             self.release_repair()
+            if self.receipt is not None and 'graph' in self.receipt:
+                self.graph_state(ended=True)
+                self.receipt['degraded_reasons'] = self.degraded()
             if self.receipt is not None:
                 self.receipt.update(status=status, ended_at=now(), end_reason=reason)
                 self.save()

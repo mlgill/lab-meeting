@@ -166,6 +166,8 @@ class CycleTests(unittest.TestCase):
                              'remote': f'https://github.com/owner/{rid}.git', 'personas': [PERSONA]}}
                              for rid in ('a', 'b')]}
         self.provider = FakeProvider()
+        # Never the real launcher: it would reach the per-user graph runtime.
+        self.graph_probe = [sys.executable, '-c', 'print(\'{"state": "available"}\')']
         self.cycles = []
         self.addCleanup(self.close_cycles)
 
@@ -175,7 +177,8 @@ class CycleTests(unittest.TestCase):
 
     def start(self, mode='manual', repository=None):
         cycle = CYCLE.Cycle(self.config, 'weekly', mode, plugin_root=self.plugin,
-                            resolver=lambda path, job: copy.deepcopy(self.resolved), provider=self.provider, repository=repository)
+                            resolver=lambda path, job: copy.deepcopy(self.resolved), provider=self.provider, repository=repository,
+                            graph_probe=self.graph_probe)
         self.cycles.append(cycle)
         return cycle
 
@@ -641,9 +644,131 @@ class CycleTests(unittest.TestCase):
         third = self.start()
         self.assertTrue(all(repo['selected'] for repo in third.receipt['repositories'].values()))
         self.complete_clean(third)
+        # A plugin release alone is not a reason to review an unchanged repository again.
         (self.plugin / 'skills' / PERSONA / 'SKILL.md').write_text('New instructions')
         fourth = self.start()
-        self.assertTrue(all(repo['selected'] for repo in fourth.receipt['repositories'].values()))
+        self.assertFalse(any(repo['selected'] for repo in fourth.receipt['repositories'].values()))
+        self.assertNotEqual(fourth.receipt['pin']['plugin_sha256'], third.receipt['pin']['plugin_sha256'])
+        self.complete_clean(fourth)
+        self.resolved['values']['max_issues'] = 4
+        fifth = self.start()
+        self.assertTrue(all(repo['selected'] for repo in fifth.receipt['repositories'].values()))
+
+    def test_ledger_fingerprint_from_before_plugin_exclusion_does_not_reselect_on_upgrade(self):
+        first = self.start()
+        self.complete_clean(first)
+        # Rewrite the baseline as the previous release computed it: with its own pinned plugin revision.
+        ledger = json.loads(first.ledger_path.read_text())
+        for rid, repo in first.receipt['repositories'].items():
+            legacy = first.fingerprint(repo['configuration'], repo, legacy_plugin=first.receipt['pin']['plugin_sha256'])
+            self.assertNotEqual(legacy, ledger['repositories'][rid]['fingerprint'])
+            ledger['repositories'][rid]['fingerprint'] = legacy
+        CYCLE.write_json(first.ledger_path, ledger)
+        (self.plugin / 'skills' / PERSONA / 'SKILL.md').write_text('Upgraded instructions')
+        upgraded = self.start()
+        self.assertFalse(any(repo['selected'] for repo in upgraded.receipt['repositories'].values()))
+        self.complete_clean(upgraded)
+        # Untouched entries keep matching on later runs; a real change still selects.
+        self.assertFalse(any(repo['selected'] for repo in self.start().receipt['repositories'].values()))
+        self.provider.add_issue()
+        self.assertTrue(all(repo['selected'] for repo in self.start().receipt['repositories'].values()))
+
+    def test_old_fingerprint_bound_to_another_plugin_revision_or_changed_source_reselects(self):
+        first = self.start()
+        self.complete_clean(first)
+        ledger = json.loads(first.ledger_path.read_text())
+        repo = first.receipt['repositories']['a']
+        ledger['repositories']['a']['fingerprint'] = first.fingerprint(repo['configuration'], repo, legacy_plugin='0' * 64)
+        changed = {**repo, 'head': 'c' * 40}
+        ledger['repositories']['b']['fingerprint'] = first.fingerprint(first.receipt['repositories']['b']['configuration'], changed,
+                                                                      legacy_plugin=first.receipt['pin']['plugin_sha256'])
+        CYCLE.write_json(first.ledger_path, ledger)
+        self.assertTrue(all(repo['selected'] for repo in self.start().receipt['repositories'].values()))
+
+    def probe(self, body):
+        script = self.root / f'probe-{len(list(self.root.glob("probe-*")))}.py'
+        script.write_text(body)
+        self.graph_probe = [sys.executable, str(script)]
+
+    def test_graph_available_is_recorded_per_repository_in_receipt_and_summary(self):
+        cycle = self.start()
+        self.assertEqual(cycle.graph_process.wait(), 0)
+        self.select(cycle)
+        self.record(cycle, 'a')
+        summary = cycle.summary()
+        self.assertEqual((summary['graph'], summary['degraded'], summary['degraded_reasons']), ({'state': 'available'}, False, []))
+        self.assertEqual([item['graph'] for item in summary['repositories']], [{'state': 'available'}] * 2)
+        self.record(cycle, 'b')
+        finished = cycle.finish()
+        self.assertEqual((finished['status'], finished['degraded']), ('completed', False))
+        receipt = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        self.assertEqual((receipt['graph'], receipt['degraded_reasons']), ({'state': 'available'}, []))
+        self.assertEqual({rid: record['graph'] for rid, record in receipt['records'].items()},
+                         {'a': {'state': 'available'}, 'b': {'state': 'available'}})
+
+    def test_graph_unavailable_marks_run_degraded_with_launcher_error_text(self):
+        error = 'no daemon holds a lifetime lock in /fixture/cbm-daemon-1, but it contains runtime records'
+        self.probe(f'import json, sys\nprint(json.dumps({{"state": "unavailable", "condition": "leftover-runtime-records", "error": {error!r}}}))\nsys.exit(3)\n')
+        cycle = self.start()
+        self.assertEqual(cycle.graph_process.wait(), 3)
+        self.select(cycle)
+        self.record(cycle, 'a')
+        summary = cycle.summary()
+        self.assertEqual(summary['graph'], {'state': 'unavailable', 'condition': 'leftover-runtime-records', 'error': error})
+        self.assertTrue(summary['degraded'])
+        self.assertEqual(summary['degraded_reasons'], ['a: graph unavailable: ' + error, 'graph unavailable: ' + error])
+        self.assertEqual([item['graph']['state'] for item in summary['repositories']], ['unavailable'] * 2)
+        self.record(cycle, 'b')
+        finished = cycle.finish()
+        # Degraded is reported beside the outcome; it does not relabel a completed review.
+        self.assertEqual((finished['status'], finished['degraded']), ('completed', True))
+        receipt = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        self.assertEqual(receipt['records']['a']['graph']['error'], error)
+        self.assertEqual(len(receipt['degraded_reasons']), 3)
+
+    def test_graph_probe_that_cannot_start_or_report_is_unavailable_with_its_evidence(self):
+        self.graph_probe = [str(self.root / 'missing-launcher')]
+        cycle = self.start()
+        self.assertEqual(cycle.summary()['graph']['state'], 'unavailable')
+        self.assertIn('could not start', cycle.summary()['graph']['error'])
+        for body, text in (('import sys\nprint("launcher trace on stderr", file=sys.stderr)\nsys.exit(2)\n', 'exited 2 without a usable report'),
+                           ('print(\'{"state": "current"}\')\n', 'not a graph state'),
+                           ('print(\'{"state": "unavailable"}\')\n', 'not a graph state')):
+            self.probe(body)
+            cycle = self.start()
+            cycle.graph_process.wait()
+            state = cycle.summary()['graph']
+            self.assertEqual(state['state'], 'unavailable')
+            self.assertIn(text, state['error'])
+        self.assertIn('launcher trace on stderr', self.cycles[-3].summary()['graph']['error'])
+
+    def test_blocked_graph_probe_never_blocks_the_run_and_is_unavailable_when_needed(self):
+        self.probe('import signal\nsignal.pause()\n')  # A client that neither answers nor fails.
+        cycle = self.start()
+        summary = cycle.summary()
+        self.assertEqual((summary['graph'], summary['degraded']), ({'state': 'checking'}, False))
+        self.select(cycle)
+        self.record(cycle, 'a')
+        self.assertEqual(cycle.receipt['records']['a']['graph'],
+                         {'state': 'unavailable', 'error': 'graph probe had not exited when this repository was recorded'})
+        self.assertTrue(cycle.summary()['degraded'])
+        self.assertIsNone(cycle.graph_process.poll())
+        self.record(cycle, 'b')
+        finished = cycle.finish()
+        self.assertEqual(finished['graph'], {'state': 'unavailable', 'error': 'graph probe had not exited when the run ended'})
+        self.assertEqual(len(finished['degraded_reasons']), 3)
+        self.assertEqual(cycle.graph_process.poll(), -signal.SIGKILL)
+        receipt = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        self.assertEqual((receipt['status'], receipt['graph']['state']), ('completed', 'unavailable'))
+
+    def test_default_graph_probe_is_the_pinned_launcher_preflight(self):
+        self.assertEqual(CYCLE.graph_probe_argv('/pinned/plugin'), [sys.executable, '/pinned/plugin/scripts/code-graph.py', 'launcher-preflight'])
+        (self.plugin / 'scripts/code-graph.py').write_text('import sys\nassert sys.argv[1:] == ["launcher-preflight"]\nprint(\'{"state": "available"}\')\n')
+        self.graph_probe = None
+        cycle = self.start()
+        self.assertEqual(cycle.graph_process.args[1], str(cycle.run_dir / 'plugin/scripts/code-graph.py'))
+        cycle.graph_process.wait()
+        self.assertEqual(cycle.summary()['graph'], {'state': 'available'})
 
     def test_deferred_preparation_retries_without_advancing_baseline(self):
         first = self.start()

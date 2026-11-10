@@ -3,11 +3,22 @@
 # requires-python = ">=3.9"
 # dependencies = []
 # ///
-"""Launch the pinned graph client with one persistent per-user runtime policy."""
+"""Launch the pinned graph client with one persistent per-user runtime policy.
 
+`launcher-preflight` as the only argument runs one real client request and
+prints a single JSON line: {"state": "available"} or {"state": "unavailable",
+"error": ...}, naming leftover runtime records of a dead daemon when that is
+why the client refused. Every other argument list is forwarded unchanged.
+"""
+
+import fcntl
+import json
 import os
 from pathlib import Path
+import re
 import stat
+import struct
+import subprocess
 import sys
 
 
@@ -16,6 +27,19 @@ PACKAGE = "codebase-memory-mcp==0.11.0"
 EXECUTABLE = "codebase-memory-mcp"
 # v0.11.0 ipc.c: <runtime parent>/cbm-daemon-<euid>/cbm-<16hex>.sock.
 SOCKET_SUFFIX = "cbm-0000000000000000.sock"
+PREFLIGHT = "launcher-preflight"
+# v0.11.0 main.c: printed when startup cannot verify the runtime generation.
+REFUSAL = "pre-coordination or unverified CBM"
+# v0.11.0 ipc.c endpoint names: socket rendezvous records, and the fcntl lock a daemon holds while it lives.
+RECORD = re.compile(r"cbm-[0-9a-f]{16}\.(sock|anc|sock\.identity|sock\.pending)")
+LIFETIME = re.compile(r"cbm-[0-9a-f]{16}\.lifetime\.lock")
+# struct flock field order differs by platform; both use 64-bit offsets.
+FLOCK = {"darwin": ("qqihh", 3), "linux": ("hhqqi", 0)}
+REMEDIATION = (
+    "Follow 'Leftover records from a dead daemon' in references/graph-runtime.md: confirm that no CBM "
+    "client or daemon process is running, obtain explicit maintenance authorization, then move the "
+    "directory aside under a dated name. The launcher never deletes, moves or recreates runtime files."
+)
 
 
 def owned_directory(path: Path, *, private: bool, create: bool) -> None:
@@ -56,11 +80,75 @@ def runtime_parent(environment: dict, platform: str) -> Path:
     cohort = parent / f"cbm-daemon-{os.geteuid()}"
     if cohort.exists() or cohort.is_symlink():
         owned_directory(cohort, private=True, create=False)
+    # The client must create locks and sockets here. A sandbox can deny that to a
+    # directory whose mode allows it; say so before starting a client that cannot work.
+    for directory in (parent, cohort):
+        if directory.exists() and not os.access(directory, os.W_OK | os.X_OK):
+            raise ValueError(f"{directory} is not writable by this process (for example inside a sandbox); "
+                             "the graph client cannot start or join its daemon here. Run it where that directory is writable")
     return parent
+
+
+def lock_holder(path: Path, platform: str):
+    """PID holding an fcntl lock on path, or None. A query only: no lock is taken and nothing is written."""
+    layout, type_index = FLOCK[platform]
+    fields = [0, 0, 0, 0, 0]
+    fields[type_index] = fcntl.F_WRLCK
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        answer = struct.unpack(layout, fcntl.fcntl(fd, fcntl.F_GETLK, struct.pack(layout, *fields)))
+    finally:
+        os.close(fd)
+    if answer[type_index] == fcntl.F_UNLCK:
+        return None
+    return answer[2] if platform == "darwin" else answer[4]
+
+
+def leftover_records(parent: Path, platform: str):
+    """Socket records in the cohort directory when no daemon lifetime lock is held; otherwise none.
+
+    Records without a daemon are the normal resting state after a clean exit and
+    the client usually recovers them itself, so this is evidence for a refusal
+    that already happened, never a reason to refuse a start.
+    """
+    cohort = parent / f"cbm-daemon-{os.geteuid()}"
+    if not cohort.is_dir():
+        return cohort, []
+    names = sorted(os.listdir(cohort))
+    if any(lock_holder(cohort / name, platform) is not None for name in names if LIFETIME.fullmatch(name)):
+        return cohort, []
+    return cohort, [name for name in names if RECORD.fullmatch(name)]
+
+
+def preflight(environment: dict, platform: str) -> dict:
+    """One real client request through the same pin and runtime as every other launch."""
+    parent = runtime_parent(environment, platform)
+    environment["CBM_RUNTIME_DIR"] = str(parent)
+    result = subprocess.run(["uvx", "--from", PACKAGE, EXECUTABLE, "cli", "list_projects"], env=environment,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if result.returncode == 0:
+        return {"state": "available"}
+    error = (result.stderr.strip() or result.stdout.strip() or f"graph client exited {result.returncode}")
+    report = {"state": "unavailable", "error": error}
+    if REFUSAL in error:
+        cohort, records = leftover_records(parent, platform)
+        if records:
+            report["condition"] = "leftover-runtime-records"
+            report["error"] = (f"no daemon holds a lifetime lock in {cohort}, but it contains runtime records "
+                               f"({', '.join(records)}) that the client cannot verify, so every client refuses to start. "
+                               f"{REMEDIATION} Client message: {error}")
+    return report
 
 
 def main() -> None:
     environment = dict(os.environ)
+    if sys.argv[1:] == [PREFLIGHT]:
+        try:
+            report = preflight(environment, sys.platform)
+        except (OSError, ValueError) as error:
+            report = {"state": "unavailable", "error": str(error)}
+        print(json.dumps(report, sort_keys=True))
+        raise SystemExit(0 if report["state"] == "available" else 3)
     parent = runtime_parent(environment, sys.platform)
     environment["CBM_RUNTIME_DIR"] = str(parent)
     # exec preserves process identity, stdio, exit status and normal signal delivery.

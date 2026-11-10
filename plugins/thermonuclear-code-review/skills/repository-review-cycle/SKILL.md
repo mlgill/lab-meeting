@@ -77,7 +77,7 @@ Merging never authorizes deployment, live configuration changes or service work.
 
 After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass): inspect the exact refreshed source and open PRs, assess the frozen issue set, update worthwhile partial/improved plans, close only fully redundant work with verified explanation/link, submit reports and dispositions through `reconcile`, and stop without another repair batch. Reports arriving after the snapshot remain future work. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. EOF or interruption is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
 
-Report worthwhile findings, PR links and consequential coverage limits concisely. Keep no-op, deferred, failed, PR-open and verified merged outcomes distinct. A completed manual invocation or a fixture test is not evidence of a completed scheduler-fired run.
+Report worthwhile findings, PR links and consequential coverage limits concisely. Copy each repository's `graph` state from the final `summary`; when `degraded` is true, state that the run was degraded and give the `degraded_reasons` text. Keep no-op, deferred, failed, PR-open and verified merged outcomes distinct. A completed manual invocation or a fixture test is not evidence of a completed scheduler-fired run.
 
 After winning repair ownership, inspect `summary` and the refreshed source/PR/issue
 artifacts again before selecting or implementing. Acquisition refreshes the default

@@ -37,7 +37,7 @@ class ConcurrencyTests(unittest.TestCase):
             self.f.cycles = []
             try:
                 cycle = CYCLE.Cycle(self.f.config, job, 'manual', plugin_root=self.f.plugin,
-                    resolver=lambda path, job: copy.deepcopy(self.f.resolved), provider=self.f.provider)
+                    resolver=lambda path, job: copy.deepcopy(self.f.resolved), provider=self.f.provider, graph_probe=self.f.graph_probe)
                 with os.fdopen(write_fd, 'w') as output, os.fdopen(go_read) as control:
                     action(cycle, output, control)
                 os._exit(0)

@@ -68,6 +68,17 @@ hash-bound outcomes. Recording and finish reject missing or stale check evidence
 the summary distinguishes failed setup, failed tests and evidenced prohibitions.
 Consumer configuration owns command choices and setup authority.
 
+Version 0.12.0 makes interrupted review cycles resumable and records graph
+availability. Each receipt carries the run's phase and next operation; `status`
+reports unfinished runs and `resume` continues one by run id in a new process
+([status and resume](plugins/thermonuclear-code-review/references/review-cycle.md#interrupted-runs-status-and-resume)).
+Every run probes the code graph through the launcher's `launcher-preflight` and
+records the result per repository; an unavailable graph marks the run degraded
+([graph state](plugins/thermonuclear-code-review/references/review-cycle.md#graph-state)).
+The launcher names leftover runtime records of a dead daemon and an unwritable
+runtime directory. The review fingerprint no longer includes the plugin
+revision, so a release alone does not reselect unchanged repositories.
+
 Version 0.11.1 adds a shared [bounded closure contract](plugins/thermonuclear-code-review/references/issue-closure.md):
 verified repairs receive a finite provider disposition after required delivery,
 while ordinary future monitoring remains nonblocking. Concrete unfinished work

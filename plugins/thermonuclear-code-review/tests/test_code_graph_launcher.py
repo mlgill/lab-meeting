@@ -4,6 +4,7 @@
 # ///
 """Exercise the actual launcher subprocess without downloads or a live daemon."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,10 @@ if os.environ["CG_TEST_MODE"] == "wait":
 elif os.environ["CG_TEST_MODE"] == "record":
     print(sys.stdin.read(), end="", flush=True)
     sys.exit(int(os.environ["CG_TEST_EXIT"]))
+elif os.environ["CG_TEST_MODE"] == "refuse":
+    print("codebase-memory-mcp: CBM CLI could not start because a pre-coordination or unverified CBM "
+          "generation is active; close all CBM sessions and commands, then retry", file=sys.stderr)
+    sys.exit(1)
 else:
     raise ValueError("unknown test mode")
 '''
@@ -219,6 +224,102 @@ class LauncherTests(unittest.TestCase):
                 if process.poll() is None:
                     process.terminate()
                     process.wait()
+
+    def preflight(self, command=None):
+        result = self.run_launcher("launcher-preflight", command=command)
+        self.assertEqual(result.stderr, "")
+        report = json.loads(result.stdout)
+        self.assertEqual(result.returncode, 0 if report["state"] == "available" else 3)
+        return report
+
+    def cohort(self, *names):
+        """A runtime as a daemon leaves it: private directories with empty lock and record files."""
+        self.prepare_parent()
+        cohort = self.runtime / f"cbm-daemon-{os.geteuid()}"
+        cohort.mkdir(mode=0o700, parents=True)
+        self.runtime.chmod(0o700)
+        for name in names:
+            (cohort / name).write_bytes(b"retained " + name.encode())
+            (cohort / name).chmod(0o600)
+        return cohort
+
+    def snapshot(self, directory):
+        return {path.name: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns) for path in directory.iterdir()}
+
+    def test_preflight_reports_available_from_one_real_client_request(self):
+        self.assertEqual(self.preflight(), {"state": "available"})
+        # The request used the same pin and runtime as any other launch; stdin is not forwarded.
+        self.env["CG_TEST_EXIT"] = "0"
+        record = json.loads(self.run_launcher("cli", "list_projects").stdout.split("\n", 1)[0])
+        self.assertEqual(record["argv"], ["--from", "codebase-memory-mcp==0.11.0", "codebase-memory-mcp", "cli", "list_projects"])
+        # Only the exact single argument is the launcher's own verb.
+        forwarded = self.run_launcher("launcher-preflight", "extra")
+        self.assertEqual(json.loads(forwarded.stdout.split("\n", 1)[0])["argv"][-2:], ["launcher-preflight", "extra"])
+
+    def test_preflight_reports_client_failure_text_and_missing_uvx(self):
+        self.env["CG_TEST_EXIT"] = "23"
+        report = self.preflight()
+        self.assertEqual(report["state"], "unavailable")
+        self.assertNotIn("condition", report)
+        self.assertIn('"argv"', report["error"])  # No stderr: the client's own output is the error text.
+        empty_bin = self.root / "empty-bin"
+        empty_bin.mkdir()
+        self.env["PATH"] = str(empty_bin)
+        report = self.preflight()
+        self.assertEqual(report["state"], "unavailable")
+        self.assertIn("uvx", report["error"])
+        self.env["HOME"] = str(self.root / "missing")
+        self.assertEqual(self.preflight()["state"], "unavailable")
+
+    def test_preflight_names_leftover_records_of_dead_daemon_without_touching_them(self):
+        key = "c888acc3ae367a1e"
+        cohort = self.cohort(f"cbm-{key}.lifetime.lock", f"cbm-{key}.lock", f"cbm-{key}.sock.identity", f"cbm-{key}.anc",
+                             "cbm-version-cohort-daemon-v1.lock")
+        before = self.snapshot(cohort)
+        self.env["CG_TEST_MODE"] = "refuse"
+        report = self.preflight()
+        self.assertEqual((report["state"], report["condition"]), ("unavailable", "leftover-runtime-records"))
+        for text in (str(cohort), f"cbm-{key}.sock.identity", f"cbm-{key}.anc", "no daemon holds a lifetime lock",
+                     "Leftover records from a dead daemon", "references/graph-runtime.md", "explicit maintenance authorization",
+                     "never deletes, moves or recreates", "pre-coordination or unverified CBM generation is active"):
+            self.assertIn(text, report["error"])
+        self.assertNotIn("cbm-version-cohort", report["error"].split("Follow")[0])
+        self.assertEqual(self.snapshot(cohort), before)
+        # A refusal while a daemon holds its lifetime lock is a live generation, not leftovers.
+        with open(cohort / f"cbm-{key}.lifetime.lock", "r+b") as held:
+            fcntl.lockf(held, fcntl.LOCK_EX)
+            live = self.preflight()
+        self.assertEqual(live["state"], "unavailable")
+        self.assertNotIn("condition", live)
+        self.assertTrue(live["error"].startswith("codebase-memory-mcp: CBM CLI could not start"))
+        # Records alone never block a start: they are the resting state after a clean exit.
+        self.env["CG_TEST_MODE"] = "record"
+        self.assertEqual(self.preflight(), {"state": "available"})
+        self.assertEqual(self.run_launcher("--version").returncode, 0)
+        self.assertEqual(self.snapshot(cohort), before)
+
+    def test_refusal_without_runtime_records_keeps_client_message(self):
+        self.cohort("cbm-c888acc3ae367a1e.lifetime.lock", "cbm-version-cohort-daemon-v1.lock")
+        self.env["CG_TEST_MODE"] = "refuse"
+        report = self.preflight()
+        self.assertNotIn("condition", report)
+        self.assertTrue(report["error"].startswith("codebase-memory-mcp: CBM CLI could not start"))
+
+    def test_unwritable_runtime_fails_before_starting_client(self):
+        cohort = self.cohort()
+        for denied in (self.runtime, cohort):
+            # Directory modes allow the write; the process is denied it, as inside a sandbox.
+            code = ("import os, runpy, sys; real = os.access; denied = sys.argv[2]; "
+                    "os.access = lambda path, mode, **kw: False if str(path) == denied else real(path, mode, **kw); "
+                    "sys.argv = [sys.argv[1], *sys.argv[3:]]; runpy.run_path(sys.argv[0], run_name='__main__')")
+            command = [sys.executable, "-c", code, str(LAUNCHER), str(denied)]
+            with self.subTest(denied=denied.name):
+                result = self.run_launcher("cli", "list_projects", command=command)
+                self.assert_failure(result, f"{denied} is not writable by this process")
+                self.assertIn("sandbox", result.stderr)
+                report = self.preflight(command=command)
+                self.assertEqual(report["state"], "unavailable")
+                self.assertIn("is not writable by this process", report["error"])
 
     def test_both_host_entrypoints_use_same_pin_runtime_and_profile(self):
         # Copy into a path containing spaces to catch plugin-root quoting mistakes.

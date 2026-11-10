@@ -30,7 +30,7 @@ Before its initial response, the launcher switches terminal stdin to noncanonica
 
 The launcher verifies all local machine, checkout and fetch/push identities before any network access. It resolves each remote's advertised default branch and exact commit, fetches into a unique run ref, obtains open PRs and open issue descriptions/comments, and prepares a detached worktree only when review is needed. It preserves the source branch, index, tracked edits and untracked files. Checkout hooks and recursive submodule setup are disabled for preparation. Repository installation and tests remain deliberate agent actions under that repository's instructions.
 
-The private state directory cannot overlap a configured source checkout. Each invocation holds a private OS liveness lease and uses unique run files, fetch refs and worktrees. Reviews and filing proceed concurrently, including same-job runs. A nonblocking repair lease excludes only repairs; busy requests become issue-only for the rest of that run. A short bookkeeping lock merges fresh ledger deltas without provider or git calls under it. Instruction/configuration snapshots and hashes make the receipt reproducible. Completed baselines compare source, configured review policy, plugin revision, PR identities and issue content; failed or interrupted runs cannot establish a clean baseline. Deferred work remains eligible. PRs awaiting human review do not force repeated review while unchanged.
+The private state directory cannot overlap a configured source checkout. Each invocation holds a private OS liveness lease and uses unique run files, fetch refs and worktrees. Reviews and filing proceed concurrently, including same-job runs. A nonblocking repair lease excludes only repairs; busy requests become issue-only for the rest of that run. A short bookkeeping lock merges fresh ledger deltas without provider or git calls under it. Instruction/configuration snapshots and hashes make the receipt reproducible. Completed baselines compare source, configured review policy, PR identities and issue content. The plugin revision is recorded in the receipt (`pin.plugin_sha256`, `pin.plugin_version`) but is not part of the comparison, so a plugin release alone does not reselect an unchanged repository. A baseline written by a release that still included the revision matches when everything else is unchanged, using the revision its own run pinned; failed or interrupted runs cannot establish a clean baseline. Deferred work remains eligible. PRs awaiting human review do not force repeated review while unchanged.
 
 ## Resident protocol
 
@@ -178,6 +178,16 @@ Use the actual configured persona set, not the illustrative one above. PR delive
 Every selected repository requires an outcome before `finish`. Missing reports, changed PR heads and unaccounted pending items prevent a clean completion. Unexpected PR changes during review remain eligible for another pass; the launcher may account for its own verified deliveries without treating unrelated provider changes as reviewed.
 
 `completed` and `completed-with-deferrals` are distinct receipts. Open PRs remain open deliveries; only provider-verified merged entries establish merged source. Report coverage gaps and retained pending work honestly. EOF, interruption and `abort` retain an incomplete receipt and release owned run/repair leases. A subsequent new run obtains fresh provider/source state and must reconcile any PRs created before an interruption rather than blindly repeating writes.
+
+### Graph state
+
+At startup, and again on resume, the launcher starts `scripts/code-graph.py launcher-preflight` from the pinned plugin copy: one real `cli list_projects` request through the same package pin and runtime as the MCP frontends. The run does not wait for it. `summary` and the receipt carry `graph`:
+
+- `{"state": "available"}`: the client answered.
+- `{"state": "unavailable", "error": "..."}`: the launcher's or client's own error text, with `condition` when the launcher identified a specific cause.
+- `{"state": "checking"}`: the probe process has not exited yet. This value never reaches a finished receipt.
+
+`record` stores the state on that repository's record; a probe still running then is recorded as `unavailable` for that repository, and one still running when the run ends is stopped and recorded as `unavailable` for the run. No deadline is applied in between, so a client that neither answers nor fails cannot block a review. `summary` reports `graph` per repository, `degraded` and `degraded_reasons`; the receipt keeps `degraded_reasons`. A degraded run keeps its `completed` or `completed-with-deferrals` status: the mark states that graph-backed evidence was not available, and the final report must say so for each affected repository. This launcher fact is separate from the reviewer's own `current`/`not-used`/`stale`/`unavailable` judgment in [graph-assisted review](codebase-memory-review.md).
 
 ### Interrupted runs: status and resume
 

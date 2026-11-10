@@ -67,7 +67,7 @@ class ResumeTests(unittest.TestCase):
 
     def resume(self, run_id, take_over=False):
         cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', run_id, take_over=take_over, plugin_root=self.f.plugin,
-                                   resolver=self.resolver, provider=self.f.provider)
+                                   resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
         self.f.cycles.append(cycle)
         return cycle
 
@@ -172,7 +172,7 @@ class ResumeTests(unittest.TestCase):
 
                 def body(emit, wait):
                     cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin,
-                                               resolver=self.resolver, provider=self.f.provider)
+                                               resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
                     position = cycle.summary()
                     for step in STEPS[count:]:
                         step(self.f, cycle)
@@ -203,7 +203,7 @@ class ResumeTests(unittest.TestCase):
 
         def resumed(emit, wait):
             cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', started['run_id'], plugin_root=self.f.plugin,
-                                       resolver=self.resolver, provider=self.f.provider)
+                                       resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
             emit({'repair': cycle.summary()['repair']})
             wait()
         receive, control, end = self.process(resumed)
@@ -458,7 +458,7 @@ class ResumeTests(unittest.TestCase):
 
                 def resumed(emit, wait):
                     cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin,
-                                               resolver=self.resolver, provider=self.f.provider)
+                                               resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
                     emit({'intent': cycle.receipt['ledger_intent'], 'awaiting': self.ledger()['repositories']['a']['awaiting_prs'][0]['number']})
                     for step in STEPS[4:]:
                         step(self.f, cycle)
