@@ -27,6 +27,16 @@ PERSONA = 'thermonuclear-code-review'
 SHA = 'a' * 40
 
 
+def pipe_input(test, text):
+    """Resident stdin is always a real descriptor; preload one with the whole input, then EOF."""
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, text.encode())
+    os.close(write_fd)
+    stream = os.fdopen(read_fd, encoding='utf-8')
+    test.addCleanup(stream.close)
+    return stream
+
+
 class FakeProvider:
     def __init__(self):
         self.prs = []
@@ -145,6 +155,8 @@ class CycleTests(unittest.TestCase):
         (self.plugin / 'skills' / PERSONA).mkdir(parents=True)
         (self.plugin / 'skills' / PERSONA / 'SKILL.md').write_text('Review instructions')
         (self.plugin / 'scripts').mkdir()
+        (self.plugin / '.codex-plugin').mkdir()
+        (self.plugin / '.codex-plugin/plugin.json').write_text(json.dumps({'version': '0.0.0-fixture'}))
         self.config = self.root / 'config.toml'
         self.config.write_text('fixture = true\n')
         self.resolved = {'values': {'state_dir': str(self.root / 'state'), 'delivery': 'pr', 'max_issues': 5,
@@ -210,6 +222,16 @@ class CycleTests(unittest.TestCase):
         for rid, frozen in cycle.receipt['reconciliation']['repositories'].items():
             CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(report),
                 'decisions': [{'number': issue['number'], 'status': 'deferred', 'reason': 'Fixture scope; leave future work', 'write_status': 'not-attempted'} for issue in frozen['issues']]})
+
+    def assert_baseline_not_advanced(self, cycle):
+        """Recorded PRs reach the ledger at record; only finish advances a reviewed baseline."""
+        entries = json.loads(cycle.ledger_path.read_text())['repositories']
+        self.assertTrue(entries)
+        for entry in entries.values():
+            self.assertIsNone(entry['fingerprint'])
+            self.assertTrue(entry['retry_required'])
+            self.assertEqual(entry['pending'], [])
+            self.assertTrue(entry['awaiting_prs'])
 
     def complete_clean(self, cycle):
         self.select(cycle)
@@ -577,7 +599,7 @@ class CycleTests(unittest.TestCase):
         concurrent = self.start()
         self.assertIsNone(concurrent.summary()['previous_incomplete_cycle'])
         self.assertFalse(cycle.ledger_path.exists())
-        with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv', ['review-cycle', 'manual', '--config', str(self.config), '--job', 'weekly']), patch.object(sys, 'stdin', io.StringIO('')), patch.object(sys, 'stdout', io.StringIO()):
+        with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv', ['review-cycle', 'manual', '--config', str(self.config), '--job', 'weekly']), patch.object(sys, 'stdin', pipe_input(self, '')), patch.object(sys, 'stdout', io.StringIO()):
             self.assertEqual(CYCLE.main(), 1)
         self.assertEqual(json.loads((cycle.run_dir / 'receipt.json').read_text())['end_reason'], 'stdin EOF before finish')
         self.assertFalse(cycle.ledger_path.exists())
@@ -678,7 +700,7 @@ class CycleTests(unittest.TestCase):
         self.provider.prs[0]['head'] = 'c' * 40
         with self.assertRaisesRegex(CYCLE.CycleError, 'changed after recording'):
             cycle.finish()
-        self.assertFalse(cycle.ledger_path.exists())
+        self.assert_baseline_not_advanced(cycle)
 
     def test_completed_reviewed_draft_requires_promotion_and_readback(self):
         self.resolved['values']['final_review'] = True
@@ -748,7 +770,7 @@ class CycleTests(unittest.TestCase):
         with self.assertRaisesRegex(CYCLE.CycleError, 'legacy PR readiness is unverified'):
             self.reconcile_deferred(cycle)
         self.assertTrue(cycle.receipt['repair']['owner'])
-        self.assertFalse(cycle.ledger_path.exists())
+        self.assert_baseline_not_advanced(cycle)
 
     def test_ready_pr_redrafted_after_record_prevents_finish(self):
         cycle = self.start()
@@ -761,7 +783,7 @@ class CycleTests(unittest.TestCase):
         self.provider.prs[0]['draft'] = True
         with self.assertRaisesRegex(CYCLE.CycleError, 'readiness changed'):
             cycle.finish()
-        self.assertFalse(cycle.ledger_path.exists())
+        self.assert_baseline_not_advanced(cycle)
 
     def test_prior_pending_requires_explicit_accounting(self):
         cycle = self.start()
@@ -1043,7 +1065,7 @@ class CycleTests(unittest.TestCase):
         self.record(cycle, 'a', issues=[{'id': 'canonical', 'status': 'not-actionable', 'reason': 'Disproved'}])
         with self.assertRaisesRegex(CYCLE.CycleError, 'canonical primary'):
             cycle.finish()
-        self.assertFalse(cycle.ledger_path.exists())
+        self.assert_baseline_not_advanced(cycle)
 
     def test_deferred_companion_retains_origin_pending_and_destination_retry(self):
         cycle, primary, companion = self.companion_fixture(draft=True)
@@ -1183,7 +1205,7 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(all(repo['selected'] for repo in resumed.receipt['repositories'].values()))
         previous = json.loads(Path(resumed.receipt['previous_incomplete_cycle']['receipt_path']).read_text())
         self.assertEqual(previous['records']['b']['prs'][0]['companion_issue_ids'], ['canonical'])
-        self.assertFalse(resumed.ledger_path.exists())
+        self.assert_baseline_not_advanced(resumed)
 
     def test_companion_provider_and_finish_negative_boundaries(self):
         cycle, primary, companion = self.companion_fixture()
@@ -1214,7 +1236,7 @@ class CycleTests(unittest.TestCase):
         (cycle.run_dir / 'independent.md').write_text('Changed review')
         with self.assertRaisesRegex(CYCLE.CycleError, 'review report changed'):
             cycle.finish()
-        self.assertFalse(cycle.ledger_path.exists())
+        self.assert_baseline_not_advanced(cycle)
 
 
     def merge_fixture(self, existing=False, startup_draft=False):
@@ -1597,7 +1619,7 @@ class TransportTests(unittest.TestCase):
             self.fixture.record(cycle, rid)
         with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv',
                 ['review-cycle', 'manual', '--config', str(self.fixture.config), '--job', 'weekly']), \
-                patch.object(sys, 'stdin', io.StringIO('{"op":"finish"}\n')), patch.object(sys, 'stdout', io.StringIO()):
+                patch.object(sys, 'stdin', pipe_input(self, '{"op":"finish"}\n')), patch.object(sys, 'stdout', io.StringIO()):
             self.assertEqual(CYCLE.main(), 0)
         cycle = self.fixture.start()
         master, slave = pty.openpty()

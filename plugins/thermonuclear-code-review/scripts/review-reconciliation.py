@@ -6,19 +6,32 @@
 import json
 
 
+def required(receipt):
+    """Whether this run must end repair with one reconciliation pass before finish."""
+    merged_existing = any(pr.get('delivery_state') in {'merged-existing', 'deferred-existing'}
+                          for record in receipt['records'].values() for pr in record['prs'])
+    return receipt['repair']['permission'] == 'authorized' and bool(receipt['selected_issues'] or merged_existing)
+
+
 def snapshot(cycle):
-    cycle_require(cycle, cycle.receipt['repair']['owner'], 'reconciliation requires the repair owner')
-    cycle_require(cycle, cycle.receipt['selection_frozen'], 'freeze selection before ending repair')
-    cycle_require(cycle, 'reconciliation' not in cycle.receipt, 'reconciliation snapshot is already frozen')
-    selected = {rid for rid, repo in cycle.receipt['repositories'].items() if repo['selected']}
-    cycle_require(cycle, set(cycle.receipt['records']) == selected, 'record every repository before ending repair')
-    cycle.completion_verify()
-    # Delivery is over even if provider refresh fails. Never reacquire or begin
-    # a second repair batch. The explicit failed snapshot can be deferred honestly.
-    cycle.release_repair()
-    state = {'status': 'frozen', 'repositories': {}, 'records': {}}
-    cycle.receipt['reconciliation'] = state
-    cycle.save()
+    state = cycle.receipt.get('reconciliation')
+    if state is None:
+        cycle_require(cycle, cycle.receipt['repair']['owner'], 'reconciliation requires the repair owner')
+        cycle_require(cycle, cycle.receipt['selection_frozen'], 'freeze selection before ending repair')
+        selected = {rid for rid, repo in cycle.receipt['repositories'].items() if repo['selected']}
+        cycle_require(cycle, set(cycle.receipt['records']) == selected, 'record every repository before ending repair')
+        cycle.completion_verify()
+        # Delivery is over even if provider refresh fails. Never reacquire or begin
+        # a second repair batch. The explicit failed snapshot can be deferred honestly.
+        cycle.release_repair()
+        state = {'status': 'frozen', 'repositories': {}, 'records': {}}
+        cycle.receipt['reconciliation'] = state
+        cycle.save()
+    else:
+        # Only a freeze interrupted before its context artifact may be completed;
+        # ownership is already released and no second batch can start.
+        cycle_require(cycle, 'artifact' not in state, 'reconciliation snapshot is already frozen')
+        state['repositories'] = {}
     for rid, repo in cycle.receipt['repositories'].items():
         if rid not in cycle.receipt['repair']['repositories']:
             continue
@@ -99,12 +112,11 @@ def record(cycle, request):
 
 
 def verify_finish(cycle):
-    repair = cycle.receipt['repair']
-    merged_existing = any(pr.get('delivery_state') in {'merged-existing', 'deferred-existing'} for record in cycle.receipt['records'].values() for pr in record['prs'])
-    if repair['permission'] != 'authorized' or not (cycle.receipt['selected_issues'] or merged_existing):
+    if not required(cycle.receipt):
         return
     state = cycle.receipt.get('reconciliation')
-    cycle_require(cycle, state is not None and not repair['owner'], 'end repair and complete one reconciliation pass before finish')
+    cycle_require(cycle, state is not None and 'artifact' in state and not cycle.receipt['repair']['owner'],
+                  'end repair and complete one reconciliation pass before finish')
     cycle_require(cycle, set(state['records']) == set(state['repositories']), 'every reconciliation repository needs an explicit report')
     cycle_require(cycle, cycle.artifact(state['artifact']['path']) == state['artifact'], 'frozen reconciliation context changed')
     for record in state['records'].values():

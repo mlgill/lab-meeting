@@ -17,6 +17,14 @@ Resolve this installed skill's plugin root once. Start the launcher with the exp
 uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" scheduled --config "$CONFIG_PATH" --job "$JOB_ID"
 ```
 
+Before starting, ask the launcher for unfinished runs of this job:
+
+```sh
+uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" status --config "$CONFIG_PATH" --job "$JOB_ID"
+```
+
+If a listed run is `resumable`, has `resident_active: false` and its `next` operation is past `select`, continue it with `resume --run-id RUN_ID` in place of the mode and perform the reported `next` operation instead of starting a second run. Re-verify its recorded PRs and declared deliveries with the provider. Add `--take-over` for a run with `resident_active: true` only when this session started that run or the user asked; otherwise leave it and start a new run. See [status and resume](../../references/review-cycle.md#interrupted-runs-status-and-resume).
+
 Use `scheduled` only for a scheduler-fired turn and `manual` for an authorized manual invocation. Installing, configuring or testing this plugin does not authorize a real review run or schedule activation. Do not manufacture a missing job or silently substitute another machine's configuration.
 
 Keep stdin open and reuse this process for the run. Read its returned pinned instruction paths and work packet, then use the [resident protocol](../../references/review-cycle.md). Do not launch a second coordinator for this invocation, invent checkouts, or hand-edit its receipts/baselines. Other invocations can review and file issues concurrently; each has its own worktree and run lease. Only repair execution needs exclusive ownership. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.

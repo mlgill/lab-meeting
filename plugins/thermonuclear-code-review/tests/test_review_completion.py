@@ -114,7 +114,7 @@ class CompletionTests(unittest.TestCase):
         cycle.receipt['records']['a']['completion_assessments'][0]['criteria'].pop()
         with self.assertRaisesRegex(ValueError, 'every selected criterion'):
             cycle.finish()
-        self.assertFalse(cycle.ledger_path.exists())
+        self.f.assert_baseline_not_advanced(cycle)
 
     def test_same_independent_patch_reviewer_must_assess_all_criteria(self):
         self.f.resolved['values']['final_review'] = True

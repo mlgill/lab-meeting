@@ -177,7 +177,30 @@ Use the actual configured persona set, not the illustrative one above. PR delive
 
 Every selected repository requires an outcome before `finish`. Missing reports, changed PR heads and unaccounted pending items prevent a clean completion. Unexpected PR changes during review remain eligible for another pass; the launcher may account for its own verified deliveries without treating unrelated provider changes as reviewed.
 
-`completed` and `completed-with-deferrals` are distinct receipts. Open PRs remain open deliveries; only provider-verified merged entries establish merged source. Report coverage gaps and retained pending work honestly. EOF, interruption and `abort` retain an incomplete receipt and release owned run/repair leases. A subsequent run obtains fresh provider/source state and must reconcile any PRs created before an interruption rather than blindly repeating writes.
+`completed` and `completed-with-deferrals` are distinct receipts. Open PRs remain open deliveries; only provider-verified merged entries establish merged source. Report coverage gaps and retained pending work honestly. EOF, interruption and `abort` retain an incomplete receipt and release owned run/repair leases. A subsequent new run obtains fresh provider/source state and must reconcile any PRs created before an interruption rather than blindly repeating writes.
+
+### Interrupted runs: status and resume
+
+The receipt is rewritten after every accepted operation and carries `progress`: the run's `phase` (`review`, `delivery`, `reconciliation` or `finish`) and the one `next` operation it requires, computed only from recorded state. `summary` returns the same two fields. `record` also writes that repository's verified unmerged PRs to the ledger's `awaiting_prs` immediately, marks the repository retry-eligible and leaves its reviewed fingerprint unchanged; only `finish` establishes a baseline. The receipt names that ledger write in `ledger_intent` before making it, and resume completes a write that an interruption cut short, so the resumed run finishes with the same ledger. Declared deliveries are in the receipt from `declare-deliveries` onward.
+
+```sh
+uv run --no-project /absolute/plugin/root/scripts/review-cycle.py status --config CONFIG --job JOB [--run-id RUN_ID]
+uv run --no-project /absolute/plugin/root/scripts/review-cycle.py resume --config CONFIG --job JOB --run-id RUN_ID
+```
+
+`status` reads only. It prints one JSON object and exits: the named run, or every unfinished run of the job, each with `phase`, `next`, `resumable`, `resident_active`, `takeover`, `state_format`, the `plugin_version` that started the run, repair permission, declared `deliveries` and recorded `prs`. `resume` becomes the resident of that existing run in a new process, replies with its `summary` and then speaks the same protocol; the run continues at `next` with its original selection, records, pinned instructions and observed ledger baseline. A finished run, an explicitly aborted run and a run that never completed startup are not resumable.
+
+Each receipt records the `state_format` it was written with. `resume` and `status --run-id` reject any other format, including receipts written before this field existed, with an error naming the receipt's format and the launcher's; the job listing reports such a run as not resumable with the same text. A format is never converted.
+
+Lease behavior on resume:
+
+- No process holds the run lease (the resident exited or was killed): resume takes it.
+- A resident of that same run still holds it, typically an idle process whose session ended while its stdin stayed open: plain `resume` reports `busy` (exit 75) and changes nothing. `resume --take-over` asks that resident, through a FIFO in the run directory, to release. A resident waiting for input exits at once with `released to a resume of this run`; one executing an operation replies to it first. Resume waits on the lease itself, with no deadline; the lease is released when that process exits.
+- A host that cannot create the FIFO does not stop a run from starting. The receipt and `status` then show `takeover: "unavailable"` with the OS error in `takeover_error`, and `resume --take-over` reports `busy` with that reason; resume applies once that resident exits.
+- If the run owned repair and had not yet reached `reconciliation-snapshot`, resume reacquires the same repository leases. When another live run holds one, resume reports `busy` (exit 75) and changes nothing; retry after that run ends.
+- Resume never releases a lease of a different run. A second, unrelated run still receives `busy` from `acquire-repair` while any live process owns the repository, including a resumed one.
+
+Resume does not refresh provider state. Use `refresh-prs` and re-verify recorded PR heads before acting on them; `record` and `finish` repeat provider readback as usual. A `reconciliation-snapshot` interrupted before writing its context is the reported `next` operation and completes the same freeze without reacquiring repair ownership.
 
 When the packet includes `previous_incomplete_cycle`, inspect that receipt before selecting new work. Its recorded claims are recovery evidence, not proof of completed provider effects. Affected repositories are reevaluated; the previous incomplete run does not establish a clean baseline.
 
