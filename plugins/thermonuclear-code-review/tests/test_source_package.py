@@ -22,7 +22,7 @@ class SourcePackageTests(unittest.TestCase):
                      for host in (".codex-plugin", ".claude-plugin")]
         for manifest in manifests:
             self.assertEqual(manifest["name"], "thermonuclear-code-review")
-            self.assertEqual(manifest["version"], "0.13.5")
+            self.assertEqual(manifest["version"], "0.13.6")
             self.assertEqual(manifest["repository"], SOURCE)
         self.assertEqual(manifests[0]["skills"], "./skills/")
         self.assertTrue((PLUGIN / manifests[0]["skills"]).is_dir())
