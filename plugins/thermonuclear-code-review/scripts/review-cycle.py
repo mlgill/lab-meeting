@@ -277,12 +277,30 @@ class Provider:
         return sorted(prs, key=lambda item: item['number'])
 
     def merged_pr(self, remote, number):
+        """One PR by number, merged or not: record proves a merge with it and merge-check reads it beforehand."""
         require(type(number) is int and number > 0, 'invalid PR number')
         host, owner, repo = github_identity(remote)
         pr = json.loads(command(['gh', 'api', '--hostname', host, f'repos/{owner}/{repo}/pulls/{number}']))
         return {'number': pr['number'], 'url': pr['html_url'], 'head': pr['head']['sha'],
                 'base_ref': pr['base']['ref'], 'base_repository': pr['base']['repo']['full_name'],
-                'state': pr['state'], 'draft': pr['draft'], 'merged': pr['merged'], 'merge_commit': pr['merge_commit_sha']}
+                'state': pr['state'], 'draft': pr['draft'], 'merged': pr['merged'], 'merge_commit': pr['merge_commit_sha'],
+                'mergeable': pr['mergeable'], 'mergeable_state': pr['mergeable_state']}
+
+    def head_state(self, remote, head, base_ref):
+        """Every check run and commit status on one commit, and the current head of the base branch. Reads only."""
+        host, owner, repo = github_identity(remote)
+        endpoint = f'repos/{owner}/{repo}'
+        branch = json.loads(command(['gh', 'api', '--hostname', host, f'{endpoint}/git/ref/heads/{base_ref}']))
+        require(branch['ref'] == f'refs/heads/{base_ref}', 'provider returned another branch')
+        pages = json.loads(command(['gh', 'api', '--hostname', host, '--paginate', '--slurp',
+                                    f'{endpoint}/commits/{head}/check-runs?per_page=100']))
+        require(type(pages) is list and all(type(page['check_runs']) is list for page in pages), 'invalid paginated check run response')
+        status = json.loads(command(['gh', 'api', '--hostname', host, f'{endpoint}/commits/{head}/status?per_page=100']))
+        require(status['total_count'] == len(status['statuses']), 'commit has more statuses than one page; none may be skipped')
+        return {'default_head': branch['object']['sha'],
+                'checks': [{'name': run['name'], 'state': run['conclusion'] if run['status'] == 'completed' else run['status']}
+                           for page in pages for run in page['check_runs']]
+                          + [{'name': item['context'], 'state': item['state']} for item in status['statuses']]}
 
     def open_issues(self, remote):
         """Read issue descriptions/comments only; a provider failure is never an empty backlog."""
@@ -351,6 +369,9 @@ _spec.loader.exec_module(completion)
 _spec = importlib.util.spec_from_file_location('review_check', Path(__file__).with_name('review-check.py'))
 checks = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(checks)
+_spec = importlib.util.spec_from_file_location('review_gate', Path(__file__).with_name('review-gate.py'))
+gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gate)
 
 
 class Cycle:
@@ -1566,6 +1587,10 @@ class Cycle:
             return self.declare_deliveries(request)
         if op == 'refresh-prs':
             return self.refresh_prs(request)
+        if op == 'ready-check':
+            return gate.ready(self, request)
+        if op == 'merge-check':
+            return gate.merge(self, request)
         if op == 'finish':
             return self.finish()
         if op == 'abort':

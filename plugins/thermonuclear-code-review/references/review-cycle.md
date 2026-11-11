@@ -66,6 +66,8 @@ Send each request as one `op` command and inspect its reply. Preserve full repor
 | `{"op":"select","issues":[{"id":"REPO:issue","repository":"REPO","summary":"Concrete failure"}]}` | Freeze one combined selection before implementation; the new-finding issue ceiling is global. |
 | `{"op":"record-template","repository":"REPO"}` | Print one repository's `record` request for the agent to complete. |
 | `{"op":"record",...}` | Record one repository's reviewed/deferred outcome, reports, issue dispositions and PR evidence. |
+| `{"op":"ready-check","repository":"REPO","number":N,"expected_head":"FULL_SHA"}` | Print the command that marks a draft PR ready, or what differs. |
+| `{"op":"merge-check",...}` | Print the [guarded merge command](#explicit-merge-delivery) for a PR, or what differs. |
 | `{"op":"declare-deliveries","deliveries":[...]}` | Declare the complete required delivery set, including missing PRs, after selection and before reconciliation; see the [versioned delivery contract](delivery-contract.md). |
 | `{"op":"finish"}` | Verify completeness, persist eligible baselines, record the outcome and end repair ownership. |
 | `{"op":"abort"}` | Preserve incomplete-run evidence and end repair ownership. |
@@ -114,7 +116,7 @@ After selection, `{"op":"record-template","repository":"REPO"}` prints a reposit
 - `reports`: each persona's nonempty report file inside this run directory. Missing reports can be recorded only as deferred coverage. The launcher hashes those files and checks them again at finish.
 - `issues`: `pr-open` for a verified delivery or `deferred` for pending work. A candidate disproved during implementation is `not-actionable` with a concrete `reason` rather than a manufactured fix.
 - `issue_backlog`: `pending`, `not-actionable`, or `covered` with the `pr_number` of a currently open PR whose patch covers the issue. Every reason must explain source evidence or the concrete blocker. Non-pending dispositions require the exact reviewed source and all persona reports. Pending backlog keeps unchanged HEAD eligible; covered/disproved issues need not repeat while source/provider state is unchanged. These discovery dispositions do not authorize provider issue closure; only the explicit final reconciliation pass may close verified fully redundant issues. Read relevant comments and revalidate against source; matching titles or a PR link alone do not prove coverage.
-- `prs`, each with `number`, `expected_head` and selected `issue_ids`. Completed deliveries require fresh provider `draft: false` and are recorded as `delivery_state: "ready-awaiting-release"`. Temporary drafts must first complete the [readiness handoff](../skills/repository-improvement/SKILL.md); missing merge authority does not defer that handoff. When final review is explicitly required, include `final_review` with the approved `head`, `approved: true` and report path. The agent remains responsible for real independent review and required test evidence; the runtime verifies the artifact and matching provider head, not the quality or independence of its author.
+- `prs`, each with `number`, `expected_head` and selected `issue_ids`. Completed deliveries require fresh provider `draft: false` and are recorded as `delivery_state: "ready-awaiting-release"`. A completed temporary draft is first marked ready with the `command` a `ready-check` reply of `go` prints; `stop` lists what `differs` instead, and `draft` alone means it is already ready. Missing merge authority does not defer this handoff. When final review is explicitly required, include `final_review` with the approved `head`, `approved: true` and report path. The agent remains responsible for real independent review and required test evidence; the runtime verifies the artifact and matching provider head, not the quality or independence of its author.
 - A separately reviewed source or consumer companion uses `companion_issue_ids` instead of `issue_ids`, referencing one or more canonical IDs in the globally frozen selection. The fields are mutually exclusive and nonempty. Companions may share canonical IDs, including multiple PRs in one destination, without adding findings or destination-local issue outcomes. The destination must belong to the resolved job and be selected and prepared; its configured persona reports, repair ownership, positive repair allowance, provider repository identity, exact head/base and required final review all remain mandatory. Every primary and companion PR counts toward the global PR ceiling. Record order is independent: finish requires each referenced canonical finding to have a verified primary PR in its origin repository. A companion alone cannot establish delivery or revive a disproved finding.
 - To retain an unfinished open PR, use repository `status: "pr-open"` with PR `delivery_state: "deferred-draft"`, a concrete `reason`, and only `deferred` issue outcomes for its `issue_ids`. Provider readback must confirm it is draft. Such entries count against any PR allowance, remain in `awaiting_prs` with their reasons, retain selected findings in `pending`, and finish with deferrals/retry eligibility. Required final approval is not claimed for unfinished drafts. A repository can contain ready and deferred draft PRs, with each selected finding assigned at most once. The launcher never promotes PRs itself.
 - A deferred draft companion carries its own `reason` and verified draft state. It retains the canonical finding in its origin repository's pending ledger and marks both origin and destination for retry; it creates no fictitious local finding. Ready and deferred companions remain in their destination's `awaiting_prs` with their canonical relation, exact head, readiness and independent review evidence. Finish rechecks every PR and review artifact. Incomplete runs and legacy entries with unverified readiness require fresh provider/accounting review before completion; prior receipts are recovery evidence.
@@ -148,22 +150,26 @@ every listed delivery merged, or `pr-open` for a mix of merged and deferred open
 deliveries.
 
 Before merging, obtain independent approval of the exact head, run required tests
-and checks, verify dependency order, and refresh the live default branch. Merge
-with the expected-head guard, for example
-`gh pr merge --squash --match-head-commit FULL_REVIEWED_HEAD`; merge commits,
-squash merges and rebase merges are all accepted. The launcher reads the PR from
-the provider (merged, not draft, configured repository, default-branch base, head
-equal to `expected_head`), stores its merge commit and the file hashes, and
-repeats both at finish. It verifies evidence identity, not the quality or
-independence of agent judgment.
+and verify dependency order. Then send `merge-check` and run only the `command`
+of a `go` reply:
+
+```json
+{"op":"merge-check","repository":"REPO","number":12,"expected_head":"FULL_REVIEWED_HEAD","test_evidence":"tests.md","review":"review.md"}
+```
+
+`stop` lists what `differs`; a failing or pending required check appears as
+`mergeable_state: "blocked"`. Other checks that have not passed are listed in
+`verified.checks_not_passed` and do not stop. With an optional `tested_base`, the
+default-branch commit the tests ran against, a `go` reply carries a `note` when
+that branch has since moved. `record` and finish read the merged PR back and hash
+both files.
 
 A completed pre-existing PR from the verified startup open-PR snapshot can use
 `delivery_state: "merged-existing"` with the same `final_review`, `test_evidence`
 and provider readback, but no issue relation fields. Startup head/base and
 repository identity must match. Startup draft state
 establishes no readiness requirement: an owned draft can complete the readiness
-handoff and merge with the same gates. Fresh merged readback must prove
-`draft: false`. This path spends the PR allowance, not the new-finding allowance,
+handoff and merge with the same gates. This path spends the PR allowance, not the new-finding allowance,
 and never takes over another active owner's WIP.
 Reassess its patch, tests, owner readiness and dependency order; an earlier intake
 or review's approval alone does not establish current-head integration safety.
@@ -181,7 +187,7 @@ pending provenance, including grouped primary IDs, for `merged-primary` resumpti
 
 Finish the same finite reconciliation pass after merged or deferred existing-PR
 delivery, even with no selected findings. No runtime operation performs provider
-writes. Merge authority does not authorize live deployment, configuration changes
+writes: the checks print a command and the agent runs it. Merge authority does not authorize live deployment, configuration changes
 or service operations; the release workflow deploys already merged source under
 its own authorization.
 

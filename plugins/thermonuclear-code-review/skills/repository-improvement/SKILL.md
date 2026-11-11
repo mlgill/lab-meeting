@@ -59,28 +59,26 @@ Independent patch review is required when the request, repository rules or resol
 3. Address actionable feedback, rerun affected checks and obtain review of relevant revisions. Reassess repeated unresolved concerns with the invoking agent; defer or ask a focused question when progress requires a decision or new evidence. Do not repeat a successful review or test suite without a relevant change or unresolved concern.
 4. Deliver to the requested stage: local patch, commit or focused PR. Before pushing or opening/updating a PR, verify the actual push destination and provider repository against the authorized target; the configuration helper checks the origin fetch URL, which may differ from a separate push URL. A PR describes the trigger, before/after behavior and verification limits, and under the heading `## What this removes` states what the repair deletes, or in one sentence why nothing can be removed; attach it to the task when the host supports that. Do not create a PR for a commit-only request.
 
-Temporary draft PRs are valid during implementation. Before delivering a completed
-PR, confirm passing required tests and any required independent review on its exact
-current head, resolve review findings, then explicitly mark it ready and read back
-the provider's non-draft state and unchanged head/base. On GitHub use `gh pr ready`
-against the verified repository and PR, followed by fresh provider metadata.
-PR delivery authority covers this readiness handoff; missing merge authority is
-not a reason to leave completed work draft. Record it as `ready-awaiting-release`;
-merge and deployment keep their own gates. Unfinished work, another active owner's
-WIP, unresolved review, or unverified readiness remains `deferred-draft` with its
-concrete reason and remaining work. Do not promote drafts in bulk or take over
-another owner's branch. If promotion fails or its result is uncertain, inspect
-provider state before retrying and report the delivery deferral honestly.
+Temporary draft PRs are valid during implementation. Once a completed PR has
+passing required tests and any required independent review on its exact current
+head, mark it ready with the command the review cycle's `ready-check` prints;
+without a launcher run, use `gh pr ready` and read back non-draft state and
+unchanged head/base. PR delivery authority covers this readiness handoff; missing
+merge authority is not a reason to leave completed work draft. Record it as
+`ready-awaiting-release`; merge and deployment keep their own gates. Unfinished
+work, another active owner's WIP, unresolved review, or unverified readiness
+remains `deferred-draft` with its concrete reason and remaining work. Do not
+promote drafts in bulk.
 
 Repository permission does not authorize live service mutations, publishing, deployment, credential changes or expensive scientific runs. Use isolated fixtures and simulated adapters for verification; carry any deployment gate separately. A merge that triggers a known automatic deployment needs authorization covering that consequence.
 
 ## Exact-head merge gate
 
-Merge only when the user authorized merging and the invoking agent accepted the independent review. In a delegated run, the parent retains final scope and exact-head merge approval; the implementer waits for that approval. A direct run needs no additional master agent. Immediately before merging, fetch current PR metadata and compare its full head SHA to the reviewed, tested and approved SHA. Confirm its base and mergeability, required checks on that exact head, and unresolved review findings. A changed head invalidates the prior approval for the new changes; review and test them before retrying. A changed base requires the repository's required integration checks and reassessment of affected contracts. No checks configured is not evidence of a passing suite: retain local validation evidence and disclose that CI limit.
+Merge only when the user authorized merging and the invoking agent accepted the independent review. In a delegated run, the parent retains final scope and exact-head merge approval; the implementer waits for that approval. A direct run needs no additional master agent. A changed head invalidates the prior approval for the new changes; review and test them before retrying. A changed base requires the repository's required integration checks and reassessment of affected contracts. No checks configured is not evidence of a passing suite: retain local validation evidence and disclose that CI limit.
 
-Use the provider's expected-head guard (for GitHub, `gh pr merge --match-head-commit <reviewed-sha>`) so a racing push cannot merge unreviewed code. If the provider cannot enforce an expected head, stop before merging and report that limitation. Do not enable unattended auto-merge as a substitute for this gate.
+In a review cycle, immediately before merging, run only the command [`merge-check`](../../references/review-cycle.md#explicit-merge-delivery) prints. Without a launcher run, compare the live head, base, mergeability and checks with what was reviewed and tested, merge with `gh pr merge --squash --delete-branch --match-head-commit <reviewed-sha>`, and read the merged state back before reporting it. Do not enable unattended auto-merge as a substitute for this gate.
 
-After the merge request, read provider state back: merged status, merge commit and merged head must correspond to the approved PR. Report a confirmed merge only then; a successful command or queued merge is insufficient. Keep deployed and installed states separate from merged source. A delegated implementer reports that verified result to the parent through the authorized agent channel before the parent marks the work complete.
+Keep deployed and installed states separate from merged source. A delegated implementer reports the verified result to the parent through the authorized agent channel before the parent marks the work complete.
 
 ## Completion record
 

@@ -36,6 +36,8 @@ class FakeProvider:
         self.prepared = []
         self.identities = {rid: {'host': 'github.com', 'id': number, 'name': 'owner/' + rid}
                            for rid, number in (('a', 1), ('b', 2))}
+        self.checks = []
+        self.default_head = SHA
 
     def prepare(self, repo, run_id, worktree):
         self.prepared.append(repo['id'])
@@ -56,6 +58,9 @@ class FakeProvider:
         if self.issues_failed:
             raise CYCLE.CycleError('observed issue provider failure')
         return copy.deepcopy(self.issues)
+
+    def head_state(self, remote, head, base_ref):
+        return {'default_head': self.default_head, 'checks': copy.deepcopy(self.checks)}
 
     def add_issue(self, number=7):
         self.issues.append({'number': number, 'url': f'https://github.com/owner/a/issues/{number}',
@@ -89,6 +94,7 @@ class IssueProviderTests(unittest.TestCase):
 
     def test_historical_primary_provider_is_one_readonly_individual_pr_request(self):
         raw = {'number': 1, 'state': 'closed', 'draft': False, 'merged': True, 'merge_commit_sha': 'd' * 40,
+               'mergeable': None, 'mergeable_state': 'unknown',
                'html_url': 'https://github.com/owner/a/pull/1', 'head': {'sha': SHA},
                'base': {'ref': 'main', 'repo': {'full_name': 'owner/a'}}}
         with patch.object(CYCLE, 'command', return_value=json.dumps(raw)) as command:
@@ -96,6 +102,27 @@ class IssueProviderTests(unittest.TestCase):
         self.assertEqual(actual['merge_commit'], 'd' * 40)
         self.assertIs(actual['merged'], True)
         self.assertEqual(command.call_args.args[0], ['gh', 'api', '--hostname', 'github.com', 'repos/owner/a/pulls/1'])
+
+    def test_head_state_reads_default_head_check_runs_and_statuses_with_reads_only(self):
+        responses = [json.dumps({'ref': 'refs/heads/main', 'object': {'sha': 'c' * 40}}),
+                     json.dumps([{'total_count': 2, 'check_runs': [{'name': 'unit', 'status': 'completed', 'conclusion': 'success'}]},
+                                 {'total_count': 2, 'check_runs': [{'name': 'lint', 'status': 'in_progress', 'conclusion': None}]}]),
+                     json.dumps({'state': 'failure', 'total_count': 1, 'statuses': [{'context': 'deploy-preview', 'state': 'failure'}]})]
+        with patch.object(CYCLE, 'command', side_effect=responses) as command:
+            state = CYCLE.Provider().head_state('https://github.com/owner/a.git', SHA, 'main')
+        self.assertEqual(state, {'default_head': 'c' * 40, 'checks': [{'name': 'unit', 'state': 'success'}, {'name': 'lint', 'state': 'in_progress'},
+                                                                      {'name': 'deploy-preview', 'state': 'failure'}]})
+        self.assertEqual([call.args[0][-1] for call in command.call_args_list],
+                         ['repos/owner/a/git/ref/heads/main', f'repos/owner/a/commits/{SHA}/check-runs?per_page=100', f'repos/owner/a/commits/{SHA}/status?per_page=100'])
+        for call in command.call_args_list:
+            self.assertEqual(call.args[0][:2], ['gh', 'api'])
+            self.assertFalse({'--method', '-X', '-f', '-F', '--input'} & set(call.args[0]))
+        # A branch the provider did not return exactly, or statuses beyond the page read, is never taken as passing.
+        for index, value in ((0, {'ref': 'refs/heads/main-old', 'object': {'sha': 'c' * 40}}), (2, {'total_count': 101, 'statuses': []})):
+            changed = list(responses)
+            changed[index] = json.dumps(value)
+            with patch.object(CYCLE, 'command', side_effect=changed), self.assertRaises(CYCLE.CycleError):
+                CYCLE.Provider().head_state('https://github.com/owner/a.git', SHA, 'main')
 
     def test_paginated_issue_comments_exclude_prs_and_use_only_reads(self):
         issue = {'number': 7, 'state': 'open', 'html_url': 'https://github.com/owner/a/issues/7',
@@ -1630,6 +1657,115 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(cycle.handle({**failed, 'report': 'reconciliation.md', 'reason': 'Provider refresh failed'})['status'], 'reconciled')
         self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
 
+    def test_ready_check_prints_the_ready_command_or_what_differs_and_changes_nothing(self):
+        self.provider.add_pr(draft=True)
+        cycle = self.start()
+        request = {'op': 'ready-check', 'repository': 'a', 'number': 1, 'expected_head': 'b' * 40}
+        with self.assertRaisesRegex(CYCLE.CycleError, 'authorized repair owner'):
+            cycle.handle(request)
+        cycle.handle({'op': 'acquire-repair', 'repositories': ['a']})
+        before = (json.loads((cycle.run_dir / 'receipt.json').read_text()), copy.deepcopy(self.provider.prs))
+        self.assertEqual(cycle.handle(request), {'status': 'go', 'command': 'gh pr ready 1 --repo github.com/owner/a',
+                                                 'verified': {'head': 'b' * 40, 'base_ref': 'main'}})
+        for field, value, differs in [('head', 'c' * 40, {'field': 'head', 'expected': 'b' * 40, 'actual': 'c' * 40}),
+                                      ('base_ref', 'release', {'field': 'base_ref', 'expected': 'main', 'actual': 'release'}),
+                                      ('base_repository', 'other/a', {'field': 'repository', 'expected': 'owner/a', 'actual': 'other/a'}),
+                                      ('head_repository', 'fork/a', {'field': 'head_repository', 'expected': 'owner/a', 'actual': 'fork/a'}),
+                                      ('draft', False, {'field': 'draft', 'expected': True, 'actual': False})]:
+            with self.subTest(field=field), patch.dict(self.provider.prs[0], {field: value}):
+                reply = cycle.handle(request)
+                self.assertEqual((reply['status'], differs in reply['differs']), ('stop', True))
+                self.assertNotIn('command', reply)
+        self.assertEqual(cycle.handle({**request, 'number': 2}), {'status': 'stop', 'differs': [{'field': 'state', 'expected': 'open', 'actual': 'not open'}]})
+        for invalid in ({**request, 'expected_head': 'b' * 7}, {**request, 'number': '1'}, {**request, 'tested_base': SHA},
+                        {**request, 'repository': 'b'}, {'op': 'ready-check', 'repository': 'a', 'number': 1}):
+            with self.subTest(invalid=invalid), self.assertRaises(CYCLE.CycleError):
+                cycle.handle(invalid)
+        after = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        self.assertEqual(({key: value for key, value in after.items() if key != 'progress'}, self.provider.prs),
+                         ({key: value for key, value in before[0].items() if key != 'progress'}, before[1]))
+        # The checks reach the provider only through its read methods and run no command themselves.
+        self.assertNotRegex(Path(CYCLE.gate.__file__).read_text(), r'subprocess|command\(|import os')
+
+    def merge_check_fixture(self):
+        self.resolved['values'].update(delivery='merge', final_review=True)
+        cycle = self.start()
+        cycle.handle({'op': 'acquire-repair', 'repositories': ['a']})
+        for name in ('tests.md', 'review.md'):
+            (cycle.run_dir / name).write_text(f'Fixture {name} for head ' + 'b' * 40)
+        live = {'number': 1, 'head': 'b' * 40, 'base_ref': 'main', 'base_repository': 'owner/a', 'url': 'https://github.com/owner/a/pull/1',
+                'state': 'open', 'draft': False, 'merged': False, 'merge_commit': None, 'mergeable': True, 'mergeable_state': 'clean'}
+        self.provider.merged_pr = lambda remote, number: copy.deepcopy(live)
+        self.provider.checks = [{'name': 'unit', 'state': 'success'}, {'name': 'docs', 'state': 'skipped'}]
+        request = {'op': 'merge-check', 'repository': 'a', 'number': 1, 'expected_head': 'b' * 40, 'tested_base': SHA,
+                   'test_evidence': 'tests.md', 'review': 'review.md'}
+        return cycle, request, live
+
+    def test_merge_check_prints_the_guarded_squash_merge_for_the_head_it_verified(self):
+        cycle, request, live = self.merge_check_fixture()
+        before = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        self.assertEqual(cycle.handle(request), {
+            'status': 'go', 'command': 'gh pr merge 1 --repo github.com/owner/a --squash --delete-branch --match-head-commit ' + 'b' * 40,
+            'verified': {'head': 'b' * 40, 'base_ref': 'main', 'default_head': SHA, 'mergeable_state': 'clean', 'checks': 2, 'checks_not_passed': []}})
+        self.provider.checks = []  # A repository with no checks at all is go.
+        self.assertEqual((cycle.handle(request)['status'], cycle.handle(request)['verified']['checks']), ('go', 0))
+        # A check the provider does not require is reported and never stops.
+        failing = [{'name': 'unit', 'state': 'success'}, {'name': 'preview', 'state': 'failure'}, {'name': 'slow', 'state': 'in_progress'}]
+        with patch.object(self.provider, 'checks', failing), patch.dict(live, {'mergeable_state': 'unstable'}):
+            reply = cycle.handle(request)
+            self.assertEqual((reply['status'], reply['verified']['checks_not_passed']), ('go', failing[1:]))
+        # tested_base is optional. A default branch that moved since is a note on a go reply, naming both commits.
+        without = {key: value for key, value in request.items() if key != 'tested_base'}
+        with patch.object(self.provider, 'default_head', 'e' * 40):
+            self.assertEqual((cycle.handle(without)['status'], 'note' in cycle.handle(without)), ('go', False))
+            moved = cycle.handle(request)
+            self.assertEqual((moved['status'], moved['command'], moved['note']), ('go', cycle.handle(without)['command'],
+                             f"default branch moved from tested base {SHA} to {'e' * 40}"))
+        # The evidence files exist and are nonempty; what they say is the agent's.
+        (cycle.run_dir / 'plain.md').write_text('Independent review')
+        self.assertEqual(cycle.handle({**request, 'review': 'plain.md', 'test_evidence': 'plain.md'})['status'], 'go')
+        after = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        self.assertEqual({key: value for key, value in after.items() if key != 'progress'}, {key: value for key, value in before.items() if key != 'progress'})
+
+    def test_merge_check_stops_on_each_difference_and_prints_no_command(self):
+        cycle, request, live = self.merge_check_fixture()
+        for field, value, differs in [('head', 'c' * 40, {'field': 'head', 'expected': 'b' * 40, 'actual': 'c' * 40}),
+                                      ('base_ref', 'release', {'field': 'base_ref', 'expected': 'main', 'actual': 'release'}),
+                                      ('base_repository', 'other/a', {'field': 'repository', 'expected': 'owner/a', 'actual': 'other/a'}),
+                                      ('draft', True, {'field': 'draft', 'expected': False, 'actual': True}),
+                                      ('state', 'closed', {'field': 'state', 'expected': 'open', 'actual': 'closed'}),
+                                      ('merged', True, {'field': 'merged', 'expected': False, 'actual': True}),
+                                      ('mergeable', False, {'field': 'mergeable', 'expected': True, 'actual': False}),
+                                      ('mergeable', None, {'field': 'mergeable', 'expected': True, 'actual': None}),
+                                      ('mergeable_state', 'dirty', {'field': 'mergeable_state', 'expected': 'none of blocked, behind, dirty', 'actual': 'dirty', 'checks_not_passed': []})]:
+            with self.subTest(field=field, value=value), patch.dict(live, {field: value}):
+                self.assertEqual(cycle.handle(request), {'status': 'stop', 'differs': [differs]})
+        # A required check that is failing or pending: the provider reports the PR blocked, and the reply names the checks.
+        for state in ('failure', 'in_progress'):
+            required = [{'name': 'unit', 'state': 'success'}, {'name': 'integration', 'state': state}]
+            with self.subTest(check=state), patch.object(self.provider, 'checks', required), patch.dict(live, {'mergeable_state': 'blocked'}):
+                self.assertEqual(cycle.handle(request), {'status': 'stop', 'differs': [
+                    {'field': 'mergeable_state', 'expected': 'none of blocked, behind, dirty', 'actual': 'blocked', 'checks_not_passed': required[1:]}]})
+        with patch.dict(live, {'head': 'c' * 40, 'draft': True}):
+            self.assertEqual([item['field'] for item in cycle.handle(request)['differs']], ['draft', 'head'])
+        self.assertEqual(cycle.handle(request)['status'], 'go')
+
+    def test_merge_check_requires_merge_authority_ownership_and_named_evidence_files(self):
+        cycle, request, live = self.merge_check_fixture()
+        (cycle.run_dir / 'empty.md').write_text('')
+        for invalid, message in (({**request, 'review': 'missing.md'}, None), ({**request, 'test_evidence': 'empty.md'}, 'must not be empty'),
+                                 ({**request, 'repository': 'b'}, 'repair ownership'),
+                                 ({key: value for key, value in request.items() if key != 'review'}, 'takes repository'),
+                                 ({**request, 'extra': 1}, 'takes repository'),
+                                 ({**request, 'expected_head': 'b' * 12}, 'full commit SHA')):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex((CYCLE.CycleError, OSError), message or ''):
+                cycle.handle(invalid)
+        with patch.dict(cycle.values, {'delivery': 'pr'}), self.assertRaisesRegex(CYCLE.CycleError, 'merge authority'):
+            cycle.handle(request)
+        unowned = self.start()
+        with self.assertRaisesRegex(CYCLE.CycleError, 'authorized repair owner'):
+            unowned.handle(request)
+
     def test_squash_merged_repair_with_outside_authority_criterion_finishes_with_that_deferral(self):
         """The selection shape of run 238879a7db724d5a887bc53829eff6e9, which could only abort."""
         criteria = [{'id': 'A', 'description': 'The helper uses the guard maintenance block and a test runs it', 'scope': 'source'},
@@ -1812,6 +1948,9 @@ class CommandTests(unittest.TestCase):
         repair = json.loads(receipt_path.read_text())['repair']
         self.assertEqual((repair['owner'], repair['owner_run']), (True, packet['run_id']))
         self.assertEqual(op({'op': 'select', 'issues': [issue]})['count'], 1)
+        # The fixture PR is already ready: the check stops, exits 0 and prints no command.
+        self.assertEqual(op({'op': 'ready-check', 'repository': 'a', 'number': 1, 'expected_head': 'b' * 40}),
+                         {'status': 'stop', 'differs': [{'field': 'draft', 'expected': True, 'actual': False}]})
 
         def completed(template, **judgments):
             """Edit the request file the launcher wrote and send that file back, as an agent does."""

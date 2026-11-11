@@ -58,18 +58,17 @@ Select from the combined, deduplicated findings across all repositories in the o
 
 Give each coherent PR one implementation owner and an isolated branch/worktree based on the prepared source. Verify actual push destinations immediately before writes. Use focused regression checks and any independent review required by the repository, request or configured policy. Each repair PR states what it removes, as Repository Improvement requires. An open-PR delivery stage authorizes preparing and opening PRs for the user; it does not authorize merging, live deployment, configuration changes or service operations.
 
-Complete the readiness handoff in Repository Improvement before recording delivery:
-explicitly promote completed, tested and independently reviewed PRs when review is
-required, then read back their exact head/base and non-draft state. Missing merge
-authority does not block this PR delivery step. Keep unfinished or blocked drafts
-with a concrete reason; never promote another active owner's WIP.
+Before recording delivery, mark each completed, tested and, when required,
+independently reviewed PR ready with the command `ready-check` prints. Missing merge
+authority does not block this step. Keep unfinished or blocked drafts with a
+concrete reason; never promote another active owner's WIP.
 
-Record every selected repository's outcome by completing its `record-template` request: persona report paths, issue dispositions and PR heads. The launcher verifies reported PR state and heads using provider readback. Ready PRs awaiting release are delivered work; changed or closed PRs can make the repository eligible on a future run. `deferred-draft` entries retain pending findings and retry eligibility, even when a PR exists. The launcher only reads provider state; the agent owns authorized promotion and verification.
+Record every selected repository's outcome by completing its `record-template` request: persona report paths, issue dispositions and PR heads. The launcher verifies reported PR state and heads using provider readback. Ready PRs awaiting release are delivered work; changed or closed PRs can make the repository eligible on a future run. `deferred-draft` entries retain pending findings and retry eligibility, even when a PR exists. The launcher only reads provider state; the agent runs the commands it prints.
 
 With explicit `delivery = "merge"`, this review/repair run owns prompt merging
 of eligible completed PRs, including completed startup PRs when no new findings
-survive, after the [exact-head merge gate](../repository-improvement/SKILL.md#exact-head-merge-gate).
-Follow the [merge protocol](../../references/review-cycle.md#explicit-merge-delivery).
+survive, under the [exact-head merge gate](../repository-improvement/SKILL.md#exact-head-merge-gate):
+run only the command [`merge-check`](../../references/review-cycle.md#explicit-merge-delivery) prints.
 Merging never authorizes deployment, live configuration changes or service work.
 
 After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass) and complete each repository's `reconcile-template` request. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. A run without `finish` is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
