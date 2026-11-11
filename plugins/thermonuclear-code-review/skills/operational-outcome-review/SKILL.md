@@ -38,6 +38,7 @@ Outcome sources are shared files: more than one host application (see [assistant
    - Is this a release or deployment step that exists only as a convention between repositories?
    - Does a routine command destroy state another command needs?
    - Is ordinary, expected activity described in the language of failure?
+   - Was the cause a prose step that was skipped or misread, which a script could perform?
 5. **Disprove.** Try to defeat each candidate: a stop that protected against a wrong or uncertain action is correct behavior, and is not a finding at any frequency. Check whether a later record shows the cause already resolved, and whether an open issue or PR in the cycle's issue and PR context already covers it.
 
 ## Priorities

@@ -74,8 +74,8 @@ class SourcePackageTests(unittest.TestCase):
         spec.loader.exec_module(review_run)
         proportion = (PLUGIN / "references/proportion.md").read_text()
         self.assertEqual(re.findall(r"\b(?:Codex|Claude|ChatGPT|OpenAI|Anthropic)\b", proportion), [])
-        self.assertLessEqual(len(proportion.split()), 360)
-        for phrase in ("what its failure costs", "one user", "**Structural**", "**Normal use**", "**Occurred**",
+        self.assertLessEqual(len(proportion.split()), 420)
+        for phrase in ("what its failure costs", "how many words it removes","one user", "**Structural**", "**Normal use**", "**Occurred**",
                        "**Hypothetical**", "serious and irreversible", "not a finding, at any severity",
                        "say what the fix removes", "name what can be deleted and what would be lost",
                        "`priorities` document", "three findings that matter", "nothing worth filing"):

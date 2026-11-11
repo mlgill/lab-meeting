@@ -23,6 +23,8 @@ When a fix would add a check, guard, record or test, first ask whether removing 
 
 When complexity is itself causing failures, report the simplification as a finding in its own right: name what can be deleted and what would be lost.
 
+Agents skip or misread long prose; scripts run the same way every time. A fixed procedure written as prose for an agent to carry out step by step (command sequences, record-then-verify steps, closeout bookkeeping), or a rule that restates what a script already enforces, is a finding in its own right: name the script that would replace it or the rule to delete, and how many words it removes.
+
 A reviewer of a repair may reject one that adds a new stop, check or record for a cause below the highest priority level.
 
 ## Length
