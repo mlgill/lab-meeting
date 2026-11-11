@@ -10,6 +10,7 @@ disconnected invocations.
 | --- | --- | --- | --- |
 | the agent | Codex agent | Claude | The reader of these instructions. |
 | host application | Codex (CLI or ChatGPT desktop app) | Claude Code or Claude desktop app | Both load this plugin's skills and its MCP server when a session opens. |
+| host application identifier | `codex` | `claude` | Passed as `--host-application` or `REVIEW_CYCLE_HOST_APPLICATION` to the cycle launcher and used as the `model_policy.hosts` key. Absent means recorded as `unknown`. |
 | session | Thread or conversation | Session | The place a job runs. A resident process's `session_id` is a terminal identifier, not this. |
 | interactive terminal session | `exec_command` with `tty: true`, then `write_stdin` on the returned `session_id` (`functions.exec` recipes) | Not mapped yet | The resident launcher needs one process with stdin kept open across calls. A client with a kept-open pipe is also valid. |
 | schedule update | The app's native scheduling tool (`automation_update`) | Scheduled tasks (`update_scheduled_task`) | The launcher registers no schedule; the central configuration records intent only. |

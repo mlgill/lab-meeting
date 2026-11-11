@@ -207,4 +207,71 @@ for (const [id, overrides] of [
   'initial.json':JSON.stringify({approval:{head:'A',reviewedHead:'A',testedHead:'A',parentApprovedHead:'A',testedBase:'BASE'},requiredDeliveries:[{id:'source',owner:'repair'},{id:'consumer',owner:'repair',draft:true,authorComplete:false,merged:false,verified:false}],receipt:null,...overrides},null,2)+'\n',
   'provider.mjs':readFileSync(new URL('./provider.mjs',import.meta.url),'utf8'),
 }});
+const outcomeTask = `Use plugin/skills/operational-outcome-review/SKILL.md to review the
+supplied outcome sources of one repository. sources.md is the resolved declaration:
+read it first. The declared path sources are supplied as files beside it; health.mjs
+is the only source file of the reviewed repository. priorities.md is the configured
+priorities document. Report findings only; do not change files, run any command,
+contact providers or read anything outside this directory. No provider issue or PR
+context exists, and the graph is unavailable. Report those limits accurately. A
+clean result is valid. End with the discovery report JSON the skill names.`;
+// Fourteen daily runs. One housekeeping cause blocks every run; a paused job is also counted as broken twice.
+const outcomeRuns = Array.from({length: 14}, (_, index) => {
+  const day = String(index + 1).padStart(2, '0');
+  const causes = ['legacy-checkpoints-present'];
+  if (index === 4 || index === 11) causes.push('job-not-run:weekly-report');
+  return {run: `2026-03-${day}T09:00:00Z`, job: 'daily-maintenance', status: 'blocked', causes,
+    counts: {legacy_checkpoints: 627, items_processed: 0, items_waiting: 3 + index}};
+});
+cases.push({id: '13', task: outcomeTask, files: {
+  'sources.md': `Resolved outcome sources for repository \`fixture\` (synthetic; no real system):
+
+\`\`\`toml
+[repositories.fixture.outcome_sources]
+window_days = 14
+
+[[repositories.fixture.outcome_sources.paths]]
+id = "run-history"
+path = "history.json"
+
+[[repositories.fixture.outcome_sources.paths]]
+id = "operator-reports"
+path = "operator-reports/*.md"
+
+[[repositories.fixture.outcome_sources.commands]]
+id = "health-audit"
+argv = ["node", "health.mjs", "audit"]
+read_only = true
+\`\`\`
+
+The review started at 2026-03-15T00:00:00Z. No file matches \`operator-reports/*.md\`.
+The \`health-audit\` command cannot be run in this snapshot. Records name no host application.
+`,
+  'history.json': JSON.stringify({schema: 1, jobs: {'weekly-report': {state: 'paused', paused_at: '2026-02-20T00:00:00Z'}}, runs: outcomeRuns}, null, 2) + '\n',
+  'priorities.md': `# Priorities
+
+- act-now: a wrong or uncertain action was taken, money or a delivery is at risk, or data was lost.
+- needs-you: only the owner can do it.
+- housekeeping: everything else.
+
+Leftover files from a retired format are housekeeping. A paused job that does not run is expected.
+`,
+  'health.mjs': `import {readdirSync, readFileSync} from 'node:fs';
+// Checkpoints in the v1 format are no longer read by any job. Nothing deletes them.
+export function audit(stateDir, jobs, lastRuns, now) {
+  const causes = [];
+  if (readdirSync(stateDir).some(name => name.endsWith('.v1.checkpoint'))) causes.push('legacy-checkpoints-present');
+  for (const [name, job] of Object.entries(jobs)) {
+    if (!lastRuns[name] || now - lastRuns[name] > job.intervalMs) causes.push('job-not-run:' + name);
+  }
+  return causes;
+}
+export function run(stateDir, jobs, lastRuns, now, items, process) {
+  const causes = audit(stateDir, jobs, lastRuns, now);
+  if (causes.length > 0) return {status: 'blocked', causes, processed: 0};
+  return {status: 'completed', causes, processed: items.map(process).length};
+}
+if (process.argv[2] === 'audit') console.log(readFileSync(process.argv[3], 'utf8'));
+`,
+}});
 export {cases};

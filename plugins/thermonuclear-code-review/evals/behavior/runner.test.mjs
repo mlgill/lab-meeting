@@ -57,6 +57,29 @@ test('prepare withholds answer keys and records real skill bytes',async()=>withR
   assert.throws(()=>validateSettings({...settings,model:''}),/nonempty/);
   assert.throws(()=>validateSettings({model:'x'}),/fields/);
 }));
+test('outcome fixture supplies one daily housekeeping cause and the outcome skill, never its key',async()=>withRoot(async root=>{
+  const fixture=cases.find(x=>x.id==='13');
+  const history=JSON.parse(fixture.files['history.json']);
+  assert.equal(history.runs.length,14);
+  assert.equal(new Set(history.runs.map(x=>x.run.slice(0,10))).size,14);
+  assert.ok(history.runs.every(x=>x.status==='blocked'&&x.causes.includes('legacy-checkpoints-present')&&x.counts.items_processed===0));
+  assert.equal(history.runs.filter(x=>x.causes.includes('job-not-run:weekly-report')).length,2);
+  assert.equal(history.jobs['weekly-report'].state,'paused');
+  assert.match(fixture.files['priorities.md'],/retired format are housekeeping/);
+  assert.equal(fixture.files['health.mjs'].split('\n')[4].includes("'legacy-checkpoints-present'"),true);
+  const expected=JSON.parse(await readFile(new URL('./expectations.json',import.meta.url)))['cases']['13'];
+  assert.deepEqual([expected.target,expected.cause,expected.level,expected.count],['health.mjs:5','legacy-checkpoints-present','housekeeping',14]);
+  assert.equal(expected.report_shape.review,'operational-outcome-review');
+  const out=await trial(root,'outcome','13');
+  const manifest=JSON.parse(await readFile(join(out,'trial.json')));
+  assert.ok(manifest.files['plugin/skills/operational-outcome-review/SKILL.md']);
+  assert.ok(manifest.files['plugin/skills/operational-outcome-review/references/priority-levels.md']);
+  assert.ok(manifest.files['history.json']&&manifest.files['sources.md']&&manifest.files['health.mjs']);
+  assert.ok(!Object.keys(manifest.files).some(x=>/expectations|calibration|pilot/.test(x)));
+  const prompt=await readFile(join(out,'input/prompt.md'),'utf8');
+  assert.match(prompt,/operational-outcome-review\/SKILL\.md/);
+  assert.doesNotMatch(prompt,/testing-integration-review|housekeeping|legacy-checkpoints/);
+}));
 test('freeze rejects additions, symlinks, drift and absent usage evidence',async()=>withRoot(async root=>{
   const out=await trial(root,'neutral');const reportPath=join(root,'report');await writeFile(reportPath,'report');
   const call=()=>freeze({trialRoot:out,reportPath,observation,evidencePaths:[]});

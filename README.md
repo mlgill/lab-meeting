@@ -1,6 +1,6 @@
 # Thermonuclear code review
 
-Private source repository for the `thermonuclear-code-review` plugin for Codex and Claude Code. It provides four review personas, bounded implementation instructions, operational issue intake, and scripted repository review cycles.
+Private source repository for the `thermonuclear-code-review` plugin for Codex and Claude Code. It provides five review personas, bounded implementation instructions, operational issue intake, and scripted repository review cycles.
 
 The source package remains at [`plugins/thermonuclear-code-review/`](plugins/thermonuclear-code-review/) so native marketplace `git-subdir` installs use the same layout in both hosts. The [distribution catalog](https://github.com/mlgill/mlgill-agent-plugins) owns the catalog and the existing `thermonuclear-code-review@mlgill-agent-plugins` installation identity; this repository owns the plugin source and releases. Authenticated Git access must reach both private repositories.
 
@@ -22,12 +22,13 @@ Marketplace releases pin an exact source commit. Building or testing this checko
 
 ### Review personas under development
 
-The four review personas are implemented, with two newer areas still being developed and calibrated:
+The five review personas are implemented, with three newer areas still being developed and calibrated:
 
 | Persona | Focus | Development status |
 | --- | --- | --- |
 | [`testing-integration-review`](plugins/thermonuclear-code-review/skills/testing-integration-review/SKILL.md) | Test coverage across repository boundaries, durable state, interruption/recovery and supported entrypoints. | Lifecycle guidance and the evaluation harness are implemented. Initial synthetic trials passed; broader real-repository calibration remains open. |
 | [`scientific-validity-review`](plugins/thermonuclear-code-review/skills/scientific-validity-review/SKILL.md) | Whether data selection, splits, metrics, uncertainty and experimental design support the stated scientific claims. | Provisional. Calibration on real scientific repositories with appropriate domain review is still pending. |
+| [`operational-outcome-review`](plugins/thermonuclear-code-review/skills/operational-outcome-review/SKILL.md) | Why scheduled automation stops, fails or needs a person, starting from declared run records and read-only audit commands instead of a diff. | Instructions, configuration schema and one synthetic fixture are implemented. No model trial has been executed. |
 
 `research-code-review` and `thermonuclear-code-review` provide the existing pragmatic and strict structural review perspectives. See the [calibration protocol](plugins/thermonuclear-code-review/evals/calibration-protocol.md) and [executed trial results](plugins/thermonuclear-code-review/evals/behavior/results-2026-10-25.md) for what has been evaluated and what remains unverified.
 
@@ -37,6 +38,7 @@ The four review personas are implemented, with two newer areas still being devel
 - [`thermonuclear-code-review`](plugins/thermonuclear-code-review/skills/thermonuclear-code-review/SKILL.md): strict structural review, invoked explicitly by name or slash command.
 - [`testing-integration-review`](plugins/thermonuclear-code-review/skills/testing-integration-review/SKILL.md): meaningful test protection across installed artifacts, configuration, transport and recovery.
 - [`scientific-validity-review`](plugins/thermonuclear-code-review/skills/scientific-validity-review/SKILL.md): claim scope, data selection, splitting, metrics and uncertainty. Scientific calibration remains provisional.
+- [`operational-outcome-review`](plugins/thermonuclear-code-review/skills/operational-outcome-review/SKILL.md): recurring stops and requests for a person, judged against a configured priorities document.
 - [`repository-improvement`](plugins/thermonuclear-code-review/skills/repository-improvement/SKILL.md): select, implement, test and deliver authorized findings within supplied allowances.
 - [`repository-review-cycle`](plugins/thermonuclear-code-review/skills/repository-review-cycle/SKILL.md): named jobs with pinned instructions, isolated worktrees and recorded delivery outcomes.
 - [`operational-issue-intake`](plugins/thermonuclear-code-review/skills/operational-issue-intake/SKILL.md): investigate, deduplicate and file sanitized issues with repair plans. Intake remains report-only, including with stale repair-enabled settings.

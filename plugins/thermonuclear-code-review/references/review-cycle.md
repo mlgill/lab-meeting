@@ -32,6 +32,46 @@ The launcher verifies all local machine, checkout and fetch/push identities befo
 
 The private state directory cannot overlap a configured source checkout. Each invocation holds a private OS liveness lease and uses unique run files, fetch refs and worktrees. Reviews and filing proceed concurrently, including same-job runs. A nonblocking repair lease excludes only repairs; busy requests become issue-only for the rest of that run. A short bookkeeping lock merges fresh ledger deltas without provider or git calls under it. Instruction/configuration snapshots and hashes make the receipt reproducible. Completed baselines compare source, configured review policy, PR identities and issue content. The plugin revision is recorded in the receipt (`pin.plugin_sha256`, `pin.plugin_version`) but is not part of the comparison, so a plugin release alone does not reselect an unchanged repository. A baseline written by a release that still included the revision matches when everything else is unchanged, using the revision its own run pinned; failed or interrupted runs cannot establish a clean baseline. Deferred work remains eligible. PRs awaiting human review do not force repeated review while unchanged.
 
+### Outcome-only selection
+
+A repository whose personas include
+[`operational-outcome-review`](../skills/operational-outcome-review/SKILL.md) is
+selected on every manual or scheduled run. Operational records accrue without a
+commit, so no fingerprint decides this. Under `changed-or-pending`:
+
+- When the existing comparison selects the repository (changed source, PRs,
+  issues or policy, pending work, required retry, or an interrupted code review),
+  `selection_reason` is `review-required` and `required_reports` lists every
+  configured persona, as before.
+- When the existing comparison would not select it, `selection_reason` is
+  `outcome-review-only` and `required_reports` is exactly
+  `["operational-outcome-review"]`. The other personas neither run nor report.
+
+An outcome-only result leaves the repository's code review baseline as it was:
+`finish` keeps the ledger entry's `fingerprint`, `retry_required` and `last_run`,
+and adds only pending findings and unmerged PRs that this run produced. An
+interrupted outcome-only run does not force a code review on the next run.
+Whatever the outcome review leaves pending, an issue it files, or a PR it opens
+is a change the existing rule already recognizes, so the next run reviews that
+repository with every persona. A repository without the outcome persona is
+selected exactly as before. `selection = "all"` selects every repository with
+every persona.
+
+### Host application
+
+Start the launcher with `--host-application codex` or `--host-application claude`,
+or set `REVIEW_CYCLE_HOST_APPLICATION`; the argument wins. The receipt, `summary`
+and `status` record `host_application` as `{"value", "source"}` with source
+`argument`, `environment` or `absent`. Nothing is guessed: an absent statement is
+recorded as `unknown`, and such a run resolves model assignments without any
+host override. A stated value selects the matching
+[`model_policy` host overrides](review-configuration.md#per-host-application-overrides).
+`resume` keeps the settings its starter resolved and appends the resuming host
+application to `resumed_by`. Run leases, repair leases, the ledger and provider
+snapshots are OS- and provider-level and do not depend on which host application
+holds them, so two host applications may run the same job against one state
+directory on different days, or concurrently under the existing concurrency rules.
+
 ## Resident protocol
 
 Send one JSON object per stdin line and inspect each reply. Requests may span multiple writes, including UTF-8 character boundaries, but each complete request must end with a newline. An unterminated tail at EOF is rejected before dispatch, even if it contains valid JSON; EOF or interruption leaves the run incomplete. Preserve full report artifacts and wait for the record and finish acknowledgments before reporting success. The operation key is `op`.
@@ -234,7 +274,8 @@ for an authorized source operation invoking the
 scheduler invocation. It does not activate the intake job's schedule.
 
 The packet's `required_reports` is `["investigator"]` in intake mode and the
-configured personas in manual/scheduled review mode. The report uses the resolved
+configured personas in manual/scheduled review mode, or the outcome persona alone
+for an [outcome-only selection](#outcome-only-selection). The report uses the resolved
 investigator role and targets the observed defect; configured personas do not
 force a whole-repository audit. Intake is always report-only. The runtime rejects
 `acquire-repair`, nonempty implementation selection and repair/PR outcome records,

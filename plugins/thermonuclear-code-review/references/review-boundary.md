@@ -58,6 +58,7 @@ When the change touches more files than you can read closely:
 ## Match effort to the reviewer
 
 - For `testing-integration-review`, trace the supported entry point and real package/configuration/transport boundaries, then inspect assertions and mocks.
+- For `operational-outcome-review`, read the declared outcome sources first and trace only recurring or long-lived causes into source; resolve no comparison range.
 - For `scientific-validity-review`, identify the claim, independent experimental unit and data-to-result path before judging methodology.
 - For `research-code-review`, also identify the research workflow: inputs, outputs, expensive steps, partial artifacts, and what a failed run looks like.
 - For `thermonuclear-code-review`, also measure material growth: changed files, before/after line counts, new branches or flags, duplicated flows, and newly widened public interfaces.

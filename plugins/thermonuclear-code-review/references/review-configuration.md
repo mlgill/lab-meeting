@@ -48,9 +48,10 @@ not count as integer budgets.
 
 | Location | Fields |
 | --- | --- |
-| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, `model_policy`, and `jobs` table. |
-| `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string, `exclude` string array (may be empty), `model_policy`, and explicitly declared `checks`. |
-| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `selection`, `refresh`, `schedule`. |
+| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, `model_policy`, absolute `priorities` path, and `jobs` table. |
+| `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string, `exclude` string array (may be empty), `model_policy`, explicitly declared `checks`, and `outcome_sources`. |
+| `repositories.ID.outcome_sources` | Required positive integer `window_days` and at least one of `paths`, `commands`. Required together with the `operational-outcome-review` persona; see [outcome sources](#outcome-sources-and-priorities). |
+| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `priorities`, `selection`, `refresh`, `schedule`. |
 | `jobs.ID.schedule` | Required boolean `enabled`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
 
 Named jobs require root `machine` and their repository's `remote`, even for
@@ -59,7 +60,8 @@ omit these identity checks; their absence is visible in the output. No named
 job may use an unbound machine or remote.
 
 Supported personas are `thermonuclear-code-review`, `research-code-review`,
-`scientific-validity-review`, and `testing-integration-review`. The helper
+`scientific-validity-review`, `testing-integration-review`, and
+`operational-outcome-review`. The helper
 validates these names; it does not decide whether a persona is appropriate or
 scientifically calibrated. Each repository retains its own personas unless an
 explicit job list replaces them for every selected repository. The list is
@@ -133,6 +135,71 @@ Use the resident's `run-check` operation for these declarations; see
 Repositories without `checks` retain their existing behavior. An older package
 rejects the new key, so release the reviewed producer and its private configuration
 companion together before enabling it. No scheduler or separate ledger is added.
+
+### Outcome sources and priorities
+
+[`operational-outcome-review`](../skills/operational-outcome-review/SKILL.md)
+starts from records of what a repository's operations did. A repository that
+lists this persona must declare `outcome_sources`, and a repository that declares
+`outcome_sources` must list the persona; either one alone is an error. A job-level
+or `--persona` selection of the persona for a repository without sources is also
+an error.
+
+```toml
+[repositories.example]
+path = "/absolute/path/to/checkout"
+remote = "https://github.com/owner/repository.git"
+personas = ["testing-integration-review", "operational-outcome-review"]
+
+[repositories.example.outcome_sources]
+window_days = 14
+
+[[repositories.example.outcome_sources.paths]]
+id = "run-history"
+path = "/absolute/state/history.json"
+
+[[repositories.example.outcome_sources.paths]]
+id = "run-reports"
+path = "/absolute/state/runs/*/report.md"
+
+[[repositories.example.outcome_sources.commands]]
+id = "health-audit"
+argv = ["/absolute/bin/tool", "audit", "--json"]
+read_only = true
+```
+
+- `window_days`: required positive integer; the period of records the review considers.
+- `paths`: nonempty array. Each entry has exactly `id` and absolute `path`. A
+  path names a file, a directory (its direct files are read), or a `*` wildcard
+  pattern. The recursive `**` wildcard is rejected. `~` is not expanded.
+- `commands`: nonempty array. Each entry has exactly `id`, nonempty string array
+  `argv`, and `read_only = true`. Any other `read_only` value, or its absence, is
+  an error: the declaration is the configuration owner's statement, made after
+  reading the command's source, that it writes nothing and contacts no service.
+  The helper cannot verify that statement.
+- Source `id` values are lowercase letters, digits and hyphens, unique across
+  both arrays of one repository. Reports cite sources by `id`.
+
+The helper validates these declarations and never reads a source or runs a
+command; `validate` and `resolve` do not require a source to exist. The reviewing
+agent reads the paths and runs only the declared commands, with exactly these
+arguments. A source that is unavailable at review time is reported and the
+review continues.
+
+`priorities` is an absolute path to the owner's priorities document, at the root
+or on a job; a job value replaces the root value for that job. Resolution returns
+it in `values` with its source and, when a selected repository uses the outcome
+persona, requires an existing nonempty file. It has no default path. When it is
+absent and the outcome persona is selected, `unspecified` lists `priorities` and
+the persona judges against the plugin's
+[neutral levels](../skills/operational-outcome-review/references/priority-levels.md),
+naming them in its report. The plugin ships no person's priorities. The path is
+not part of the changed-or-pending comparison, so naming or moving the document
+does not reselect any repository for code review.
+
+In a lifecycle job with `selection = "changed-or-pending"`, a repository with the
+outcome persona is reviewed on every run; see
+[outcome-only selection](review-cycle.md#outcome-only-selection).
 
 Schedule metadata does not register or synchronize a schedule. Both boolean
 values validate, but the runtime must reject scheduled invocation unless
@@ -291,7 +358,7 @@ reasoning_effort = "medium"
 Replace example model IDs with exact IDs supported by the execution host. Root
 `model_policy` accepts only `roles`; repository and job policies accept `roles`
 and `personas`. Role names are `reviewer`, `implementer`, `organizer`, and `investigator`; an
-independent final reviewer uses `reviewer`. Persona names are the four supported
+independent final reviewer uses `reviewer`. Persona names are the supported
 review personas. Assignments accept only `model` and `reasoning_effort`; either
 field may inherit separately. Empty policies/tables are errors. Model IDs must
 be nonempty identifier strings without whitespace; effort strings are `none`,
@@ -308,6 +375,39 @@ persona overlays. CLI `resolve --model-policy '{"roles":{"reviewer":{
 configuration. Each effective configured assignment requires both fields after
 inheritance; missing values fail resolution. Schema-only validation checks
 policy syntax; resolution checks effective completeness.
+
+### Per-host-application overrides
+
+One job definition can be run by more than one host application (see
+[assistant adapters](assistant-adapters.md)), and model IDs are specific to each.
+Any `model_policy` table may carry an optional `hosts` table keyed by host
+application, `codex` or `claude`; any other key is an error. Each entry is a
+policy of the same shape as its parent (`roles` at the root; `roles` and
+`personas` for a repository or job) and cannot nest another `hosts` table.
+
+```toml
+[model_policy.roles.reviewer]
+model = "HOST_MODEL_ID"
+reasoning_effort = "medium"
+[model_policy.hosts.claude.roles.reviewer]
+model = "OTHER_HOST_MODEL_ID"
+[repositories.example.model_policy.hosts.claude.personas.testing-integration-review]
+reasoning_effort = "high"
+```
+
+Keys outside `hosts` keep their meaning and apply to every host application. A
+`hosts.NAME` entry is read only when resolution is told the host application:
+`resolve --host-application NAME`, `resolve_cycle(..., host_application=NAME)`,
+or a cycle started with a stated host application. It is then applied directly
+after the policy that contains it, so the order is root, root host, repository,
+repository host, job, job host, task, task host; roles still precede personas
+within the root/repository group. Without a stated host application every
+`hosts` table is ignored and resolution is exactly what it was before this key
+existed; the result then names no `host_application`. Completeness is checked on
+the effective assignments. With a stated host application, each lifecycle
+repository also returns `model_assignments_shared`, the assignments without any
+host override, which the cycle uses for its changed-or-pending comparison so
+that alternating host applications do not reselect unchanged repositories.
 
 Resolved single-repository output and each lifecycle repository contain
 `model_assignments.roles` and `.personas`; each assignment has `values` and

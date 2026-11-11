@@ -23,7 +23,12 @@ _spec.loader.exec_module(checks)
 PERSONAS = {
     "thermonuclear-code-review", "research-code-review",
     "scientific-validity-review", "testing-integration-review",
+    "operational-outcome-review",
 }
+# Starts from declared outcome sources instead of a diff; requires them in configuration.
+OUTCOME_PERSONA = "operational-outcome-review"
+# Host applications named in references/assistant-adapters.md.
+HOST_APPLICATIONS = {"codex", "claude"}
 DELIVERIES = {"review", "fix", "commit", "pr", "merge"}
 RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "max_filed_issues", "final_review"}
 CYCLE_KEYS = {"selection", "refresh"}
@@ -64,10 +69,50 @@ def personas(value, label):
     require(not set(value) - PERSONAS, f"{label}: unknown personas: {sorted(set(value) - PERSONAS)}")
 
 
-def validate_model_policy(policy, label, root=False):
-    table(policy, {"roles"} if root else {"roles", "personas"}, set(), label)
+def validate_outcome_sources(value, label):
+    """Evidence an outcome review may read: files and explicitly read-only commands. Nothing is run here."""
+    table(value, {"window_days", "paths", "commands"}, {"window_days"}, label)
+    require(type(value["window_days"]) is int and value["window_days"] > 0,
+            f"{label}.window_days: expected positive integer")
+    require("paths" in value or "commands" in value, f"{label}: expected paths or commands")
+    seen = set()
+    for group, allowed in (("paths", {"id", "path"}), ("commands", {"id", "argv", "read_only"})):
+        if group not in value:
+            continue
+        entries = value[group]
+        require(type(entries) is list and bool(entries), f"{label}.{group}: expected nonempty array of tables")
+        for index, entry in enumerate(entries):
+            location = f"{label}.{group}[{index}]"
+            table(entry, allowed, allowed, location)
+            string(entry["id"], f"{location}.id")
+            require(re.fullmatch(r"[a-z0-9][a-z0-9-]*", entry["id"]) is not None,
+                    f"{location}.id: expected lowercase letters, digits and hyphens")
+            require(entry["id"] not in seen, f"{label}: duplicate source id: {entry['id']}")
+            seen.add(entry["id"])
+            if group == "paths":
+                string(entry["path"], f"{location}.path")
+                require(Path(entry["path"]).is_absolute(), f"{location}.path: expected absolute path")
+                require("**" not in entry["path"], f"{location}.path: recursive ** wildcard is not supported")
+            else:
+                require(type(entry["argv"]) is list and bool(entry["argv"]),
+                        f"{location}.argv: expected nonempty array of strings")
+                for item in entry["argv"]:
+                    string(item, f"{location}.argv")
+                require(entry["read_only"] is True,
+                        f"{location}.read_only: expected explicit true; only declared read-only commands may run")
+
+
+def validate_model_policy(policy, label, root=False, host=False):
+    allowed = {"roles"} if root else {"roles", "personas"}
+    table(policy, allowed if host else allowed | {"hosts"}, set(), label)
     require(bool(policy), f"{label}: expected nonempty policy")
     for group, assignments in policy.items():
+        if group == "hosts":
+            table(assignments, HOST_APPLICATIONS, set(), f"{label}.hosts")
+            require(bool(assignments), f"{label}.hosts: expected nonempty host application overrides")
+            for name, override in assignments.items():
+                validate_model_policy(override, f"{label}.hosts.{name}", root=root, host=True)
+            continue
         names = MODEL_ROLES if group == "roles" else PERSONAS
         table(assignments, names, set(), f"{label}.{group}")
         require(bool(assignments), f"{label}.{group}: expected nonempty assignments")
@@ -85,9 +130,22 @@ def validate_model_policy(policy, label, root=False):
                             f"{location}.reasoning_effort: unsupported reasoning string")
 
 
-def resolve_models(config, path, repo_id, job, selected_personas, task_policy=None):
-    """Return only explicit assignments, preserving the origin of each field."""
+def host_application(value, label):
+    string(value, label)
+    require(value in HOST_APPLICATIONS, f"{label}: expected one of {sorted(HOST_APPLICATIONS)}")
+
+
+def resolve_models(config, path, repo_id, job, selected_personas, task_policy=None, host=None, complete=True):
+    """Return only explicit assignments, preserving the origin of each field.
+
+    With a host application, each policy's `hosts.HOST` override applies directly after that policy.
+    """
     roles, persona_assignments = {}, {}
+
+    def with_host(policy, source):
+        if host is not None and "hosts" in policy and host in policy["hosts"]:
+            return [(policy, source), (policy["hosts"][host], f"{source}.hosts.{host}")]
+        return [(policy, source)]
 
     def overlay(target, fields, source):
         for key, value in fields.items():
@@ -99,10 +157,10 @@ def resolve_models(config, path, repo_id, job, selected_personas, task_policy=No
 
     layers = []
     if "model_policy" in config:
-        layers.append((config["model_policy"], f"{path}:model_policy"))
+        layers.extend(with_host(config["model_policy"], f"{path}:model_policy"))
     if repo_id is not None and "model_policy" in config["repositories"][repo_id]:
-        layers.append((config["repositories"][repo_id]["model_policy"],
-                       f"{path}:repositories.{repo_id}.model_policy"))
+        layers.extend(with_host(config["repositories"][repo_id]["model_policy"],
+                                f"{path}:repositories.{repo_id}.model_policy"))
     # Roles at root/repository level precede repository persona assignments.
     for policy, source in layers:
         if "roles" in policy:
@@ -123,10 +181,10 @@ def resolve_models(config, path, repo_id, job, selected_personas, task_policy=No
                         f"{source}.personas.{persona}")
     task_layers = []
     if job is not None and "model_policy" in job[1]:
-        task_layers.append((job[1]["model_policy"], f"{path}:jobs.{job[0]}.model_policy"))
+        task_layers.extend(with_host(job[1]["model_policy"], f"{path}:jobs.{job[0]}.model_policy"))
     if task_policy is not None:
         validate_model_policy(task_policy, "invocation.model_policy")
-        task_layers.append((task_policy, "invocation:model_policy"))
+        task_layers.extend(with_host(task_policy, "invocation:model_policy"))
     for policy, source in task_layers:
         if "roles" in policy:
             for role, fields in policy["roles"].items():
@@ -142,7 +200,7 @@ def resolve_models(config, path, repo_id, job, selected_personas, task_policy=No
                     overlay(persona_assignments[persona], policy["personas"][persona],
                             f"{source}.personas.{persona}")
     persona_assignments = {name: value for name, value in persona_assignments.items() if value["values"]}
-    for group, assignments in (("roles", roles), ("personas", persona_assignments)):
+    for group, assignments in (("roles", roles), ("personas", persona_assignments)) if complete else ():
         for name, assignment in assignments.items():
             require(set(assignment["values"]) == MODEL_FIELDS,
                     f"model assignment {group}.{name}: requires explicit model and reasoning_effort after inheritance")
@@ -171,6 +229,28 @@ def run_fields(value, label, complete):
                 f"{label}: merge requires explicit final_review = true")
 
 
+def priorities(value, label):
+    string(value, label)
+    require(Path(value).is_absolute(), f"{label}: expected absolute path")
+
+
+def outcome_requirements(selected_personas, values, label):
+    require(OUTCOME_PERSONA not in selected_personas or "outcome_sources" in values,
+            f"{label}: {OUTCOME_PERSONA} requires configured outcome_sources")
+
+
+def priorities_document(values, sources, config, path, job_id, job, needed):
+    """Record the configured priorities path; when an outcome review will read it, it must be a nonempty file."""
+    if job is not None and "priorities" in job:
+        values["priorities"], sources["priorities"] = job["priorities"], f"{path}:jobs.{job_id}.priorities"
+    elif "priorities" in config:
+        values["priorities"], sources["priorities"] = config["priorities"], f"{path}:priorities"
+    if needed and "priorities" in values:
+        document = Path(values["priorities"])
+        require(document.is_file() and document.stat().st_size > 0,
+                f"priorities: expected existing nonempty file: {document}")
+
+
 def job_repositories(job, label):
     require(("repository" in job) != ("repositories" in job),
             f"{label}: provide exactly one of repository or repositories")
@@ -184,7 +264,7 @@ def job_repositories(job, label):
 def read_config(path):
     with path.open("rb") as stream:
         config = tomllib.load(stream)
-    table(config, {"schema_version", "machine", "state_dir", "repositories", "jobs", "model_policy"},
+    table(config, {"schema_version", "machine", "state_dir", "repositories", "jobs", "model_policy", "priorities"},
           {"schema_version", "repositories"}, "config")
     require(type(config["schema_version"]) is int and config["schema_version"] == 1,
             "schema_version: expected integer 1")
@@ -195,12 +275,15 @@ def read_config(path):
         require(Path(config["state_dir"]).is_absolute(), "state_dir: expected absolute path")
     if "model_policy" in config:
         validate_model_policy(config["model_policy"], "model_policy", root=True)
+    if "priorities" in config:
+        priorities(config["priorities"], "priorities")
     repos = config["repositories"]
     require(type(repos) is dict and bool(repos), "repositories: expected nonempty table")
     for name, repo in repos.items():
         string(name, "repository ID")
         label = f"repositories.{name}"
-        table(repo, {"path", "remote", "personas", "exclude", "model_policy", "checks"}, {"path", "personas"}, label)
+        table(repo, {"path", "remote", "personas", "exclude", "model_policy", "checks", "outcome_sources"},
+              {"path", "personas"}, label)
         if "checks" in repo:
             require(type(repo['checks']) is list and repo['checks'], f'{label}.checks: expected explicit nonempty check list')
             try:
@@ -218,13 +301,19 @@ def read_config(path):
             string(repo["remote"], f"{label}.remote")
         if "exclude" in repo:
             strings(repo["exclude"], f"{label}.exclude", nonempty=False)
+        if "outcome_sources" in repo:
+            validate_outcome_sources(repo["outcome_sources"], f"{label}.outcome_sources")
+        require((OUTCOME_PERSONA in repo["personas"]) == ("outcome_sources" in repo),
+                f"{label}: {OUTCOME_PERSONA} and outcome_sources must be declared together")
     if "jobs" in config:
         require(type(config["jobs"]) is dict, "jobs: expected table")
         for name, job in config["jobs"].items():
             string(name, "job ID")
             label = f"jobs.{name}"
-            table(job, RUN_KEYS | CYCLE_KEYS | {"repository", "repositories", "schedule", "model_policy"},
+            table(job, RUN_KEYS | CYCLE_KEYS | {"repository", "repositories", "schedule", "model_policy", "priorities"},
                   {"scope", "delivery"}, label)
+            if "priorities" in job:
+                priorities(job["priorities"], f"{label}.priorities")
             if "model_policy" in job:
                 validate_model_policy(job["model_policy"], f"{label}.model_policy")
             repo_ids = job_repositories(job, label)
@@ -233,6 +322,9 @@ def read_config(path):
                 require("remote" in repos[repo_id], f"{label}: named jobs require repository remote: {repo_id}")
             require("machine" in config, f"{label}: named jobs require machine binding")
             run_fields(job, label, complete=True)
+            if "personas" in job:
+                for repo_id in repo_ids:
+                    outcome_requirements(job["personas"], repos[repo_id], f"{label}: repository {repo_id}")
             if "selection" in job:
                 require(job["selection"] in ("all", "changed-or-pending"),
                         f"{label}.selection: expected all or changed-or-pending")
@@ -276,13 +368,15 @@ def verify_checkout(values):
     return verified
 
 
-def resolve_cycle(config_path, job_id, model_policy=None):
+def resolve_cycle(config_path, job_id, model_policy=None, host_application=None):
     """Resolve an explicit lifecycle job without fetching, creating state, or executing work."""
     path = Path(config_path).expanduser().resolve()
-    return _resolve_cycle(read_config(path), path, job_id, model_policy)
+    return _resolve_cycle(read_config(path), path, job_id, model_policy, host=host_application)
 
 
-def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=None):
+def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=None, host=None):
+    if host is not None:
+        host_application(host, "host application")
     require("jobs" in config and job_id in config["jobs"], f"unknown job: {job_id}")
     job = config["jobs"][job_id]
     for key in ("machine", "state_dir"):
@@ -307,7 +401,8 @@ def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=No
             personas(selected_personas, "run.personas")
             repo_values["personas"] = selected_personas
             repo_sources["personas"] = "invocation:--persona"
-        assignments = resolve_models(config, path, repo_id, (job_id, job), repo_values["personas"], model_policy)
+        outcome_requirements(repo_values["personas"], repo_values, f"repository {repo_id}")
+        assignments = resolve_models(config, path, repo_id, (job_id, job), repo_values["personas"], model_policy, host)
         verification = verify_checkout({**repo_values, "machine": values["machine"]})
         push_urls = git(repo_values["path"], "remote", "get-url", "--push", "--all", "origin").splitlines()
         require(push_urls == [repo_values["remote"]],
@@ -315,10 +410,21 @@ def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=No
         verification["push_origin"] = push_urls[0]
         repositories.append({"id": repo_id, "values": repo_values,
                              "sources": repo_sources, "verification": verification, "model_assignments": assignments})
-    return {"status": "resolved", "execution": "preview_only",
-            "selection": {"config": str(path), "job": job_id, "repositories": repo_ids},
-            "values": values, "sources": sources, "repositories": repositories,
-            "unspecified": sorted({"max_issues", "max_prs", "max_filed_issues", "final_review", "schedule"} - set(values))}
+        if host is not None:
+            # What the assignments are without any host override: the same for every host application,
+            # so a cycle can compare repositories across runs started by different ones.
+            repositories[-1]["model_assignments_shared"] = resolve_models(
+                config, path, repo_id, (job_id, job), repo_values["personas"], model_policy, complete=False)
+    outcome = any(OUTCOME_PERSONA in repo["values"]["personas"] for repo in repositories)
+    priorities_document(values, sources, config, path, job_id, job, outcome)
+    optional = {"max_issues", "max_prs", "max_filed_issues", "final_review", "schedule"} | ({"priorities"} if outcome else set())
+    result = {"status": "resolved", "execution": "preview_only",
+              "selection": {"config": str(path), "job": job_id, "repositories": repo_ids},
+              "values": values, "sources": sources, "repositories": repositories,
+              "unspecified": sorted(optional - set(values))}
+    if host is not None:
+        result["host_application"] = host
+    return result
 
 
 def resolve(args):
@@ -346,7 +452,7 @@ def resolve(args):
             if "repositories" in job:
                 require(args.machine is None and args.remote is None,
                         "--machine and --remote cannot override configured identity")
-                result = _resolve_cycle(config, config_path, args.job, task_policy, args.personas)
+                result = _resolve_cycle(config, config_path, args.job, task_policy, args.personas, args.host_application)
                 for key in RUN_KEYS:
                     value = getattr(args, key)
                     if value is None:
@@ -359,6 +465,7 @@ def resolve(args):
                 run_fields(result["values"], "run", complete=True)
                 for repo in result["repositories"]:
                     personas(repo["values"]["personas"], "run.personas")
+                    outcome_requirements(repo["values"]["personas"], repo["values"], f"repository {repo['id']}")
                 result["unspecified"] = sorted(set(result["unspecified"]) - set(result["values"]))
                 return result
             repo_id = job["repository"]
@@ -387,16 +494,24 @@ def resolve(args):
             add(key, value, f"invocation:--{flag}")
     require("personas" in values, "personas: select at least one persona explicitly")
     run_fields(values, "run", complete=True)
+    outcome_requirements(values["personas"], values, "run")
+    if args.host_application is not None:
+        host_application(args.host_application, "--host-application")
+    if args.config is not None:
+        priorities_document(values, sources, config, config_path, args.job, job, OUTCOME_PERSONA in values["personas"])
     for key in ("path", "machine", "remote"):
         if key in values:
             string(values[key], key)
     assignments = resolve_models(config, config_path, repo_id,
-        (args.job, job) if job is not None else None, values["personas"], task_policy)
+        (args.job, job) if job is not None else None, values["personas"], task_policy, args.host_application)
     verification = verify_checkout(values)
-    return {"status": "resolved", "execution": "preview_only", "selection": selection,
-            "values": values, "sources": sources,
-            "unspecified": sorted((RUN_KEYS | {"exclude", "remote", "machine", "schedule"}) - set(values)),
-            "verification": verification, "model_assignments": assignments}
+    result = {"status": "resolved", "execution": "preview_only", "selection": selection,
+              "values": values, "sources": sources,
+              "unspecified": sorted((RUN_KEYS | {"exclude", "remote", "machine", "schedule"}) - set(values)),
+              "verification": verification, "model_assignments": assignments}
+    if args.host_application is not None:
+        result["host_application"] = args.host_application
+    return result
 
 
 def main():
@@ -408,6 +523,7 @@ def main():
     for name in ("config", "job", "repo", "path", "scope", "delivery", "remote", "machine"):
         preview.add_argument(f"--{name}")
     preview.add_argument("--model-policy", help="explicit task model policy as JSON")
+    preview.add_argument("--host-application", help="host application whose model_policy hosts overrides apply")
     preview.add_argument("--persona", dest="personas", action="append")
     preview.add_argument("--max-issues", type=int)
     preview.add_argument("--max-prs", type=int)

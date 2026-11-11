@@ -80,6 +80,26 @@ def acquire_lock(path, *, shared=False):
 ABORTED = 'explicit abort'
 # Format of the resumable state inside a receipt; resume and status read only this format.
 STATE_FORMAT = 1
+# The persona that reads declared outcome sources; it runs on every cycle for a repository that configures it.
+OUTCOME_PERSONA = 'operational-outcome-review'
+# Selection reason of a repository whose code review is current and which is reviewed for outcomes alone.
+OUTCOME_ONLY = 'outcome-review-only'
+HOST_ENVIRONMENT = 'REVIEW_CYCLE_HOST_APPLICATION'
+
+
+def host_identity(argument, environment):
+    """Which host application runs this resident, from an explicit statement only; never guessed."""
+    for value, source in ((argument, 'argument'), (environment.get(HOST_ENVIRONMENT), 'environment')):
+        if value is not None:
+            require(re.fullmatch(r'[a-z0-9][a-z0-9-]*', value) is not None,
+                    f'host application from {source} must be a lowercase identifier')
+            return {'value': value, 'source': source}
+    return {'value': 'unknown', 'source': 'absent'}
+
+
+def code_review_selected(state):
+    """Whether a run selected this repository for its code review personas, not for outcomes alone."""
+    return state['selected'] and state.get('selection_reason') != OUTCOME_ONLY
 
 
 def run_active(directory):
@@ -176,7 +196,7 @@ def describe_run(state, receipt):
                     for rid, record in receipt['records'].items() if record['prs']}}
     if blocker is not None:
         item['not_resumable'] = blocker
-    for key in ('ended_at', 'end_reason', 'takeover_error'):
+    for key in ('ended_at', 'end_reason', 'takeover_error', 'host_application', 'resumed_by'):
         if key in receipt:
             item[key] = receipt[key]
     return item
@@ -479,7 +499,8 @@ class Cycle:
         except ValueError as error:
             raise CycleError(str(error)) from error
 
-    def __init__(self, config, job, mode, *, plugin_root=None, resolver=None, provider=None, repository=None, graph_probe=None):
+    def __init__(self, config, job, mode, *, plugin_root=None, resolver=None, provider=None, repository=None, graph_probe=None,
+                 host_application=None):
         self.closed = False
         self.graph_process = None
         self.started = False
@@ -491,7 +512,10 @@ class Cycle:
         resolve = resolver if resolver is not None else load_resolver(self.plugin_root)
         # Resolver verifies EVERY local checkout before the first provider/network call.
         config_bytes = self.config_path.read_bytes()
-        self.resolved = resolve(self.config_path, job)
+        self.host = host_application if host_application is not None else host_identity(None, {})
+        # An unstated host application resolves exactly as before; a stated one also applies its model overrides.
+        self.resolved = (resolve(self.config_path, job) if self.host['value'] == 'unknown'
+                         else resolve(self.config_path, job, host_application=self.host['value']))
         require(self.config_path.read_bytes() == config_bytes, 'configuration changed during resolution')
         self.values = self.resolved['values']
         require(mode in {'manual', 'scheduled', 'intake'}, 'invalid execution mode')
@@ -539,7 +563,7 @@ class Cycle:
                     previous_receipt = json.loads(previous_path.read_text())
                     if previous_receipt['status'] not in {'completed', 'completed-with-deferrals'} and not run_active(previous_path.parent):
                         previous_cycle = {'receipt_path': str(previous_path), 'status': previous_receipt['status'], 'run_id': previous_id}
-                        interrupted_repositories = {rid for rid, state in previous_receipt['repositories'].items() if state['selected']}
+                        interrupted_repositories = {rid for rid, state in previous_receipt['repositories'].items() if code_review_selected(state)}
                         if not previous_receipt['repositories']:
                             interrupted_repositories = {repo['id'] for repo in self.resolved['repositories']}
                 except (OSError, ValueError, KeyError, TypeError):
@@ -569,7 +593,7 @@ class Cycle:
                         continue
                     for rid, state in prior['repositories'].items():
                         baseline = self.ledger['repositories'].get(rid)
-                        if not state['selected'] or baseline is None:
+                        if not code_review_selected(state) or baseline is None:
                             continue
                         completed = json.loads((self.state / 'runs' / baseline['last_run'] / 'receipt.json').read_text())
                         if prior['started_at'] > completed['started_at']:
@@ -580,6 +604,7 @@ class Cycle:
             self.receipt = {'schema_version': 1, 'state_format': STATE_FORMAT, 'run_id': self.run_id, 'job': job, 'mode': mode,
                             # No control channel exists until a resident main loop opens one.
                             'takeover': 'unavailable', 'takeover_error': 'resident opened no control channel',
+                            'host_application': self.host,
                             'started_at': now(), 'status': 'incomplete', 'selection_frozen': False,
                             'selected_issues': [], 'records': {}, 'repositories': {},
                             'delivery_contract_version': 1, 'delivery_requirements': [], 'completion_contract_version': 1,
@@ -629,6 +654,10 @@ class Cycle:
                             known.add(self.fingerprint(repo, prepared, legacy_plugin=baseline_plugins[rid]))
                         state['selected'] = (previous['fingerprint'] not in known or bool(previous['pending']) or previous['retry_required'] or rid in interrupted_repositories)
                     state['selection_reason'] = 'review-required' if state['selected'] else 'unchanged-without-pending-work'
+                    if not state['selected'] and OUTCOME_PERSONA in repo['values']['personas']:
+                        # Outcomes accrue without a commit: this persona alone reviews an otherwise current repository.
+                        state['selected'] = True
+                        state['selection_reason'] = OUTCOME_ONLY
                     if state['selected']:
                         self.provider.create_worktree(repo, prepared)
                     else:
@@ -676,7 +705,8 @@ class Cycle:
         intents.clear()
 
     @classmethod
-    def resume(cls, config, job, run_id, *, take_over=False, plugin_root=None, resolver=None, provider=None, graph_probe=None):
+    def resume(cls, config, job, run_id, *, take_over=False, plugin_root=None, resolver=None, provider=None, graph_probe=None,
+               host_application=None):
         """Continue an interrupted run in this process from its receipt.
 
         A run whose resident process is alive is refused with Busy unless
@@ -735,6 +765,9 @@ class Cycle:
             for key in ('ended_at', 'end_reason'):
                 receipt.pop(key, None)
             receipt.update(takeover='unavailable', takeover_error='resident opened no control channel')
+            self.host = host_application if host_application is not None else host_identity(None, {})
+            # The run keeps the settings its starter resolved; each resuming host application is recorded beside them.
+            receipt['resumed_by'] = (receipt['resumed_by'] if 'resumed_by' in receipt else []) + [{'at': now(), 'host_application': self.host}]
             self.settle_ledger_intent()
             # The previous resident's probe is gone with it; this process observes the graph itself.
             self.start_graph_probe(graph_probe if graph_probe is not None else graph_probe_argv(receipt['pin']['plugin_root']))
@@ -755,7 +788,11 @@ class Cycle:
         """What makes a repository worth reviewing again. The plugin revision is receipt metadata, not part of it."""
         identities = [{key: pr[key] for key in ('number', 'head', 'head_ref', 'head_repository', 'base', 'base_ref', 'base_repository', 'draft')}
                       for pr in prepared['open_prs']]
-        value = {'repository': repo['values'], 'model_assignments': repo['model_assignments'], 'policy': self.values,
+        # Host-specific model overrides are not review policy: the baseline is shared by every host application.
+        assignments = repo['model_assignments_shared'] if 'model_assignments_shared' in repo else repo['model_assignments']
+        # Where the owner's priorities document lives is read by the outcome review alone; moving it changes no code review.
+        policy = {key: value for key, value in self.values.items() if key != 'priorities'}
+        value = {'repository': repo['values'], 'model_assignments': assignments, 'policy': policy,
                  'review_mode': 'intake' if self.mode == 'intake' else 'review',
                  'head': prepared['head'], 'open_prs': identities, 'open_issues': prepared['open_issues']}
         if legacy_plugin is not None:
@@ -852,6 +889,7 @@ class Cycle:
                 item['coverage_status'] = 'complete' if all(check['state'] == 'passed' for check in item['checks']) else 'deferred'
             repositories.append(item)
         return {'status': 'active' if not self.closed else self.receipt['status'], 'run_id': self.run_id, 'mode': self.mode,
+                **({key: self.receipt[key] for key in ('host_application', 'resumed_by') if key in self.receipt}),
                 **progress(self.receipt),
                 'graph': self.graph_state(), 'degraded': bool(self.degraded()), 'degraded_reasons': self.degraded(),
                 'repair_allowed': self.mode != 'intake' and self.values['delivery'] in {'pr', 'merge'} and self.values['max_issues'] > 0,
@@ -1017,7 +1055,11 @@ class Cycle:
         return {'path': str(resolved.relative_to(self.run_dir)), 'sha256': file_hash(resolved)}
 
     def required_reports(self, repo):
-        return ['investigator'] if self.mode == 'intake' else repo['configuration']['values']['personas']
+        if self.mode == 'intake':
+            return ['investigator']
+        if repo.get('selection_reason') == OUTCOME_ONLY:
+            return [OUTCOME_PERSONA]
+        return repo['configuration']['values']['personas']
 
     def check_result(self, repo, check):
         atom = repo['check_results'][check['id']]
@@ -1535,7 +1577,14 @@ class Cycle:
             awaiting_prs = [pr for pr in record['prs'] if pr['delivery_state'] not in {'merged-primary', 'merged', 'merged-existing'}]
             backlog = [{**item, 'repository': rid} for item in record['deferred_findings']]
             pending = {item['id']: item for item in pending + new_issues + backlog}
-            if checks_deferred or completion_pending or delivery_deferred or provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
+            if repo.get('selection_reason') == OUTCOME_ONLY:
+                # The code review baseline belongs to the run that reviewed the code: its fingerprint,
+                # retry state and run stay as they are. Only work this run produced is added.
+                prior = ledger['repositories'][rid]
+                kept = {pr['number']: pr for pr in prior['awaiting_prs']}
+                kept.update({pr['number']: pr for pr in awaiting_prs})
+                ledger['repositories'][rid] = {**prior, 'pending': list(pending.values()), 'awaiting_prs': list(kept.values())}
+            elif checks_deferred or completion_pending or delivery_deferred or provider_failed or backlog_pending or record['status'] == 'deferred' or record['deferred_findings'] or any(item['status'] == 'deferred' for item in record['issues']):
                 prior = ledger['repositories'].get(rid)
                 ledger['repositories'][rid] = {'fingerprint': prior['fingerprint'] if prior is not None else None,
                                               'pending': list(pending.values()), 'awaiting_prs': awaiting_prs, 'retry_required': True, 'last_run': self.run_id}
@@ -1680,6 +1729,8 @@ def main():
     parser.add_argument('--job', required=True)
     parser.add_argument('--repository', help='Explicit configured owner repository for intake mode only')
     parser.add_argument('--run-id', help='Run to continue (resume, required) or inspect (status, optional)')
+    parser.add_argument('--host-application',
+                        help=f'Host application running this resident (see assistant adapters); otherwise ${HOST_ENVIRONMENT}, else recorded as unknown')
     parser.add_argument('--take-over', action='store_true',
                         help='With resume: ask a live resident of that same run to release instead of reporting busy')
     args = parser.parse_args()
@@ -1700,9 +1751,11 @@ def main():
         require(args.mode == 'resume' or not args.take_over, '--take-over applies to resume only')
         if args.mode == 'resume':
             require(args.repository is None, 'resume takes its repository scope from the run')
-            cycle = Cycle.resume(args.config, args.job, args.run_id, take_over=args.take_over)
+            cycle = Cycle.resume(args.config, args.job, args.run_id, take_over=args.take_over,
+                                 host_application=host_identity(args.host_application, os.environ))
         else:
-            cycle = Cycle(args.config, args.job, args.mode, repository=args.repository)
+            cycle = Cycle(args.config, args.job, args.mode, repository=args.repository,
+                          host_application=host_identity(args.host_application, os.environ))
         takeover = Takeover(cycle.run_dir)
         cycle.control(takeover)
         with machine_input(sys.stdin), signal_wakeup() as wakeup:

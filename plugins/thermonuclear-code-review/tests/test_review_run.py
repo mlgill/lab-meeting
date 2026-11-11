@@ -378,6 +378,202 @@ reasoning_effort = "medium"
         self.assertEqual(output["execution"], "preview_only")
         self.assertFalse((self.root / "state").exists())
 
+    OUTCOME = "operational-outcome-review"
+
+    def outcome_config(self, sources=None, personas=True):
+        """The lifecycle fixture with the outcome persona and its sources on the first repository."""
+        if not hasattr(self, "lifecycle_source"):
+            self.lifecycle_source, _ = self.cycle_config()
+        source = self.lifecycle_source
+        if personas:
+            source = source.replace(f'personas = ["{PERSONA}", "testing-integration-review"]',
+                                    f'personas = ["{PERSONA}", "{self.OUTCOME}"]')
+        declared = sources if sources is not None else f"""
+[repositories.example.outcome_sources]
+window_days = 14
+[[repositories.example.outcome_sources.paths]]
+id = "run-history"
+path = {json.dumps(str(self.root / "history.json"))}
+[[repositories.example.outcome_sources.paths]]
+id = "run-reports"
+path = {json.dumps(str(self.root / "runs" / "*" / "report.md"))}
+[[repositories.example.outcome_sources.commands]]
+id = "health-audit"
+argv = ["tool", "audit", "--json", "--json"]
+read_only = true
+"""
+        source = source.replace("[repositories.second]", declared + "[repositories.second]")
+        self.config.write_text(source)
+        return source
+
+    def test_outcome_sources_resolve_without_reading_or_running_them(self):
+        self.outcome_config()
+        self.success(self.call("validate", "--config", str(self.config)))
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        first, second = output["repositories"]
+        sources = first["values"]["outcome_sources"]
+        self.assertEqual(sources["window_days"], 14)
+        self.assertEqual([item["id"] for item in sources["paths"]], ["run-history", "run-reports"])
+        self.assertEqual(sources["commands"], [{"id": "health-audit", "argv": ["tool", "audit", "--json", "--json"], "read_only": True}])
+        self.assertTrue(first["sources"]["outcome_sources"].endswith("repositories.example.outcome_sources"))
+        self.assertNotIn("outcome_sources", second["values"])
+        # Declared sources need not exist, and no default priorities path is supplied.
+        self.assertFalse((self.root / "history.json").exists())
+        self.assertNotIn("priorities", output["values"])
+        self.assertIn("priorities", output["unspecified"])
+
+    def test_outcome_sources_reject_unknown_keys_and_malformed_entries(self):
+        head = "[repositories.example.outcome_sources]\n"
+        path = '[[repositories.example.outcome_sources.paths]]\nid = "history"\npath = "/state/history.json"\n'
+        command = '[[repositories.example.outcome_sources.commands]]\nid = "audit"\nargv = ["tool"]\n'
+        cases = [
+            (head + path, "missing keys: ['window_days']"),
+            (head + "window_days = 0\n" + path, "positive integer"),
+            (head + "window_days = true\n" + path, "positive integer"),
+            (head + "window_days = 7\n", "expected paths or commands"),
+            (head + "window_days = 7\nwindow = 3\n" + path, "unknown keys: ['window']"),
+            (head + "window_days = 7\npaths = []\n", "nonempty array of tables"),
+            (head + "window_days = 7\n" + path + 'kind = "json"\n', "unknown keys: ['kind']"),
+            (head + "window_days = 7\n" + path.replace("/state/history.json", "state/history.json"), "absolute path"),
+            (head + "window_days = 7\n" + path.replace("/state/history.json", "~/state/history.json"), "absolute path"),
+            (head + "window_days = 7\n" + path.replace("history.json", "**/report.md"), "recursive ** wildcard"),
+            (head + "window_days = 7\n" + path.replace('"history"', '"Run History"'), "lowercase letters"),
+            (head + "window_days = 7\n" + path + path, "duplicate source id: history"),
+            (head + "window_days = 7\n" + path + command.replace('"audit"', '"history"') + "read_only = true\n", "duplicate source id: history"),
+            (head + "window_days = 7\n" + command, "missing keys: ['read_only']"),
+            (head + "window_days = 7\n" + command + "read_only = false\n", "read_only: expected explicit true"),
+            (head + "window_days = 7\n" + command + 'read_only = "true"\n', "read_only: expected explicit true"),
+            (head + "window_days = 7\n" + command.replace('["tool"]', "[]") + "read_only = true\n", "nonempty array of strings"),
+            (head + "window_days = 7\n" + command.replace('["tool"]', '"tool audit"') + "read_only = true\n", "nonempty array of strings"),
+            (head + "window_days = 7\n" + command + "read_only = true\ncwd = \"/\"\n", "unknown keys: ['cwd']"),
+        ]
+        for sources, message in cases:
+            with self.subTest(message=message, sources=sources):
+                self.outcome_config(sources)
+                self.failure(self.call("validate", "--config", str(self.config)), message)
+
+    def test_outcome_persona_and_sources_are_declared_together(self):
+        self.outcome_config(sources="")
+        self.failure(self.call("validate", "--config", str(self.config)), "must be declared together")
+        self.outcome_config(personas=False)
+        self.failure(self.call("validate", "--config", str(self.config)), "must be declared together")
+        # A job or invocation cannot assign the persona to a repository that has no sources.
+        source = self.outcome_config()
+        self.config.write_text(source + f'personas = ["{self.OUTCOME}"]\n')
+        self.failure(self.call("validate", "--config", str(self.config)), "repository second: operational-outcome-review requires configured outcome_sources")
+        self.config.write_text(source)
+        self.failure(self.resolve("--persona", self.OUTCOME), "repository second: operational-outcome-review requires configured outcome_sources")
+        self.failure(self.call("resolve", "--path", str(self.repo), "--persona", self.OUTCOME, "--scope", "all", "--delivery", "review"),
+                     "requires configured outcome_sources")
+        # A job may leave the persona out; the repository then resolves without it.
+        self.config.write_text(source + f'personas = ["{PERSONA}"]\n')
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(output["repositories"][0]["values"]["personas"], [PERSONA])
+        self.assertNotIn("priorities", output["unspecified"])
+
+    def test_priorities_path_is_explicit_and_job_replaces_root(self):
+        source = self.outcome_config()
+        root_document, job_document = self.root / "priorities.md", self.root / "job-priorities.md"
+        rooted = source.replace("schema_version = 1", f"schema_version = 1\npriorities = {json.dumps(str(root_document))}")
+        self.config.write_text(rooted)
+        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "priorities: expected existing nonempty file"):
+            REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        root_document.write_text("")
+        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "priorities: expected existing nonempty file"):
+            REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        root_document.write_text("Levels\n")
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(output["values"]["priorities"], str(root_document))
+        self.assertTrue(output["sources"]["priorities"].endswith(":priorities"))
+        self.assertNotIn("priorities", output["unspecified"])
+        job_document.write_text("Job levels\n")
+        self.config.write_text(rooted + f"priorities = {json.dumps(str(job_document))}\n")
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(output["values"]["priorities"], str(job_document))
+        self.assertTrue(output["sources"]["priorities"].endswith("jobs.inspect.priorities"))
+        for bad, message in (('priorities = "relative.md"', "absolute path"), ("priorities = 3", "nonempty string")):
+            self.config.write_text(source.replace("schema_version = 1", "schema_version = 1\n" + bad))
+            self.failure(self.call("validate", "--config", str(self.config)), message)
+
+    def test_priorities_file_is_not_required_without_the_outcome_persona(self):
+        plain, _ = self.cycle_config()
+        self.config.write_text(plain.replace("schema_version = 1", f'schema_version = 1\npriorities = {json.dumps(str(self.root / "absent.md"))}'))
+        self.assertEqual(REVIEW_RUN.resolve_cycle(self.config, "inspect")["values"]["priorities"], str(self.root / "absent.md"))
+
+    HOSTED = """
+[model_policy.roles.reviewer]
+model = "codex-review"
+reasoning_effort = "medium"
+[model_policy.roles.implementer]
+model = "codex-build"
+reasoning_effort = "medium"
+[repositories.example.model_policy.personas.thermonuclear-code-review]
+reasoning_effort = "high"
+"""
+    HOST_OVERRIDES = """
+[model_policy.hosts.claude.roles.reviewer]
+model = "claude-review"
+[repositories.example.model_policy.hosts.claude.personas.thermonuclear-code-review]
+reasoning_effort = "low"
+[jobs.inspect.model_policy.hosts.claude.roles.implementer]
+model = "claude-build"
+"""
+
+    def test_host_application_overrides_leave_existing_resolution_unchanged(self):
+        source, _ = self.cycle_config()
+        self.config.write_text(source + self.HOSTED)
+        before = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.config.write_text(source + self.HOSTED + self.HOST_OVERRIDES)
+        plain = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        # Without a stated host application every hosts table is ignored.
+        self.assertNotIn("host_application", plain)
+        for old, new in zip(before["repositories"], plain["repositories"]):
+            self.assertEqual(old["model_assignments"], new["model_assignments"])
+            self.assertNotIn("model_assignments_shared", new)
+        # A host application without overrides resolves the same assignments.
+        codex = REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="codex")
+        self.assertEqual(codex["host_application"], "codex")
+        for old, new in zip(before["repositories"], codex["repositories"]):
+            self.assertEqual(old["model_assignments"], new["model_assignments"])
+            self.assertEqual(old["model_assignments"], new["model_assignments_shared"])
+        claude = REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")
+        first, second = [repo["model_assignments"] for repo in claude["repositories"]]
+        self.assertEqual(first["personas"][PERSONA]["values"], {"model": "claude-review", "reasoning_effort": "low"})
+        self.assertTrue(first["personas"][PERSONA]["sources"]["model"].endswith("model_policy.hosts.claude.roles.reviewer.model"))
+        self.assertTrue(first["personas"][PERSONA]["sources"]["reasoning_effort"].endswith(
+            "repositories.example.model_policy.hosts.claude.personas.thermonuclear-code-review.reasoning_effort"))
+        self.assertEqual(first["personas"]["testing-integration-review"]["values"], {"model": "claude-review", "reasoning_effort": "medium"})
+        self.assertEqual(second["personas"]["research-code-review"]["values"]["model"], "claude-review")
+        self.assertEqual(first["roles"]["implementer"]["values"], {"model": "claude-build", "reasoning_effort": "medium"})
+        for old, new in zip(before["repositories"], claude["repositories"]):
+            self.assertEqual(old["model_assignments"], new["model_assignments_shared"])
+        self.assertEqual(self.success(self.resolve("--host-application", "claude")), claude)
+        self.failure(self.resolve("--host-application", "other"), "expected one of ['claude', 'codex']")
+
+    def test_host_application_overrides_are_validated(self):
+        source, _ = self.cycle_config()
+        cases = [
+            ('[model_policy.hosts.other.roles.reviewer]\nmodel = "x"\n', "unknown keys: ['other']"),
+            ('[model_policy.hosts.claude.personas.thermonuclear-code-review]\nmodel = "x"\n', "unknown keys: ['personas']"),
+            ('[model_policy.hosts.claude.hosts.codex.roles.reviewer]\nmodel = "x"\n', "unknown keys: ['hosts']"),
+            ('[model_policy.hosts]\n', "nonempty host application overrides"),
+            ('[model_policy.hosts.claude]\n', "nonempty policy"),
+            ('[model_policy.hosts.claude.roles.reviewer]\nmodel = "bad model"\n', "model identifier"),
+            ('[repositories.example.model_policy.hosts.claude.personas.unknown]\nmodel = "x"\n', "unknown keys: ['unknown']"),
+        ]
+        for policy, message in cases:
+            with self.subTest(message=message):
+                self.config.write_text(source + policy)
+                self.failure(self.call("validate", "--config", str(self.config)), message)
+        # Models named only for one host application do not exist for a run that states none.
+        self.config.write_text(source + '[model_policy.hosts.claude.roles.reviewer]\nmodel = "x"\nreasoning_effort = "low"\n')
+        self.assertEqual(REVIEW_RUN.resolve_cycle(self.config, "inspect")["repositories"][0]["model_assignments"]["personas"], {})
+        self.config.write_text(source + '[model_policy.roles.reviewer]\nreasoning_effort = "low"\n[model_policy.hosts.claude.roles.reviewer]\nmodel = "x"\n')
+        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "after inheritance"):
+            REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")["repositories"][0]
+                         ["model_assignments"]["roles"]["reviewer"]["values"], {"model": "x", "reasoning_effort": "low"})
+
 
 if __name__ == "__main__":
     unittest.main()

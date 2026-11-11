@@ -11,7 +11,10 @@ trials with explicit settings, report hashes, elapsed observations and limitatio
 Both instruction arms passed; no effectiveness uplift is established.
 
 There are eight before/fixed pairs, a local clean control and three executor
-simulations. Source-review inputs cover completed
+simulations. Case 13 is one outcome-review input: a synthetic fourteen-day run
+history in which one housekeeping cause blocks every daily run, with one declared
+source that matches nothing and one command that cannot be run. It has no fixed
+twin and no executed trial. Source-review inputs cover completed
 drafts, source/consumer closeout, manual intake, initial receipt interruption,
 stale approval, accepted-but-unconfirmed merge, known-issue deduplication and fresh
 recovery followed by ordinary completion. They are generic contract fixtures,

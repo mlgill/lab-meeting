@@ -1,0 +1,9 @@
+interface:
+  display_name: "Operational Outcome Review"
+  short_description: "Find why automation stops, starting from run records."
+  default_prompt: "Use $operational-outcome-review to review the declared outcome sources of this repository for stops that their cause does not justify."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "codebase-memory-mcp"
+      description: "Read-only structural graph for tracing a cause to the code that produces it."
