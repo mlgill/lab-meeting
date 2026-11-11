@@ -295,13 +295,12 @@ class DeliveryTests(unittest.TestCase):
         historical = {**primary, 'delivery_state': 'merged-primary',
                       'final_review': {**primary['final_review'], 'report': str(report)}}
         companion = {**primary, 'number': 2, 'expected_head': 'c' * 40, 'companion_issue_ids': ['one'],
-                     'merge_gate': {**primary['merge_gate'], 'head': 'c' * 40, 'report': str(report)},
+                     'test_evidence': str(report),
                      'final_review': {'head': 'c' * 40, 'approved': True, 'report': str(report)}}
         del companion['issue_ids']
         companion_merge = {**source_merge, 'number': 2, 'head': 'c' * 40, 'base_repository': 'owner/b',
                            'url': 'https://github.com/owner/b/pull/2', 'merge_commit': 'e' * 40}
         case.provider.merged_pr = lambda remote, number: copy.deepcopy(source_merge if number == 1 else companion_merge)
-        case.provider.commit_parents = lambda remote, head: [CYCLE_TESTS.SHA, 'b' * 40 if head == 'd' * 40 else 'c' * 40]
         case.record(second, 'a', status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[historical],
                     pending_resolutions=[{'id': 'one', 'reason': 'source verified; companion completed'}])
         case.record(second, 'b', status='merged', prs=[companion])

@@ -71,9 +71,7 @@ readback must prove non-draft state. Preserve unfinished existing drafts through
 `deferred-existing` with explicit current draft state and reason. Never take over
 active WIP. Verify independent exact-head approval, tests,
 current-base integration and dependency order, then use the provider expected-head
-guard. Bind integration evidence to the actual merge commit first parent and
-verify the approved head is another parent; reassess and test a racing base before
-claiming success. Record `merged` source separately from open/deferred work.
+guard; reassess and test a racing base before claiming success. Record `merged` source separately from open/deferred work.
 Unmerged ready PRs remain `deferred-ready` or `deferred-existing`, pending retry;
 release consumes already merged source and does not finish these merges. Follow
 the [merge protocol](../../references/review-cycle.md#explicit-merge-delivery).

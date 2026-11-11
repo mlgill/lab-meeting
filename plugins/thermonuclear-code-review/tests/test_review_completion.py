@@ -4,7 +4,6 @@
 # ///
 """Whole-issue acceptance through the resident, real Git and local providers."""
 import copy
-import hashlib
 import json
 from pathlib import Path
 import unittest
@@ -40,18 +39,23 @@ class CompletionTests(unittest.TestCase):
     def test_schema_linkage_missing_and_contradictory_evidence_before_release(self):
         cycle = self.selected()
         self.f.record(cycle, status='deferred', reason='Concrete fixture deferral', issues=[{'id': 'one', 'status': 'deferred'}])
-        good = copy.deepcopy(cycle.receipt['records']['a']['completion_assessments'])
-        mutations = [lambda a: a.clear(), lambda a: a[0].update(version=99),
-                     lambda a: a[0].update(finding='other'), lambda a: a[0]['context'].update(source_head='f' * 40),
-                     lambda a: a[0]['context'].update(selection='wrong'), lambda a: a[0]['criteria'].pop(),
+        stored = cycle.receipt['records']['a']['completion_assessments'][0]
+        self.assertEqual(stored['context'], CYCLE.completion.context(cycle.receipt['selected_issues'][0], cycle.receipt['records']['a']))
+        self.assertEqual(stored['report'], cycle.artifact('a.md'))
+        good = self.f.assessments(cycle, 'a', {'prs': []}, cycle.run_dir / 'a.md')
+        # The launcher computes version, context, statuses and hashes; a request that restates one is rejected.
+        mutations = [lambda a: a.clear(), lambda a: a[0].update(version=1),
+                     lambda a: a[0].update(finding='other'), lambda a: a[0].update(context=stored['context']),
+                     lambda a: a[0]['criteria'].pop(),
                      lambda a: a[0]['criteria'][1].update(id='unknown'),
-                     lambda a: a[0].update(source_status='blocked'),
-                     lambda a: a[0]['report'].update(sha256='0' * 64),
+                     lambda a: a[0].update(source_status='source_complete'),
+                     lambda a: a[0].update(report=stored['report']), lambda a: a[0].update(report='absent.md'),
+                     lambda a: a[0]['criteria'][0].update(evidence=[stored['report']]),
                      lambda a: a[0]['criteria'][1].update(status='unresolved')]
         for mutate in mutations:
             value = copy.deepcopy(good)
             mutate(value)
-            with self.subTest(value=value), self.assertRaises((ValueError, KeyError)):
+            with self.subTest(value=value), self.assertRaises((ValueError, KeyError, OSError)):
                 self.f.record(cycle, status='deferred', reason='Concrete fixture deferral', issues=[{'id': 'one', 'status': 'deferred'}], completion_assessments=value)
             self.assertTrue(cycle.receipt['repair']['owner'])
         # A repaired assessment can replace a record in this SAME selected batch.
@@ -76,8 +80,7 @@ class CompletionTests(unittest.TestCase):
         request = {'reviewed_head': fixture.SHA, 'reports': {fixture.PERSONA: str(report)},
                    'prs': [{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}]}
         assessments = self.f.assessments(cycle, 'a', request, report)
-        assessments[0]['criteria'][1] = blocked('live', cycle.artifact(str(report)), 'authority')
-        assessments[0]['operational_status'] = 'outside-authority'
+        assessments[0]['criteria'][1] = blocked('live', str(report), 'authority')
         self.f.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=request['prs'], reports=request['reports'], completion_assessments=assessments)
         self.f.record(cycle, 'b')
         self.f.reconcile_deferred(cycle)
@@ -125,10 +128,11 @@ class CompletionTests(unittest.TestCase):
         pr = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one'],
               'final_review': {'approved': True, 'head': 'b' * 40, 'report': str(report)}}
         self.f.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr])
-        good = copy.deepcopy(cycle.receipt['records']['a']['completion_assessments'])
+        self.assertEqual(cycle.receipt['records']['a']['completion_assessments'][0]['review']['report'], cycle.artifact(str(report)))
+        good = self.f.assessments(cycle, 'a', {'prs': [pr]}, cycle.run_dir / 'a.md')
         for change in ('independent', 'approved', 'report'):
             invalid = copy.deepcopy(good)
-            invalid[0]['review'][change] = False if change != 'report' else invalid[0]['report']
+            invalid[0]['review'][change] = False if change != 'report' else 'a.md'
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'independent'):
                 self.f.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr], completion_assessments=invalid)
         cycle.close('incomplete', 'Fixture interruption; no acceptance claim')
@@ -177,18 +181,15 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(send({'op': 'select', 'issues': [issue]})['status'], 'selected')
             report = run_dir / 'whole-issue.md'
             report.write_text('Git patch ' + patch_a + (' passes source tests A and B.' if complete else ' repairs A; retained history has no original signing record for B.') + ' Independent reviewer inspected both criteria and bounded alternatives.')
-            atom = {'path': report.name, 'sha256': hashlib.sha256(report.read_bytes()).hexdigest()}
+            atom = report.name
             pr = {'number': 1, 'expected_head': patch_a, 'issue_ids': ['AB'],
                   'final_review': {'head': patch_a, 'approved': True, 'report': str(report)}}
             request = {'op': 'record', 'repository': 'a', 'status': 'pr-open', 'reviewed_head': baseline,
                        'reports': {fixture.PERSONA: str(report)}, 'issues': [{'id': 'AB', 'status': 'pr-open'}],
                        'prs': [pr], 'pending': [], 'pending_resolutions': [], 'deferred_findings': [], 'issue_backlog': [], 'filed_issues': []}
-            assessment = {'version': 1, 'finding': 'AB', 'authority': 'Source repair only; original signatures cannot be fabricated',
-                          'context': {'selection': CYCLE.completion.fingerprint(issue), 'source_head': baseline,
-                                      'reports': {fixture.PERSONA: atom}, 'prs': [{'number': 1, 'head': patch_a}]},
-                          'report': atom, 'source_status': 'source_complete', 'operational_status': 'not-applicable',
-                          'criteria': [{'id': 'A', 'status': 'satisfied', 'evidence': [atom]}],
-                          'review': {'reviewer': 'Independent fixture reviewer', 'approved': True, 'independent': True, 'report': atom}}
+            assessment = {'finding': 'AB', 'authority': 'Source repair only; original signatures cannot be fabricated',
+                          'report': atom, 'criteria': [{'id': 'A', 'status': 'satisfied', 'evidence': [atom]}],
+                          'review': {'reviewer': 'Independent fixture reviewer', 'approved': True, 'independent': True}}
             request['completion_assessments'] = [assessment]
             self.assertEqual(send(request)['status'], 'error')  # Patch approval for A cannot settle A+B.
             receipt = json.loads((run_dir / 'receipt.json').read_text())
@@ -198,7 +199,6 @@ class CompletionTests(unittest.TestCase):
                 self.assertTrue(json.loads(git('show', patch_a + ':acceptance.json'))['B'])
                 assessment['criteria'].append({'id': 'B', 'status': 'satisfied', 'evidence': [atom]})
             else:
-                assessment['source_status'] = 'blocked'
                 assessment['criteria'].append(blocked('B', atom, 'unrecoverable'))
             self.assertEqual(send(request)['status'], 'recorded')
             empty = {**request, 'repository': 'b', 'status': 'no-op', 'issues': [], 'prs': [], 'completion_assessments': []}

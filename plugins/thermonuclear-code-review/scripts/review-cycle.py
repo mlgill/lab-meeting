@@ -412,15 +412,6 @@ class Provider:
                 'base_ref': pr['base']['ref'], 'base_repository': pr['base']['repo']['full_name'],
                 'state': pr['state'], 'draft': pr['draft'], 'merged': pr['merged'], 'merge_commit': pr['merge_commit_sha']}
 
-    def commit_parents(self, remote, head):
-        require(type(head) is str and re.fullmatch(r'[0-9a-f]{40,64}', head), 'invalid merge commit')
-        host, owner, repo = github_identity(remote)
-        commit = json.loads(command(['gh', 'api', '--hostname', host, f'repos/{owner}/{repo}/commits/{head}']))
-        require(commit['sha'] == head, 'merge commit identity mismatch')
-        parents = [parent['sha'] for parent in commit['parents']]
-        require(all(type(parent) is str and re.fullmatch(r'[0-9a-f]{40,64}', parent) for parent in parents), 'invalid merge parents')
-        return parents
-
     def open_issues(self, remote):
         """Read issue descriptions/comments only; a provider failure is never an empty backlog."""
         host, owner, repo = github_identity(remote)
@@ -999,7 +990,7 @@ class Cycle:
             required = {'id', 'repository', 'summary'}
             require(type(issue) is dict and required <= set(issue)
                     and set(issue) <= required | {'existing_issue_numbers', 'acceptance_criteria'},
-                    'issue requires id, repository, summary and optional existing_issue_numbers')
+                    'issue requires id, repository, summary and optional existing_issue_numbers and acceptance_criteria')
             require(all(type(issue[key]) is str and issue[key].strip() for key in required),
                     'issue fields must be nonempty strings')
             require(issue['id'] not in seen, 'duplicate global issue ID')
@@ -1025,11 +1016,12 @@ class Cycle:
         require(not issues or self.receipt['repair']['owner'], 'implementation selection requires authorized repair ownership')
         for issue in issues:
             self.require_repair_repository(issue['repository'])
-            completion.criteria(issue)
+            completion.select_criteria(issue)
         self.receipt['selected_issues'] = issues
         self.receipt['selection_frozen'] = True
         self.save()
         return {'status': 'selected', 'count': len(issues), 'selection_counts': counts,
+                'acceptance_criteria': {issue['id']: issue['acceptance_criteria'] for issue in issues},
                 **({'max_issues': self.values['max_issues']} if 'max_issues' in self.values else {})}
 
     def repository(self, rid):
@@ -1184,27 +1176,16 @@ class Cycle:
         require(actual['state'] == 'closed' and actual['merged'] is True and actual['draft'] is False
                 and type(actual['merge_commit']) is str and re.fullmatch(r'[0-9a-f]{40,64}', actual['merge_commit']),
                 'delivery must be provider-verified merged')
-        parents = self.provider.commit_parents(repo['configuration']['values']['remote'], actual['merge_commit'])
-        require(len(parents) >= 2 and parents[0] == pr['merge_gate']['base_head'] and head in parents[1:],
-                'merge parents must prove tested integration base and approved head')
         return actual
 
     def merge_evidence(self, pr):
-        # The agent owns provider writes and pre-merge judgment. Bind its evidence
-        # to this exact head; provider reads independently prove the resulting merge.
-        gate = pr['merge_gate']
-        require(type(gate) is dict and set(gate) == {'head', 'base_head', 'tests_passed',
-                'dependencies_ready', 'base_reassessed', 'expected_head_guard', 'report'},
-                'merge_gate requires exact head/base and explicit gate evidence')
-        require(gate['head'] == pr['expected_head'] and type(gate['base_head']) is str
-                and re.fullmatch(r'[0-9a-f]{40,64}', gate['base_head'])
-                and all(gate[key] is True for key in ('tests_passed', 'dependencies_ready',
-                        'base_reassessed', 'expected_head_guard')), 'merge gate must pass on exact tested head and current base')
+        # The agent owns provider writes, tests and pre-merge judgment. Bind its
+        # review to this exact head; the provider read proves the merge, of any kind.
+        require('test_evidence' in pr and 'merge_gate' not in pr, 'merged delivery takes test_evidence, the path of the test evidence file')
         review = pr['final_review']
         require(review['head'] == pr['expected_head'] and review['approved'] is True,
                 'final review must approve exact PR head')
-        return ({**gate, 'report': self.artifact(gate['report'])},
-                {**review, 'report': self.artifact(review['report'])})
+        return self.artifact(pr['test_evidence']), {**review, 'report': self.artifact(review['report'])}
 
     def companion_deferrals(self):
         """Validate global delivery relations only once all repository records exist."""
@@ -1381,10 +1362,10 @@ class Cycle:
                             'draft': actual['draft'], 'delivery_state': 'deferred-existing', 'reason': pr['reason']})
                         continue
                     actual = self.verify_merged_delivery(repo, pr)
-                    gate, review = self.merge_evidence(pr)
+                    tests, review = self.merge_evidence(pr)
                     verified_prs.append({'number': pr['number'], 'head': actual['head'], 'url': actual['url'],
                         'draft': False, 'delivery_state': 'merged-existing', 'merge_commit': actual['merge_commit'],
-                        'merge_gate': gate, 'final_review': review})
+                        'test_evidence': tests, 'final_review': review})
                     continue
                 if pr.get('delivery_state') == 'merged':
                     require(('issue_ids' in pr) != ('companion_issue_ids' in pr), 'PR requires exactly one primary or companion issue relation')
@@ -1399,10 +1380,10 @@ class Cycle:
                     else:
                         require(set(identities) <= {item['id'] for item in self.receipt['selected_issues']}, 'companion requires canonical selected issue IDs')
                     actual = self.verify_merged_delivery(repo, pr)
-                    gate, review = self.merge_evidence(pr)
+                    tests, review = self.merge_evidence(pr)
                     verified_prs.append({'number': pr['number'], 'head': actual['head'], 'url': actual['url'],
                         relation: identities, 'draft': False, 'delivery_state': 'merged',
-                        'merge_commit': actual['merge_commit'], 'merge_gate': gate, 'final_review': review})
+                        'merge_commit': actual['merge_commit'], 'test_evidence': tests, 'final_review': review})
                     continue
                 require(type(pr['number']) is int and pr['number'] in live, 'PR must currently be open in configured repository')
                 actual = live[pr['number']]
@@ -1539,7 +1520,7 @@ class Cycle:
                     if pr.get('delivery_state') in {'merged', 'merged-existing'}:
                         actual = self.verify_merged_delivery(repo, pr)
                         require(actual['merge_commit'] == pr['merge_commit'], 'merged delivery changed after recording')
-                        for artifact in (pr['merge_gate']['report'], pr['final_review']['report']):
+                        for artifact in completion.pr_artifacts(pr):
                             require(self.artifact(artifact['path']) == artifact, 'merge evidence changed after recording')
                         continue
                     if 'delivery_state' in pr and pr['delivery_state'] == 'merged-primary':

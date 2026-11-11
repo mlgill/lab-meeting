@@ -32,6 +32,30 @@ def criteria(issue):
     return items
 
 
+def select_criteria(issue):
+    """Fill what a selection may omit: the summary as the one source criterion, and positional ids."""
+    if 'acceptance_criteria' not in issue:
+        issue['acceptance_criteria'] = [{'description': issue['summary'], 'scope': 'source'}]
+    items = issue['acceptance_criteria']
+    require(type(items) is list and all(type(item) is dict for item in items), 'acceptance_criteria must be a list of objects')
+    for number, item in enumerate(items, 1):
+        if 'id' not in item:
+            item['id'] = str(number)
+    return criteria(issue)
+
+
+def statuses(expected, entries):
+    scopes = {item['id']: item['scope'] for item in expected}
+    blocked = any(entry.get('status') != 'satisfied' and scopes.get(entry.get('id')) == 'source' for entry in entries)
+    return ('blocked' if blocked else 'source_complete',
+            'outside-authority' if 'outside-authority' in scopes.values() else 'not-applicable')
+
+
+def pr_artifacts(pr):
+    """Hash-bound files of a recorded PR; merge_gate is how older receipts hold the test evidence."""
+    return ([pr['test_evidence']] if 'test_evidence' in pr else []) + [pr[field]['report'] for field in ('final_review', 'merge_gate') if field in pr]
+
+
 def context(issue, record):
     return {'selection': fingerprint(issue), 'source_head': record['reviewed_head'],
             'reports': record['reports'],
@@ -55,14 +79,13 @@ def validate(issue, record, assessment, read_artifact, independent_required):
     require(type(entries) is list and len(entries) == len(expected)
             and {item['id'] for item in entries} == {item['id'] for item in expected}, 'assess every selected criterion exactly once')
     scopes = {item['id']: item['scope'] for item in expected}
-    blocked = False
+    source_status, operational_status = statuses(expected, entries)
     for entry in entries:
         require(entry['status'] in {'satisfied', 'unresolved'}, 'invalid criterion status')
         require(type(entry['evidence']) is list and entry['evidence'], 'criterion needs concrete evidence artifacts')
         for atom in entry['evidence']:
             read_artifact(atom)
         if entry['status'] == 'unresolved':
-            blocked |= scopes[entry['id']] == 'source'
             require(entry.get('blocker_kind') in {'authority', 'security', 'ownership', 'external', 'unrecoverable', 'disproportionate'},
                     'blocker_kind must identify an evidenced stopping boundary')
             require(all(text(entry.get(key)) for key in ('blocker', 'why_stop', 'next_condition')),
@@ -76,10 +99,10 @@ def validate(issue, record, assessment, read_artifact, independent_required):
             require(scopes[entry['id']] == 'source', 'outside-authority acceptance must remain unresolved in this source run')
             require(not any(key in entry for key in ('blocker_kind', 'blocker', 'why_stop', 'next_condition', 'alternatives')),
                     'satisfied criterion contradicts blocker fields')
-    require(assessment['source_status'] == ('blocked' if blocked else 'source_complete'), 'source status contradicts criteria')
-    require(not blocked or not any(item['id'] == issue['id'] and item['status'] == 'not-actionable' for item in record['issues']),
+    require(assessment['source_status'] == source_status, 'source status contradicts criteria')
+    require(source_status != 'blocked' or not any(item['id'] == issue['id'] and item['status'] == 'not-actionable' for item in record['issues']),
             'not-actionable outcome contradicts unresolved source criteria')
-    require(assessment['operational_status'] == ('outside-authority' if 'outside-authority' in scopes.values() else 'not-applicable'),
+    require(assessment['operational_status'] == operational_status,
             'operational acceptance is separate from source completion')
     review = assessment.get('review')
     if independent_required:
@@ -92,16 +115,45 @@ def validate(issue, record, assessment, read_artifact, independent_required):
     return assessment
 
 
-def prepare(cycle, issues, record, supplied):
-    require(type(supplied) is list and len(supplied) == len(issues)
-            and {item['finding'] for item in supplied} == {item['id'] for item in issues}, 'every selected finding needs one assessment')
+def recheck(cycle, issues, record, stored):
+    require(type(stored) is list and len(stored) == len(issues)
+            and {item['finding'] for item in stored} == {item['id'] for item in issues}, 'every selected finding needs one assessment')
     def freeze(atom):
-        require(type(atom) is dict and set(atom) == {'path', 'sha256'}, 'evidence must include expected artifact hash')
-        require(cycle.artifact(atom['path']) == atom, 'review report changed after recording; evidence changed or artifact hash mismatch')
+        require(type(atom) is dict and set(atom) == {'path', 'sha256'} and cycle.artifact(atom['path']) == atom,
+                'review report changed after recording; evidence changed or artifact hash mismatch')
     for issue in issues:
-        item = next(item for item in supplied if item['finding'] == issue['id'])
+        item = next(item for item in stored if item['finding'] == issue['id'])
         validate(issue, record, item, freeze, cycle.values.get('final_review') is True)
-    return supplied
+    return stored
+
+
+def prepare(cycle, issues, record, supplied):
+    """Build the stored assessments from the agent's judgments and file paths.
+
+    The launcher adds the hashes, the context and both statuses; the review
+    report is the recorded PR's final review when there is one.
+    """
+    require(type(supplied) is list and all(type(item) is dict and set(item) <= {'finding', 'authority', 'report', 'criteria', 'review'}
+                                           for item in supplied),
+            'an assessment takes finding, authority, report, criteria and review; the launcher computes the rest')
+    built = []
+    for item in supplied:
+        issue = next((issue for issue in issues if issue['id'] == item.get('finding')), None)
+        entries = item.get('criteria')
+        require(issue is not None and type(entries) is list
+                and all(type(entry) is dict and type(entry.get('evidence')) is list for entry in entries),
+                'assessment needs a selected finding and criteria with id, status and evidence file paths')
+        entries = [{**entry, 'evidence': [cycle.artifact(path) for path in entry['evidence']]} for entry in entries]
+        source_status, operational_status = statuses(criteria(issue), entries)
+        value = {'version': 1, 'finding': issue['id'], 'authority': item.get('authority'), 'context': context(issue, record),
+                 'report': cycle.artifact(item.get('report')), 'source_status': source_status,
+                 'operational_status': operational_status, 'criteria': entries}
+        if type(item.get('review')) is dict:
+            final = [pr['final_review']['report'] for pr in record['prs'] if issue['id'] in pr.get('issue_ids', []) and 'final_review' in pr]
+            require(final or 'report' in item['review'], 'review needs a report path when no recorded PR carries the final review')
+            value['review'] = {**item['review'], 'report': cycle.artifact(item['review']['report']) if 'report' in item['review'] else final[0]}
+        built.append(value)
+    return recheck(cycle, issues, record, built)
 
 
 def verify(cycle, provider=True):
@@ -110,7 +162,7 @@ def verify(cycle, provider=True):
         if issues:
             require(type(cycle.receipt.get('completion_contract_version')) is int
                     and cycle.receipt['completion_contract_version'] == 1, 'legacy completion is unknown; cannot certify repair')
-            prepare(cycle, issues, record, record.get('completion_assessments'))
+            recheck(cycle, issues, record, record.get('completion_assessments'))
         for atom in record['reports'].values():
             require(cycle.artifact(atom['path']) == atom, 'discovery report changed after recording')
         if not provider:
@@ -130,7 +182,5 @@ def verify(cycle, provider=True):
                         cycle.verify_delivery_identity(repo, item)
                 require(any(item['number'] == pr['number'] and item['head'] == pr['head']
                             and item['draft'] == pr['draft'] and item['base_ref'] == repo['base_ref'] for item in live), 'PR head/base/readiness changed')
-            for field in ('final_review', 'merge_gate'):
-                if field in pr:
-                    atom = pr[field]['report']
-                    require(cycle.artifact(atom['path']) == atom, 'independent review or merge evidence changed')
+            for atom in pr_artifacts(pr):
+                require(cycle.artifact(atom['path']) == atom, 'independent review or merge evidence changed')

@@ -105,9 +105,10 @@ remain readable without fabricated completion. Regenerate older exports from
 retained receipts to obtain explicitly unknown completion; unknown contract
 versions reject. Consumers must keep delivery and acceptance decisions separate.
 
-Merged proof retains reviewed/tested head, integration base, merge revision, PR
-URL and hash-bound review/merge-gate reports. The resident reads provider merge
-state/parents; export rechecks the recorded exact-head gate and artifacts. A
+Merged proof retains reviewed/tested head, merge revision, PR URL and hash-bound
+review and test-evidence reports (`base_head` only from older merge-gate receipts).
+The resident reads merged state, base and head from the provider for any merge
+method; export rechecks the exact-head review and artifacts. A
 consumer must still judge report contents, independence and test adequacy. Cycle
 completion alone is insufficient. A finding is `source-verified` only when every
 declared delivery has proof. Install/deploy/activation verification stays separate.

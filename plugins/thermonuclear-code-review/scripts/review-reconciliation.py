@@ -86,12 +86,16 @@ def record(cycle, request):
                 verified.append(dict(decision))
                 continue
             cycle_require(cycle, context_matches, 'repository/PR context changed; defer affected decisions without a second snapshot')
-            # Agent supplies exact intended body and posted explanation. Provider
-            # readback proves effects rather than trusting a command exit status.
+            # The agent names the files it published as the issue body and the
+            # explanation. Provider readback proves effects rather than trusting a
+            # command exit status; whitespace at either end of a file is not content.
             actual = cycle.provider.issue(repo['configuration']['values']['remote'], decision['number'])
             cycle_require(cycle, decision['write_status'] == 'confirmed', 'successful disposition requires confirmed write')
-            cycle_require(cycle, actual['body'] == decision['body'] and any(comment['body'] == decision['comment'] for comment in actual['comments']), 'issue body/comment readback mismatch')
-            cycle_require(cycle, bool(decision['comment'].strip()), 'reconciliation requires explanatory comment')
+            files = {key: cycle.artifact(decision[key]) for key in ('body_file', 'comment_file')}
+            body, posted = ((cycle.run_dir / atom['path']).read_text().strip() for atom in files.values())
+            cycle_require(cycle, bool(posted), 'reconciliation requires explanatory comment')
+            cycle_require(cycle, (actual['body'] or '').strip() == body and any(comment['body'].strip() == posted for comment in actual['comments']), 'issue body/comment readback mismatch')
+            decision = {**decision, **files}
             if status == 'remaining':
                 cycle_require(cycle, actual['state'] == 'open' and bool(decision['remaining_work'].strip()), 'partial/remaining work must stay open with a concrete repair plan')
             else:
@@ -100,9 +104,9 @@ def record(cycle, request):
                 if canonical['kind'] == 'issue':
                     cycle_require(cycle, canonical['number'] != decision['number'], 'duplicate requires another canonical issue')
                     target = cycle.provider.issue(repo['configuration']['values']['remote'], canonical['number'])
-                    cycle_require(cycle, target['state'] == 'open' and target['url'] in decision['comment'], 'duplicate requires linked open canonical issue')
+                    cycle_require(cycle, target['state'] == 'open' and target['url'] in posted, 'duplicate requires linked open canonical issue')
                 else:
-                    cycle_require(cycle, canonical['kind'] == 'implementation' and canonical['head'] == current['head'] and canonical['url'] == cycle.provider.commit_url(repo['configuration']['values']['remote'], current['head']) and canonical['url'] in decision['comment'], 'canonical proposed PR is insufficient; require current implementation or canonical issue')
+                    cycle_require(cycle, canonical['kind'] == 'implementation' and canonical['head'] == current['head'] and canonical['url'] == cycle.provider.commit_url(repo['configuration']['values']['remote'], current['head']) and canonical['url'] in posted, 'canonical proposed PR is insufficient; require current implementation or canonical issue')
             verified.append({**decision, 'readback': actual})
         result = {'status': request['status'], 'report': report, 'decisions': verified,
                   'head': current['head'], 'open_prs': current['open_prs']}

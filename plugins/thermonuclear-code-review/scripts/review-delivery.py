@@ -207,15 +207,20 @@ def export(paths, correction_paths=()):
                 entry['reason'] = pr['reason']
             if receipt['status'] not in COMPLETED:
                 entry['reason'] = 'interrupted resident run; reconcile uncertain effects before retry'
-            elif receipt.get('delivery_contract_version') == 1 and pr.get('delivery_state') in {'merged', 'merged-existing'} and 'merge_gate' in pr and 'final_review' in pr:
-                gate, review = pr['merge_gate'], pr['final_review']
-                require(gate['head'] == review['head'] == pr['head'] and review['approved'] is True
-                        and revision(gate['base_head']) and revision(pr['merge_commit'])
-                        and all(gate[k] is True for k in ('tests_passed', 'dependencies_ready', 'base_reassessed', 'expected_head_guard')),
+            elif receipt.get('delivery_contract_version') == 1 and pr.get('delivery_state') in {'merged', 'merged-existing'} and 'final_review' in pr and ('test_evidence' in pr or 'merge_gate' in pr):
+                review = pr['final_review']
+                require(review['head'] == pr['head'] and review['approved'] is True and revision(pr['merge_commit']),
                         'stale or incomplete exact-head merge evidence')
-                evidence = {'run_id': receipt['run_id'], 'reviewed_head': review['head'], 'tested_head': gate['head'],
-                            'base_head': gate['base_head'], 'merge_commit': pr['merge_commit'], 'url': pr['url'],
-                            'review_report': artifact(root, review['report']), 'gate_report': artifact(root, gate['report'])}
+                evidence = {'run_id': receipt['run_id'], 'reviewed_head': review['head'], 'tested_head': pr['head'],
+                            'merge_commit': pr['merge_commit'], 'url': pr['url'], 'review_report': artifact(root, review['report'])}
+                if 'test_evidence' in pr:
+                    evidence['gate_report'] = artifact(root, pr['test_evidence'])
+                else:  # Receipts recorded before the launcher read merges of any kind from the provider.
+                    gate = pr['merge_gate']
+                    require(gate['head'] == pr['head'] and revision(gate['base_head'])
+                            and all(gate[k] is True for k in ('tests_passed', 'dependencies_ready', 'base_reassessed', 'expected_head_guard')),
+                            'stale or incomplete exact-head merge evidence')
+                    evidence.update(base_head=gate['base_head'], gate_report=artifact(root, gate['report']))
                 entry.update(state='source-verified', reason='Release must validate scope/current provider state and record target verification', evidence=evidence)
             else:
                 entry['reason'] = 'merge/readiness evidence is unverified; ' + entry['reason']

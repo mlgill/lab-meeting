@@ -344,6 +344,13 @@ class ReconciliationTests(unittest.TestCase):
         return CYCLE.reconciliation.record(self.cycle, {'repository': rid, 'status': status,
             'report': str(self.report), 'decisions': decisions})
 
+    def published(self, number, comment, **decision):
+        """The files an agent passed to `gh issue edit --body-file` and `gh issue comment --body-file`."""
+        for kind, content in (('body', self.readbacks[number]['body']), ('comment', comment)):
+            (self.cycle.run_dir / f'issue-{number}-{kind}.md').write_text(content + '\n')
+        return {'number': number, 'write_status': 'confirmed', 'body_file': f'issue-{number}-body.md',
+                'comment_file': f'issue-{number}-comment.md', **decision}
+
     def deferred(self, number, write_status='not-attempted'):
         return {'number': number, 'status': 'deferred', 'reason': 'Future pass; provider publication not confirmed', 'write_status': write_status}
 
@@ -365,19 +372,21 @@ class ReconciliationTests(unittest.TestCase):
         self.readbacks[7].update(body='Already fixed X. Remaining Y: implement and test.', comments=[{'id': 1, 'body': 'Partial fix verified; remaining Y planned.', 'updated_at': 'now'}])
         self.readbacks[8].update(state='closed', comments=[{'id': 2, 'body': 'Duplicate of https://github.com/owner/a/issues/7; remaining work tracked there.', 'updated_at': 'now'}])
         decisions = [
-            {'number': 7, 'status': 'remaining', 'reason': 'Current implementation fixes X; Y still fails', 'write_status': 'confirmed',
-             'body': self.readbacks[7]['body'], 'comment': self.readbacks[7]['comments'][0]['body'], 'remaining_work': 'Implement Y and add regression'},
-            {'number': 8, 'status': 'redundant', 'reason': 'Same underlying trigger as canonical 7', 'write_status': 'confirmed',
-             'body': self.readbacks[8]['body'], 'comment': self.readbacks[8]['comments'][0]['body'], 'canonical': {'kind': 'issue', 'number': 7}}]
+            self.published(7, self.readbacks[7]['comments'][0]['body'], status='remaining',
+                           reason='Current implementation fixes X; Y still fails', remaining_work='Implement Y and add regression'),
+            self.published(8, self.readbacks[8]['comments'][0]['body'], status='redundant',
+                           reason='Same underlying trigger as canonical 7', canonical={'kind': 'issue', 'number': 7})]
         self.assertEqual(self.submit(decisions)['status'], 'reconciled')
+        stored = self.cycle.receipt['reconciliation']['records']['a']['decisions'][0]
+        self.assertEqual(stored['body_file'], self.cycle.artifact('issue-7-body.md'))
+        self.assertEqual(stored['comment_file'], self.cycle.artifact('issue-7-comment.md'))
         self.assertEqual(self.cycle.receipt['reconciliation']['records']['a']['decisions'][0]['readback']['state'], 'open')
         with self.assertRaisesRegex(CYCLE.CycleError, 'report'):
             self.cycle.finish()
 
     def test_stale_context_failed_writes_and_proposed_pr_never_close_canonical(self):
         self.readbacks[7].update(state='closed', comments=[{'id': 1, 'body': 'Covered by proposed PR', 'updated_at': 'now'}])
-        decision = {'number': 7, 'status': 'redundant', 'reason': 'Proposed fix', 'write_status': 'confirmed',
-                    'body': self.readbacks[7]['body'], 'comment': 'Covered by proposed PR', 'canonical': {'kind': 'pr', 'number': 1}}
+        decision = self.published(7, 'Covered by proposed PR', status='redundant', reason='Proposed fix', canonical={'kind': 'pr', 'number': 1})
         with self.assertRaisesRegex(CYCLE.CycleError, 'proposed PR'):
             self.submit([decision, self.deferred(8)])
         decision['status'] = 'remaining'; decision['remaining_work'] = 'Fix Y'; self.readbacks[7]['state'] = 'open'
@@ -393,9 +402,8 @@ class ReconciliationTests(unittest.TestCase):
         self.f.provider.commit_url = lambda remote, head: f'https://github.com/owner/a/commit/{head}'
         comment = f'Repair and required delivery verified at {url}; ordinary monitoring continues.'
         self.readbacks[7]['comments'] = [{'id': 1, 'body': comment, 'updated_at': 'now'}]
-        decision = {'number': 7, 'status': 'redundant', 'reason': 'Bounded repair verified',
-                    'write_status': 'confirmed', 'body': self.readbacks[7]['body'], 'comment': comment,
-                    'canonical': {'kind': 'implementation', 'head': fixture.SHA, 'url': url}}
+        decision = self.published(7, comment, status='redundant', reason='Bounded repair verified',
+                                  canonical={'kind': 'implementation', 'head': fixture.SHA, 'url': url})
         with self.assertRaisesRegex(CYCLE.CycleError, 'closure not confirmed'):
             self.submit([decision, self.deferred(8)])
         self.readbacks[7]['state'] = 'closed'
@@ -409,10 +417,15 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(result['readback']['comments'][0]['body'], comment)
 
     def test_readback_mismatch_and_report_tampering_fail_closed(self):
-        decision = {'number': 7, 'status': 'remaining', 'reason': 'Partial work', 'write_status': 'confirmed',
-                    'body': 'Unconfirmed body', 'comment': 'Unconfirmed comment', 'remaining_work': 'Implement Y'}
+        decision = self.published(7, 'Unconfirmed comment', status='remaining', reason='Partial work', remaining_work='Implement Y')
         with self.assertRaisesRegex(CYCLE.CycleError, 'readback'):
             self.submit([decision, self.deferred(8)])
+        self.readbacks[7]['comments'] = [{'id': 1, 'body': 'Unconfirmed comment', 'updated_at': 'now'}]
+        (self.cycle.run_dir / 'issue-7-body.md').write_text('Unconfirmed body')
+        with self.assertRaisesRegex(CYCLE.CycleError, 'readback'):
+            self.submit([decision, self.deferred(8)])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'file path'):
+            self.submit([{**decision, 'body_file': {'path': 'issue-7-body.md'}}, self.deferred(8)])
         for rid in ('a', 'b'):
             self.submit([self.deferred(7), self.deferred(8)], rid)
         self.report.write_text('Changed report')

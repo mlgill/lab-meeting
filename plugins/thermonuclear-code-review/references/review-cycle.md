@@ -95,8 +95,8 @@ Winning `acquire-repair` refreshes the owned repositories' current default sourc
 
 New coordinators hold shared compatibility leases on the old global lock files. These do not serialize new repairs, but an older coordinator holding either exclusive global lease still excludes them until it exits normally. New ownership also prevents an old coordinator from starting an overlapping global repair. Never delete lock files, release another owner's lease or restart a running coordinator to accelerate migration. Run leases and brief ledger bookkeeping locks remain independent of repository repair ownership.
 
-Selection entries require `id`, `repository`, `summary` and the versioned
-`acceptance_criteria` described below. A verified external
+Selection entries require `id`, `repository` and `summary`; `acceptance_criteria`
+is optional and [described below](#issue-acceptance-contract-v1). A verified external
 backlog candidate may additionally include `existing_issue_numbers: [7]` with
 one or more positive provider issue numbers from that repository's original
 startup issue snapshot. The launcher validates every reference against that
@@ -168,36 +168,33 @@ selection; positive `max_issues` and any `max_prs` ceiling still apply. A zero n
 finding count does not disable delivery of eligible existing PRs, and does not
 justify inventing findings. Zero `max_issues` disables repair and merging.
 
-For a selected repair, use `delivery_state: "merged"`, its primary `issue_ids` or
-`companion_issue_ids`, `number`, `expected_head`, and mandatory `final_review`.
-Primary issue outcomes use `status: "merged"`. Use repository `status: "merged"`
-when every listed delivery merged, or `pr-open` for a mix of merged and deferred
-open deliveries. Each merged entry must include:
+For a selected repair, the PR entry names the pull request and two files in the
+run directory:
 
 ```json
-{"merge_gate":{"head":"FULL_REVIEWED_HEAD","base_head":"TESTED_INTEGRATION_BASE",
- "tests_passed":true,"dependencies_ready":true,"base_reassessed":true,
- "expected_head_guard":true,"report":"merge-evidence.md"}}
+{"number":12,"expected_head":"FULL_REVIEWED_HEAD","issue_ids":["REPO:issue"],"delivery_state":"merged",
+ "test_evidence":"tests.md","final_review":{"head":"FULL_REVIEWED_HEAD","approved":true,"report":"review.md"}}
 ```
 
-The agent must obtain independent approval of the exact head, run required tests
-and checks, verify dependency order and unresolved findings, and refresh the live
-default branch immediately before merging. Use an expected-head guarded merge
-commit, for example `gh pr merge --merge --match-head-commit FULL_REVIEWED_HEAD`.
-The evidence report records exact checks/results, current-base integration
-assessment and dependency decisions. A provider PR base SHA can lag predecessor
-merges; it is insufficient integration evidence. Read the actual merge commit's
-parents. `base_head` must be its first parent, and the approved PR head must be a
-later parent. If the base races, perform the relevant integration verification
-against that actual base before recording success; otherwise defer. Squash/rebase
-results lacking this parent evidence cannot be recorded through this contract.
-The runtime independently reads merged status, repository, head, base branch,
-merge commit and its parents, then repeats the check and report hashes at finish.
-It verifies evidence identity, not the quality or independence of agent judgment.
+`test_evidence` holds the checks run on that head, their results, and the
+current-base and dependency decisions. A companion uses `companion_issue_ids`.
+Primary issue outcomes use `status: "merged"`; the repository uses `merged` when
+every listed delivery merged, or `pr-open` for a mix of merged and deferred open
+deliveries.
+
+Before merging, obtain independent approval of the exact head, run required tests
+and checks, verify dependency order, and refresh the live default branch. Merge
+with the expected-head guard, for example
+`gh pr merge --squash --match-head-commit FULL_REVIEWED_HEAD`; merge commits,
+squash merges and rebase merges are all accepted. The launcher reads the PR from
+the provider (merged, not draft, configured repository, default-branch base, head
+equal to `expected_head`), stores its merge commit and the file hashes, and
+repeats both at finish. It verifies evidence identity, not the quality or
+independence of agent judgment.
 
 A completed pre-existing PR from the verified startup open-PR snapshot can use
-`delivery_state: "merged-existing"` with the same exact-head review, merge gate
-and provider evidence, but no issue relation fields. Startup head/base and
+`delivery_state: "merged-existing"` with the same `final_review`, `test_evidence`
+and provider readback, but no issue relation fields. Startup head/base and
 repository identity must match. Startup draft state
 establishes no readiness requirement: an owned draft can complete the readiness
 handoff and merge with the same gates. Fresh merged readback must prove
@@ -336,14 +333,16 @@ an invented empty backlog.
 For each repository submit:
 
 ```json
-{"op":"reconcile","repository":"REPO","status":"reviewed","report":"reports/reconciliation.md","decisions":[{"number":7,"status":"remaining","reason":"Source fixes X, but Y still reproduces","write_status":"confirmed","body":"Updated issue with implemented X and concrete plan for Y","comment":"Verified X at COMMIT_LINK; remaining Y needs regression and repair","remaining_work":"Implement Y and add regression"}]}
+{"op":"reconcile","repository":"REPO","status":"reviewed","report":"reports/reconciliation.md","decisions":[{"number":7,"status":"remaining","reason":"Source fixes X, but Y still reproduces","write_status":"confirmed","body_file":"issue-7-body.md","comment_file":"issue-7-comment.md","remaining_work":"Implement Y and add regression"}]}
 ```
 
 Account for every frozen issue exactly once. The report must explain current source
 and relevant open PR evidence, attempted disproof, partial fixes, useful implementation
-improvements, and what remains. Semantic judgments belong to the agent. The runtime
-checks the finite set, report hashes, current default head/open PR context immediately
-before verifying successful dispositions, and exact provider body/comment/state readback.
+improvements, and what remains. Semantic judgments belong to the agent. `body_file`
+and `comment_file` are the run-directory files passed to `gh issue edit --body-file`
+and `gh issue comment --body-file`. The runtime checks the finite set, report hashes,
+current default head/open PR context, and provider readback: state, body and one
+comment equal to those files, ignoring surrounding whitespace.
 Refresh relevant state before the agent publishes its writes too. Never replace an
 issue body without retaining useful existing context. The launcher performs no writes.
 
@@ -357,10 +356,10 @@ pending observations with `pending_resolutions`; a historical receipt alone must
 not resurrect a currently closed, verified repair.
 
 - `remaining`: keep the issue open, update its repair plan with implemented/covered
-  portions and concrete remainder, include `remaining_work`, intended exact `body`
-  and posted `comment`, and require `write_status: "confirmed"` readback.
-- `redundant`: a fully redundant closed issue needs exact `body`, posted explanatory
-  `comment`, confirmed write, and `canonical`. A duplicate uses
+  portions and concrete remainder, include `remaining_work`, `body_file`,
+  `comment_file` and `write_status: "confirmed"`.
+- `redundant`: a fully redundant closed issue needs `body_file`, an explanatory
+  `comment_file`, confirmed write, and `canonical`. A duplicate uses
   `{"kind":"issue","number":CANONICAL_NUMBER}`; the canonical issue must be open
   and its provider URL present in the comment. A fully implemented issue uses
   `{"kind":"implementation","head":"CURRENT_DEFAULT_SHA","url":"EXACT_COMMIT_URL"}`;
@@ -402,52 +401,50 @@ releases leases. Existing source-job operational leases/no-replay rules remain s
 ## Issue acceptance contract v1
 
 New receipts retain `schema_version: 1` with additive
-`completion_contract_version: 1`. Each selected issue includes nonempty
-`acceptance_criteria`: objects with unique `id`, `description`, and `scope`
-(`source` or `outside-authority`), including at least one source criterion. Derive
-these from the original problem and current invocation, before choosing a partial
-patch. Keep external operational acceptance explicitly outside source authority.
+`completion_contract_version: 1`. A selected issue may include
+`acceptance_criteria`: objects with `description` and `scope` (`source` or
+`outside-authority`), at least one of them `source`. When omitted, the launcher
+records the issue `summary` as the single source criterion. A criterion without
+an `id` gets its position (`"1"`, `"2"`); the `select` reply returns every
+issue's criteria. Derive criteria from the original problem, before choosing a
+partial patch.
 
-Each new `record` request explicitly supplies `completion_assessments`, exactly
-one per selected finding in that repository, or `[]` for no selection. Omission
-rejects the request without changing its receipt. Legacy receipt reading remains
-supported separately. An assessment has this shape:
+Each `record` request supplies `completion_assessments`, exactly one per selected
+finding in that repository, or `[]` for no selection. Omission rejects the request
+without changing its receipt. An assessment holds the agent's judgments and file
+paths relative to the run directory:
 
 ```json
-{"version":1,"finding":"canonical","authority":"Authorized source repair; operational acceptance requires separate authority",
- "context":{"selection":"SHA256_OF_SELECTED_ISSUE","source_head":"EXACT_REVIEWED_START_HEAD","reports":{"PERSONA":{"path":"discovery.md","sha256":"HASH"}},"prs":[{"number":12,"head":"EXACT_PRIMARY_PR_HEAD"}]},
- "report":{"path":"acceptance.md","sha256":"HASH"},"source_status":"blocked","operational_status":"not-applicable",
- "criteria":[{"id":"A","status":"satisfied","evidence":[{"path":"tests.md","sha256":"HASH"}]},
- {"id":"B","status":"unresolved","evidence":[{"path":"investigation.md","sha256":"HASH"}],
+{"finding":"REPO:issue","authority":"Authorized source repair; operational acceptance requires separate authority",
+ "report":"acceptance.md",
+ "criteria":[{"id":"1","status":"satisfied","evidence":["tests.md"]},
+ {"id":"2","status":"unresolved","evidence":["investigation.md"],
   "blocker_kind":"unrecoverable","blocker":"Original signing evidence absent from retained sources",
   "alternatives":[{"approach":"Inspect retained source and provider history","result":"No original signing evidence"},{"approach":"Replay operation","result":"Outside authority and cannot recover original intent"}],
   "why_stop":"Available authorized sources cannot establish historical identity","next_condition":"Owner supplies independently authenticated original evidence"}],
- "review":{"reviewer":"Independent patch reviewer identity","independent":true,"approved":true,"report":{"path":"independent-review.md","sha256":"HASH"}}}
+ "review":{"reviewer":"Independent patch reviewer identity","independent":true,"approved":true}}
 ```
 
-Paths are relative to the run directory; every artifact includes its expected
-SHA-256. `scripts/review-completion.py` provides `fingerprint(issue)` for selection
-identity and `context(issue, verified_record)` for the exact source/reports/primary
-PR linkage. Context reports equal the hashed persona reports, and source head
-equals the record's reviewed starting head. Assessment evidence names the actual
+The launcher hashes each named file and computes the stored `context`,
+`source_status` and `operational_status`; a request that states any of them is
+rejected. `review.report` is the primary PR's `final_review` report; give a path
+only when no recorded PR carries one. Evidence names the actual
 implementation/test or investigation artifacts; narrative reports carry the
-criterion-to-evidence reasoning. Companion delivery has its own exact-head gate.
+criterion-to-evidence reasoning.
 
-Assess each criterion exactly once. `source_status` is `source_complete` only if
-all source criteria are satisfied, otherwise `blocked`. Every unresolved criterion
-needs evidence, concrete blocker, alternatives/results, why stopping is justified,
-and next enabling condition. `blocker_kind` is `authority`, `security`, `ownership`,
-`external`, `unrecoverable` or `disproportionate`; the label alone proves nothing.
-Remaining authorized implementation/debugging/tests or repairable dependency setup
-requires continued work, not relabeling as a blocker. Established boundaries need
-no futile replay. `outside-authority` criteria remain unresolved, with
-`operational_status: "outside-authority"`; otherwise use `not-applicable`.
+Assess each criterion exactly once. Source is complete only when every source
+criterion is satisfied. Every unresolved criterion needs evidence, concrete
+blocker, alternatives/results, why stopping is justified, and next enabling
+condition. `blocker_kind` is `authority`, `security`, `ownership`, `external`,
+`unrecoverable` or `disproportionate`; the label alone proves nothing. Remaining
+authorized implementation/debugging/tests or repairable dependency setup requires
+continued work, not relabeling as a blocker. `outside-authority` criteria remain
+unresolved.
 
 Where final independent review is required, the same patch reviewer approves all
-criteria and blocker judgments; `review.report` must equal the primary PR's final
-review artifact where present. No extra review tier is introduced. The runtime
-checks identity, coverage, status consistency and hashes, not truth of prose or
-reviewer independence. PR delivery state never implies issue completion or closure.
+criteria and blocker judgments. The runtime checks identity, coverage and file
+hashes, not truth of prose or reviewer independence. PR delivery state never
+implies issue completion or closure.
 
 Missing/contradictory/stale assessments reject record. Assessments and current PR
 heads/readiness are checked again before reconciliation releases ownership, and
