@@ -83,6 +83,10 @@ OUTCOME_PERSONA = 'operational-outcome-review'
 # Selection reason of a repository whose code review is current and which is reviewed for outcomes alone.
 OUTCOME_ONLY = 'outcome-review-only'
 HOST_ENVIRONMENT = 'REVIEW_CYCLE_HOST_APPLICATION'
+# The judgments a record request states; record validates against these and record-template names them.
+RECORD_STATUSES = ('no-op', 'deferred', 'pr-open', 'merged')
+ISSUE_OUTCOMES = ('pr-open', 'merged', 'deferred', 'not-actionable')
+BACKLOG_DISPOSITIONS = ('pending', 'covered', 'not-actionable')
 
 
 def host_identity(argument, environment):
@@ -1075,6 +1079,43 @@ class Cycle:
                 deferred.add(item['finding'])
         return deferred
 
+    def template(self, name, rid, request, fill):
+        """Reply with a request for the agent to complete, also saved as a file to edit and send with --request-file."""
+        path = self.run_dir / f'{name}-request-{digest(rid)[:16]}.json'
+        write_json(path, request)
+        return {'status': 'template', 'request_file': str(path), 'request': request, 'fill': fill}
+
+    def record_template(self, request):
+        """The record request of one repository with every required entry present and each judgment null.
+
+        Built from the receipt alone. record validates the completed request exactly as one written by hand.
+        """
+        require(set(request) == {'op', 'repository'}, 'record-template requires repository only')
+        require(self.receipt['selection_frozen'], 'freeze issue selection before recording results')
+        require('reconciliation' not in self.receipt, 'repair records are frozen after repair ends')
+        rid = request['repository']
+        repo = self.repository(rid)
+        issues = [issue for issue in self.receipt['selected_issues'] if issue['repository'] == rid]
+        source_issues = repo['latest_open_issues'] if 'latest_open_issues' in repo else (repo['open_issues'] if 'open_issues' in repo else [])
+        ready = repo['preparation'] == 'ready'
+        value = {'op': 'record', 'repository': rid, 'status': None if ready else 'deferred',
+                 **({'reviewed_head': repo['head'], 'reports': {persona: None for persona in self.required_reports(repo)}} if ready else {'reason': None}),
+                 'issues': [{'id': issue['id'], 'status': None} for issue in issues], 'prs': [],
+                 # Resolving earlier pending work needs the reviewed source; without it every id stays pending.
+                 'pending': [] if ready else [item['id'] for item in repo['prior_pending']],
+                 'pending_resolutions': [{'id': item['id'], 'reason': None} for item in repo['prior_pending']] if ready else [],
+                 'deferred_findings': [],
+                 'issue_backlog': [{'number': issue['number'], 'status': None, 'reason': None} for issue in source_issues],
+                 'filed_issues': [],
+                 'completion_assessments': [completion.template(issue, self.values.get('final_review') is True) for issue in issues]}
+        fill = {'status': list(RECORD_STATUSES), 'reason': 'add with status deferred',
+                'reports': 'report file of each persona, inside the run directory; only status deferred may omit one',
+                'issues[].status': list(ISSUE_OUTCOMES), 'issues[].reason': 'add with status not-actionable',
+                'issue_backlog[].status': list(BACKLOG_DISPOSITIONS), 'issue_backlog[].pr_number': 'add with status covered: an open PR',
+                'pending_resolutions': 'give each resolved id its reason; move an id that is still unresolved into pending',
+                'completion_assessments': completion.FILL}
+        return self.template('record', rid, value, fill)
+
     def record(self, request):
         if self.mode == 'intake':
             require(request['status'] != 'pr-open' and not request['prs'] and not request['issues']
@@ -1086,7 +1127,7 @@ class Cycle:
         repo = self.repository(rid)
         check_results = self.verify_checks(repo)
         status = request['status']
-        require(status in {'no-op', 'deferred', 'pr-open', 'merged'}, 'invalid repository status')
+        require(status in RECORD_STATUSES, 'invalid repository status')
         check_coverage = self.check_coverage(repo, check_results)
         if check_coverage is not None:
             require(status != 'no-op' or all(item['state'] == 'passed' for item in check_coverage),
@@ -1095,7 +1136,7 @@ class Cycle:
         outcomes = request['issues']
         require(type(outcomes) is list and all(type(item) is dict and set(item) == ({'id', 'status', 'reason'} if item.get('status') == 'not-actionable' else {'id', 'status'}) for item in outcomes), 'issues must contain id/status outcomes and a reason for not-actionable')
         require(len(outcomes) == len(issues) and {i['id'] for i in outcomes} == {i['id'] for i in issues}, 'every selected issue needs one outcome')
-        require(all(item['status'] in {'pr-open', 'merged', 'deferred', 'not-actionable'} for item in outcomes), 'invalid issue outcome')
+        require(all(item['status'] in ISSUE_OUTCOMES for item in outcomes), 'invalid issue outcome')
         require(all(type(item['reason']) is str and item['reason'].strip() for item in outcomes if item['status'] == 'not-actionable'), 'not-actionable outcome requires a reason')
         deferred_findings = request['deferred_findings']
         require(type(deferred_findings) is list and all(type(item) is dict and set(item) == {'id', 'summary'} and all(type(value) is str and value.strip() for value in item.values()) for item in deferred_findings), 'deferred_findings requires id/summary entries')
@@ -1125,7 +1166,7 @@ class Cycle:
         coverage = None
         for item in backlog:
             disposition = item['status']
-            require(disposition in {'pending', 'covered', 'not-actionable'}, 'invalid backlog disposition')
+            require(disposition in BACKLOG_DISPOSITIONS, 'invalid backlog disposition')
             fields = {'number', 'status', 'reason', 'pr_number'} if disposition == 'covered' else {'number', 'status', 'reason'}
             require(set(item) == fields and type(item['reason']) is str and item['reason'].strip(), 'backlog disposition requires concrete reason')
             if disposition != 'pending':
@@ -1515,6 +1556,10 @@ class Cycle:
             return self.select(request)
         if op == 'record':
             return self.record(request)
+        if op == 'record-template':
+            return self.record_template(request)
+        if op == 'reconcile-template':
+            return reconciliation.template(self, request)
         if op == 'run-check':
             return self.run_check(request)
         if op == 'declare-deliveries':

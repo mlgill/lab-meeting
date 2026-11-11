@@ -56,6 +56,34 @@ def cycle_require(cycle, condition, message):
     cycle.require(condition, message)
 
 
+DISPOSITIONS = ('remaining', 'redundant', 'deferred')
+DEFERRED_WRITES = ('not-attempted', 'unknown', 'failed')
+# Beside the nulls of template(): the values record() accepts.
+FILL = {'status': ['reviewed', 'deferred'], 'report': 'file inside the run directory',
+        'decisions[].status': list(DISPOSITIONS),
+        'decisions[] with status remaining': {'write_status': 'confirmed', 'body_file': 'file', 'comment_file': 'file', 'remaining_work': 'text'},
+        'decisions[] with status redundant': {'write_status': 'confirmed', 'body_file': 'file', 'comment_file': 'file',
+                                              'canonical': [{'kind': 'issue', 'number': 'open canonical issue'},
+                                                            {'kind': 'implementation', 'head': 'current default SHA', 'url': 'its commit URL'}]},
+        'decisions[] with status deferred': {'write_status': list(DEFERRED_WRITES)}}
+
+
+def template(cycle, request):
+    """The reconcile request of one frozen repository: one decision per frozen issue, every judgment null."""
+    cycle_require(cycle, set(request) == {'op', 'repository'}, 'reconcile-template requires repository only')
+    state = cycle.receipt.get('reconciliation')
+    cycle_require(cycle, state is not None and 'artifact' in state, 'freeze reconciliation snapshot first')
+    rid = request['repository']
+    cycle_require(cycle, rid in state['repositories'], 'unknown reconciliation repository')
+    frozen = state['repositories'][rid]
+    if 'error' in frozen:
+        value = {'op': 'reconcile', 'repository': rid, 'status': 'deferred', 'reason': None, 'report': None, 'decisions': []}
+    else:
+        value = {'op': 'reconcile', 'repository': rid, 'status': None, 'report': None,
+                 'decisions': [{'number': issue['number'], 'status': None, 'reason': None, 'write_status': None} for issue in frozen['issues']]}
+    return cycle.template('reconcile', rid, value, FILL)
+
+
 def record(cycle, request):
     state = cycle.receipt.get('reconciliation')
     cycle_require(cycle, state is not None, 'freeze reconciliation snapshot first')
@@ -66,7 +94,7 @@ def record(cycle, request):
     cycle_require(cycle, type(decisions) is list, 'decisions must be a list')
     report = cycle.artifact(request['report'])
     if 'error' in frozen:
-        cycle_require(cycle, not decisions and request['status'] == 'deferred' and bool(request['reason'].strip()), 'failed snapshot requires explicit deferred report')
+        cycle_require(cycle, not decisions and request['status'] == 'deferred' and type(request.get('reason')) is str and bool(request['reason'].strip()), 'failed snapshot requires explicit deferred report')
         result = {'status': 'deferred', 'reason': request['reason'], 'report': report, 'decisions': []}
     else:
         cycle_require(cycle, request['status'] in {'reviewed', 'deferred'}, 'invalid reconciliation status')
@@ -80,9 +108,9 @@ def record(cycle, request):
         for decision in decisions:
             cycle_require(cycle, type(decision.get('reason')) is str and bool(decision['reason'].strip()), 'disposition needs concrete evidence/reason')
             status = decision['status']
-            cycle_require(cycle, status in {'remaining', 'redundant', 'deferred'}, 'invalid reconciliation disposition')
+            cycle_require(cycle, status in DISPOSITIONS, 'invalid reconciliation disposition')
             if status == 'deferred':
-                cycle_require(cycle, decision['write_status'] in {'not-attempted', 'unknown', 'failed'}, 'deferred writes must be honest')
+                cycle_require(cycle, decision['write_status'] in DEFERRED_WRITES, 'deferred writes must be honest')
                 verified.append(dict(decision))
                 continue
             cycle_require(cycle, context_matches, 'repository/PR context changed; defer affected decisions without a second snapshot')

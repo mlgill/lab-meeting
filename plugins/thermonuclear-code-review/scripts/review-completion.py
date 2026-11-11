@@ -20,6 +20,26 @@ def text(value):
     return type(value) is str and bool(value.strip())
 
 
+CRITERION_STATUSES = ('satisfied', 'unresolved')
+BLOCKER_KINDS = ('authority', 'security', 'ownership', 'external', 'unrecoverable', 'disproportionate')
+# Beside the nulls of template(): the values validate() accepts.
+FILL = {'authority': 'the invoking authority and source scope', 'report': 'file inside the run directory',
+        'criteria[].status': list(CRITERION_STATUSES), 'criteria[].evidence': 'one or more files inside the run directory',
+        'criteria[] with status unresolved': {'blocker_kind': list(BLOCKER_KINDS), 'blocker': 'text', 'why_stop': 'text',
+                                              'next_condition': 'text', 'alternatives': [{'approach': 'text', 'result': 'text'}]},
+        'review': {'reviewer': 'text', 'independent': True, 'approved': True,
+                   'report': 'add only when no recorded PR of this finding carries final_review'}}
+
+
+def template(issue, independent_required):
+    """One assessment with an entry per selected criterion; every judgment is null."""
+    value = {'finding': issue['id'], 'authority': None, 'report': None,
+             'criteria': [{'id': item['id'], 'status': None, 'evidence': []} for item in criteria(issue)]}
+    if independent_required:
+        value['review'] = {'reviewer': None, 'independent': None, 'approved': None}
+    return value
+
+
 def criteria(issue):
     items = issue.get('acceptance_criteria')
     require(type(items) is list and items, 'selection requires acceptance_criteria')
@@ -81,12 +101,12 @@ def validate(issue, record, assessment, read_artifact, independent_required):
     scopes = {item['id']: item['scope'] for item in expected}
     source_status, operational_status = statuses(expected, entries)
     for entry in entries:
-        require(entry['status'] in {'satisfied', 'unresolved'}, 'invalid criterion status')
+        require(entry['status'] in CRITERION_STATUSES, 'invalid criterion status')
         require(type(entry['evidence']) is list and entry['evidence'], 'criterion needs concrete evidence artifacts')
         for atom in entry['evidence']:
             read_artifact(atom)
         if entry['status'] == 'unresolved':
-            require(entry.get('blocker_kind') in {'authority', 'security', 'ownership', 'external', 'unrecoverable', 'disproportionate'},
+            require(entry.get('blocker_kind') in BLOCKER_KINDS,
                     'blocker_kind must identify an evidenced stopping boundary')
             require(all(text(entry.get(key)) for key in ('blocker', 'why_stop', 'next_condition')),
                     'unresolved criterion needs blocker, why_stop and next_condition')

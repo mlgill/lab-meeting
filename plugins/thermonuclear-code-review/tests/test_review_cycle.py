@@ -16,7 +16,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
@@ -1506,6 +1505,131 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(exported['deliveries'][0]['evidence']['gate_report'], tests)
         self.assertEqual(exporter.validate(exported), exported)
 
+    def test_record_template_carries_every_required_entry_and_is_rejected_until_each_null_is_filled(self):
+        self.resolved['values']['final_review'] = True
+        first = self.start()
+        self.select(first, [{'id': 'later', 'repository': 'a', 'summary': 'needs work'}])
+        self.record(first, status='deferred', reason='unable to fix now', issues=[{'id': 'later', 'status': 'deferred'}])
+        self.record(first, 'b')
+        self.reconcile_deferred(first)
+        first.finish()
+        self.provider.add_issue(7)
+        self.provider.add_pr()
+        cycle = self.start()
+        with self.assertRaisesRegex(CYCLE.CycleError, 'freeze issue selection'):
+            cycle.handle({'op': 'record-template', 'repository': 'a'})
+        cycle.handle({'op': 'acquire-repair', 'repositories': ['a']})
+        cycle.handle({'op': 'select', 'issues': [{'id': 'fix', 'repository': 'a', 'summary': 'Fixture repair', 'acceptance_criteria': [
+            {'description': 'Source defect resolved', 'scope': 'source'}, {'description': 'Owner confirms in service', 'scope': 'outside-authority'}]}]})
+        before = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        reply = cycle.handle({'op': 'record-template', 'repository': 'a'})
+        after = json.loads((cycle.run_dir / 'receipt.json').read_text())
+        self.assertEqual({key: value for key, value in after.items() if key != 'progress'}, {key: value for key, value in before.items() if key != 'progress'})
+        request = reply['request']
+        self.assertEqual(request, {
+            'op': 'record', 'repository': 'a', 'status': None, 'reviewed_head': SHA, 'reports': {PERSONA: None},
+            'issues': [{'id': 'fix', 'status': None}], 'prs': [], 'pending': [], 'pending_resolutions': [{'id': 'later', 'reason': None}],
+            'deferred_findings': [], 'issue_backlog': [{'number': 7, 'status': None, 'reason': None}], 'filed_issues': [],
+            'completion_assessments': [{'finding': 'fix', 'authority': None, 'report': None,
+                                        'criteria': [{'id': '1', 'status': None, 'evidence': []}, {'id': '2', 'status': None, 'evidence': []}],
+                                        'review': {'reviewer': None, 'independent': None, 'approved': None}}]})
+        self.assertEqual(json.loads(Path(reply['request_file']).read_text()), request)
+        self.assertEqual(Path(reply['request_file']).parent, cycle.run_dir)
+        # Every value the template leaves null is named with what record accepts.
+        fill = reply['fill']
+        self.assertEqual((fill['status'], fill['issues[].status'], fill['issue_backlog[].status'], fill['completion_assessments']['criteria[].status']),
+                         (['no-op', 'deferred', 'pr-open', 'merged'], ['pr-open', 'merged', 'deferred', 'not-actionable'],
+                          ['pending', 'covered', 'not-actionable'], ['satisfied', 'unresolved']))
+        self.assertEqual(set(fill['completion_assessments']['criteria[] with status unresolved']),
+                         {'blocker_kind', 'blocker', 'why_stop', 'next_condition', 'alternatives'})
+        for name in ('discovery.md', 'review.md', 'acceptance.md', 'tests.md'):
+            (cycle.run_dir / name).write_text('Fixture ' + name)
+        unresolved = {'blocker_kind': 'authority', 'blocker': 'Service confirmation belongs to the owner', 'why_stop': 'Outside this source run',
+                      'next_condition': 'Owner confirms', 'alternatives': [{'approach': 'Fixture replay', 'result': 'Does not establish service state'}]}
+        assessment = {**request['completion_assessments'][0], 'authority': 'Authorized source repair', 'report': 'acceptance.md',
+                      'criteria': [{'id': '1', 'status': 'satisfied', 'evidence': ['tests.md']}, {'id': '2', 'status': 'unresolved', 'evidence': ['tests.md'], **unresolved}],
+                      'review': {'reviewer': 'Independent reviewer', 'independent': True, 'approved': True}}
+        filled = {**request, 'status': 'pr-open', 'reports': {PERSONA: 'discovery.md'}, 'issues': [{'id': 'fix', 'status': 'pr-open'}],
+                  'prs': [{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['fix'], 'final_review': {'head': 'b' * 40, 'approved': True, 'report': 'review.md'}}],
+                  'pending_resolutions': [{'id': 'later', 'reason': 'Corrected in refreshed source'}],
+                  'issue_backlog': [{'number': 7, 'status': 'pending', 'reason': 'Reproduces on reviewed source'}], 'completion_assessments': [assessment]}
+        self.assertEqual(set(filled), set(request))
+        # One judgment left null at a time: the request the launcher printed is never accepted as it stands.
+        for unfilled in ({'status': None}, {'reports': {PERSONA: None}}, {'issues': request['issues']}, {'pending_resolutions': request['pending_resolutions']},
+                         {'issue_backlog': request['issue_backlog']}, {'completion_assessments': [{**assessment, 'authority': None}]},
+                         {'completion_assessments': [{**assessment, 'report': None}]}, {'completion_assessments': [{**assessment, 'criteria': request['completion_assessments'][0]['criteria']}]},
+                         {'completion_assessments': [{**assessment, 'review': request['completion_assessments'][0]['review']}]}):
+            with self.subTest(unfilled=unfilled), self.assertRaises(ValueError):
+                cycle.handle({**filled, **unfilled})
+            self.assertNotIn('a', cycle.receipt['records'])
+        self.assertEqual(cycle.handle(filled), {'status': 'recorded', 'repository': 'a', 'outcome': 'pr-open'})
+
+    def test_record_template_omits_what_a_repository_does_not_require(self):
+        self.resolved['values']['selection'] = 'all'
+        first = self.start()
+        self.select(first, [{'id': 'later', 'repository': 'a', 'summary': 'needs work'}])
+        self.record(first, status='deferred', reason='unable to fix now', issues=[{'id': 'later', 'status': 'deferred'}])
+        self.record(first, 'b')
+        self.reconcile_deferred(first)
+        first.finish()
+        self.provider.failed = {'a'}
+        cycle = self.start()
+        self.select(cycle)
+        # Without final review no reviewer entry is required; an unprepared repository can only be deferred with its pending work kept.
+        unprepared = cycle.handle({'op': 'record-template', 'repository': 'a'})['request']
+        self.assertEqual(unprepared, {'op': 'record', 'repository': 'a', 'status': 'deferred', 'reason': None, 'issues': [], 'prs': [],
+                                      'pending': ['later'], 'pending_resolutions': [], 'deferred_findings': [], 'issue_backlog': [],
+                                      'filed_issues': [], 'completion_assessments': []})
+        with self.assertRaisesRegex(CYCLE.CycleError, 'deferred requires reason'):
+            cycle.handle(unprepared)
+        self.assertEqual(cycle.handle({**unprepared, 'reason': 'Fetch failed'})['outcome'], 'deferred')
+        clean = cycle.handle({'op': 'record-template', 'repository': 'b'})['request']
+        self.assertEqual((clean['reviewed_head'], clean['reports'], clean['completion_assessments']), (SHA, {PERSONA: None}, []))
+        (cycle.run_dir / 'b.md').write_text('Evidence review for b')
+        self.assertEqual(cycle.handle({**clean, 'status': 'no-op', 'reports': {PERSONA: 'b.md'}})['outcome'], 'no-op')
+        for request in ({'op': 'record-template'}, {'op': 'record-template', 'repository': 'a', 'status': 'no-op'}, {'op': 'record-template', 'repository': 'unknown'}):
+            with self.assertRaises((CYCLE.CycleError, KeyError)):
+                cycle.handle(request)
+
+    def test_reconcile_template_carries_one_decision_per_frozen_issue_and_a_failed_snapshot_is_deferred(self):
+        self.provider.add_issue(7)
+        self.provider.add_issue(8)
+        self.provider.add_pr()
+        cycle = self.start()
+        self.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Fixture repair'}])
+        self.record(cycle, status='pr-open', issues=[{'id': 'fix', 'status': 'pr-open'}], prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['fix']}],
+                    issue_backlog=[{'number': number, 'status': 'pending', 'reason': 'Reproduces'} for number in (7, 8)])
+        self.record(cycle, 'b', status='deferred', reason='Backlog left for a later run',
+                    issue_backlog=[{'number': number, 'status': 'pending', 'reason': 'Reproduces'} for number in (7, 8)])
+        with self.assertRaisesRegex(CYCLE.CycleError, 'freeze reconciliation snapshot first'):
+            cycle.handle({'op': 'reconcile-template', 'repository': 'a'})
+        self.provider.failed.add('b')
+        cycle.handle({'op': 'reconciliation-snapshot'})
+        with self.assertRaisesRegex(CYCLE.CycleError, 'repair records are frozen'):
+            cycle.handle({'op': 'record-template', 'repository': 'a'})
+        reply = cycle.handle({'op': 'reconcile-template', 'repository': 'a'})
+        request = reply['request']
+        self.assertEqual(request, {'op': 'reconcile', 'repository': 'a', 'status': None, 'report': None, 'decisions': [
+            {'number': number, 'status': None, 'reason': None, 'write_status': None} for number in (7, 8)]})
+        self.assertEqual(json.loads(Path(reply['request_file']).read_text()), request)
+        self.assertEqual((reply['fill']['status'], reply['fill']['decisions[].status'], reply['fill']['decisions[] with status deferred']),
+                         (['reviewed', 'deferred'], ['remaining', 'redundant', 'deferred'], {'write_status': ['not-attempted', 'unknown', 'failed']}))
+        (cycle.run_dir / 'reconciliation.md').write_text('Fixture final pass')
+        decisions = [{'number': number, 'status': 'deferred', 'reason': 'Unrelated future work', 'write_status': 'not-attempted'} for number in (7, 8)]
+        filled = {**request, 'status': 'reviewed', 'report': 'reconciliation.md', 'decisions': decisions}
+        for unfilled in ({'status': None}, {'report': None}, {'decisions': request['decisions']}, {'decisions': [decisions[0], {**decisions[1], 'reason': None}]},
+                         {'decisions': [decisions[0], {**decisions[1], 'write_status': None}]}):
+            with self.subTest(unfilled=unfilled), self.assertRaises(CYCLE.CycleError):
+                cycle.handle({**filled, **unfilled})
+        self.assertEqual(cycle.handle(filled), {'status': 'reconciled', 'repository': 'a'})
+        failed = cycle.handle({'op': 'reconcile-template', 'repository': 'b'})['request']
+        self.assertEqual(failed, {'op': 'reconcile', 'repository': 'b', 'status': 'deferred', 'reason': None, 'report': None, 'decisions': []})
+        for unfilled in ({}, {'report': 'reconciliation.md'}):
+            with self.assertRaises(CYCLE.CycleError):
+                cycle.handle({**failed, **unfilled})
+        self.assertEqual(cycle.handle({**failed, 'report': 'reconciliation.md', 'reason': 'Provider refresh failed'})['status'], 'reconciled')
+        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
+
     def test_squash_merged_repair_with_outside_authority_criterion_finishes_with_that_deferral(self):
         """The selection shape of run 238879a7db724d5a887bc53829eff6e9, which could only abort."""
         criteria = [{'id': 'A', 'description': 'The helper uses the guard maintenance block and a test runs it', 'scope': 'source'},
@@ -1688,18 +1812,30 @@ class CommandTests(unittest.TestCase):
         repair = json.loads(receipt_path.read_text())['repair']
         self.assertEqual((repair['owner'], repair['owner_run']), (True, packet['run_id']))
         self.assertEqual(op({'op': 'select', 'issues': [issue]})['count'], 1)
-        request = self.record_request(packet, 'a', status='pr-open', issues=[{'id': 'fix', 'status': 'pr-open'}],
-                                      prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['fix']}])
-        request['completion_assessments'] = self.fixture.assessments(
-            types.SimpleNamespace(receipt=json.loads(receipt_path.read_text())), 'a', request, run_dir / 'a.md')
-        self.assertEqual(op(request)['outcome'], 'pr-open')
-        self.assertEqual(op(self.record_request(packet, 'b'))['outcome'], 'no-op')
+
+        def completed(template, **judgments):
+            """Edit the request file the launcher wrote and send that file back, as an agent does."""
+            printed = op({'op': template, 'repository': judgments.pop('repository')})
+            path = Path(printed['request_file'])
+            self.assertEqual(json.loads(path.read_text()), printed['request'])
+            path.write_text(json.dumps({**printed['request'], **judgments}))
+            code, reply = run('op', '--run-id', packet['run_id'], '--request-file', str(path))
+            self.assertEqual(code, 0, reply)
+            return reply
+
+        for rid in ('a', 'b'):
+            (run_dir / f'{rid}.md').write_text(f'Evidence review for {rid}')
+        self.assertEqual(completed('record-template', repository='a', status='pr-open', reports={PERSONA: 'a.md'},
+                                   issues=[{'id': 'fix', 'status': 'pr-open'}], prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['fix']}],
+                                   completion_assessments=[{'finding': 'fix', 'authority': 'Synthetic source repair', 'report': 'a.md',
+                                                            'criteria': [{'id': 'source', 'status': 'satisfied', 'evidence': ['a.md']}]}])['outcome'], 'pr-open')
+        self.assertEqual(completed('record-template', repository='b', status='no-op', reports={PERSONA: 'b.md'})['outcome'], 'no-op')
         self.assertEqual(op({'op': 'summary'})['next'], {'op': 'reconciliation-snapshot'})
         self.assertEqual(set(op({'op': 'reconciliation-snapshot'})['repositories']), {'a'})
         self.assertFalse(json.loads(receipt_path.read_text())['repair']['owner'])
         report = run_dir / 'reconciliation.md'
         report.write_text('Owned source and open PRs checked; no open issue needs a disposition.')
-        self.assertEqual(op({'op': 'reconcile', 'repository': 'a', 'status': 'reviewed', 'report': str(report), 'decisions': []}),
+        self.assertEqual(completed('reconcile-template', repository='a', status='reviewed', report='reconciliation.md'),
                          {'status': 'reconciled', 'repository': 'a'})
         finished = op({'op': 'finish'})
         self.assertEqual((finished['status'], finished['next'], finished['graph']), ('completed', None, {'state': 'available'}))

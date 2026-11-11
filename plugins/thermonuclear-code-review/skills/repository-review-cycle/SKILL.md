@@ -64,7 +64,7 @@ required, then read back their exact head/base and non-draft state. Missing merg
 authority does not block this PR delivery step. Keep unfinished or blocked drafts
 with a concrete reason; never promote another active owner's WIP.
 
-Record every selected repository's outcome, persona report paths, issue dispositions and PR heads through the launcher. It verifies reported PR state and heads using provider readback. Ready PRs awaiting release are delivered work; changed or closed PRs can make the repository eligible on a future run. `deferred-draft` entries retain pending findings and retry eligibility, even when a PR exists. The launcher only reads provider state; the agent owns authorized promotion and verification.
+Record every selected repository's outcome by completing its `record-template` request: persona report paths, issue dispositions and PR heads. The launcher verifies reported PR state and heads using provider readback. Ready PRs awaiting release are delivered work; changed or closed PRs can make the repository eligible on a future run. `deferred-draft` entries retain pending findings and retry eligibility, even when a PR exists. The launcher only reads provider state; the agent owns authorized promotion and verification.
 
 With explicit `delivery = "merge"`, this review/repair run owns prompt merging
 of eligible completed PRs, including completed startup PRs when no new findings
@@ -72,6 +72,6 @@ survive, after the [exact-head merge gate](../repository-improvement/SKILL.md#ex
 Follow the [merge protocol](../../references/review-cycle.md#explicit-merge-delivery).
 Merging never authorizes deployment, live configuration changes or service work.
 
-After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass) and submit its reports and dispositions through `reconcile`. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. A run without `finish` is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
+After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass) and complete each repository's `reconcile-template` request. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. A run without `finish` is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
 
 Report worthwhile findings, PR links and consequential coverage limits concisely. Copy each repository's `graph` state from the final `summary`; when `degraded` is true, state that the run was degraded and give the `degraded_reasons` text. Keep no-op, deferred, failed, PR-open and verified merged outcomes distinct. A completed manual invocation or a fixture test is not evidence of a completed scheduler-fired run.
