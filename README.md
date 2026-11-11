@@ -70,6 +70,10 @@ hash-bound outcomes. Recording and finish reject missing or stale check evidence
 the summary distinguishes failed setup, failed tests and evidenced prohibitions.
 Consumer configuration owns command choices and setup authority.
 
+Version 0.13.0 adds the `operational-outcome-review` persona, which starts from
+declared run records and judges recurring stops against a priorities document,
+records the host application of each run, and accepts per-host model assignments.
+
 Version 0.12.0 makes interrupted review cycles resumable and records graph
 availability. Each receipt carries the run's phase and next operation; `status`
 reports unfinished runs and `resume` continues one by run id in a new process
