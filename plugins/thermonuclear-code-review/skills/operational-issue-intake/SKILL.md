@@ -54,7 +54,9 @@ write, start the same resident launcher used by periodic review:
 uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" intake --config "$CONFIG_PATH" --job "$INTAKE_JOB_ID" --repository "$OWNER_REPOSITORY_ID"
 ```
 
-For Codex terminal tools, use these `functions.exec` recipes with synthetic
+Run it in an interactive terminal session; [assistant adapters](../../references/assistant-adapters.md)
+names that capability per host application. Under Codex terminal tools, use these
+`functions.exec` recipes with synthetic
 absolute paths replaced by the resolved paths above. Emit the launch result and
 preserve its returned `session_id` across calls:
 

@@ -27,7 +27,7 @@ If a listed run is `resumable`, has `resident_active: false` and its `next` oper
 
 Use `scheduled` only for a scheduler-fired turn and `manual` for an authorized manual invocation. Installing, configuring or testing this plugin does not authorize a real review run or schedule activation. Do not manufacture a missing job or silently substitute another machine's configuration.
 
-Keep stdin open and reuse this process for the run. Read its returned pinned instruction paths and work packet, then use the [resident protocol](../../references/review-cycle.md). Do not launch a second coordinator for this invocation, invent checkouts, or hand-edit its receipts/baselines. Other invocations can review and file issues concurrently; each has its own worktree and run lease. Only repair execution needs exclusive ownership. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.
+Keep stdin open and reuse this process for the run; [assistant adapters](../../references/assistant-adapters.md) names the interactive terminal session tools per host application. Read its returned pinned instruction paths and work packet, then use the [resident protocol](../../references/review-cycle.md). Do not launch a second coordinator for this invocation, invent checkouts, or hand-edit its receipts/baselines. Other invocations can review and file issues concurrently; each has its own worktree and run lease. Only repair execution needs exclusive ownership. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.
 
 ## Review the returned scope
 

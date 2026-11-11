@@ -10,7 +10,7 @@ uv run --no-project /absolute/plugin/root/scripts/review-cycle.py manual --confi
 
 Use `scheduled` only on a scheduler-fired turn with that job explicitly enabled. Keep the process's stdin open. The first response identifies the run directory, receipt, pinned instruction paths, resolved settings and selected repository worktrees. Read the issue-context and PR-context artifacts for the repository being reviewed rather than dumping every PR body into the conversation.
 
-With Codex terminal tools, start `exec_command` with `tty: true` and retain its returned session ID. Use `write_stdin` to collect the initial response and send each newline-terminated JSON request. A short output-yield interval is not an execution timeout. A client that cannot maintain interactive stdin cannot run this resident workflow; report that capability gap rather than substituting disconnected invocations. Direct reviewer skills remain usable independently.
+Start the launcher in an interactive terminal session and retain its returned session ID. Use that session's input to collect the initial response and send each newline-terminated JSON request; [assistant adapters](assistant-adapters.md) names the tools per host application (under Codex terminal tools, `exec_command` with `tty: true`, then `write_stdin`). A short output-yield interval is not an execution timeout. A client that cannot maintain interactive stdin cannot run this resident workflow; report that capability gap rather than substituting disconnected invocations. Direct reviewer skills remain usable independently.
 
 After reading startup, send `{"op":"summary"}` followed by a newline through
 that same session and inspect its successful reply before investigation or
