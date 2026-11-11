@@ -2,15 +2,14 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Interrupted runs: durable progress, resume by run id in a new OS process, lease semantics."""
+"""Runs continued from their receipt: durable progress, each step in a new OS process, repair ownership in the receipt."""
 import copy
-import io
+from datetime import datetime
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
-import sys
 import unittest
 from unittest.mock import patch
 import test_review_cycle as fixture
@@ -65,11 +64,14 @@ class ResumeTests(unittest.TestCase):
     def resolver(self, path, job):
         return copy.deepcopy(self.f.resolved)
 
-    def resume(self, run_id, take_over=False):
-        cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', run_id, take_over=take_over, plugin_root=self.f.plugin,
-                                   resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
+    def load(self, run_id):
+        cycle = CYCLE.Cycle.load(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin,
+                                 resolver=self.resolver, provider=self.f.provider)
         self.f.cycles.append(cycle)
         return cycle
+
+    def receipt(self, run_id):
+        return json.loads((self.state / 'runs' / run_id / 'receipt.json').read_text())
 
     def status(self, run_id=None):
         return CYCLE.run_status(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin, resolver=self.resolver)
@@ -78,18 +80,16 @@ class ResumeTests(unittest.TestCase):
         return json.loads(next(self.state.glob('ledger-v2-*.json')).read_text())
 
     def process(self, body):
-        """Run body(emit, wait) in a separate OS process that shares no lease with this one."""
+        """Run body(emit, wait) in a separate OS process."""
         read_fd, write_fd = os.pipe()
         go_read, go_write = os.pipe()
         pid = os.fork()
         if pid == 0:
             os.close(read_fd)
             os.close(go_write)
-            for old in self.f.cycles:  # Close inherited descriptors; never unlock the parent's leases.
+            for old in self.f.cycles:  # Close inherited descriptors; never unlock the parent's run locks.
                 if old.lock is not None:
                     old.lock.close()
-                for lock in old.repair_locks:
-                    lock.close()
             self.f.cycles = []
             try:
                 with os.fdopen(write_fd, 'w') as output, os.fdopen(go_read) as control:
@@ -146,7 +146,7 @@ class ResumeTests(unittest.TestCase):
         shutil.rmtree(self.state)
         return ledger, cycle.receipt['status']
 
-    def test_killed_process_resumes_by_run_id_with_ledger_equal_to_uninterrupted_run(self):
+    def test_killed_process_continues_one_process_per_step_with_ledger_equal_to_uninterrupted_run(self):
         expected, expected_status = self.uninterrupted_ledger()
         self.assertEqual(json.loads(expected)['repositories']['a']['awaiting_prs'][0]['number'], 1)
         for count in range(len(STEPS)):
@@ -160,7 +160,6 @@ class ResumeTests(unittest.TestCase):
                 run = self.status(run_id)['runs'][0]
                 self.assertEqual((run['phase'], run['next']), NEXT[count])
                 self.assertTrue(run['resumable'])
-                self.assertFalse(run['resident_active'])
                 self.assertEqual(self.status()['runs'], [run])
                 if count > 2:
                     self.assertEqual(run['deliveries'], [{key: DELIVERY[key] for key in ('id', 'finding', 'repository', 'role', 'number')}])
@@ -170,213 +169,125 @@ class ResumeTests(unittest.TestCase):
                     self.assertEqual(self.ledger()['repositories']['a']['awaiting_prs'][0]['head'], 'b' * 40)
                     self.assertIsNone(self.ledger()['repositories']['a']['fingerprint'])
 
-                def body(emit, wait):
-                    cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin,
-                                               resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
-                    position = cycle.summary()
-                    for step in STEPS[count:]:
-                        step(self.f, cycle)
-                    emit({'run_id': cycle.run_id, 'phase': position['phase'], 'next': position['next'],
-                          'status': cycle.receipt['status'], 'closed': cycle.closed})
-                receive, control, end = self.process(body)
-                result = receive()
-                self.assertEqual(end(), 0)
-                self.assertEqual((result['run_id'], result['phase'], result['next']), (run_id, *NEXT[count]))
-                self.assertEqual((result['status'], result['closed']), (expected_status, True))
+                # Every remaining step is its own process: load from the receipt, one operation, exit.
+                for index in range(count, len(STEPS)):
+                    def body(emit, wait):
+                        cycle = CYCLE.Cycle.load(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin,
+                                                 resolver=self.resolver, provider=self.f.provider)
+                        position = cycle.summary()
+                        STEPS[index](self.f, cycle)
+                        emit({'phase': position['phase'], 'next': position['next'], 'status': cycle.receipt['status']})
+                        cycle.detach()
+                    receive, control, end = self.process(body)
+                    result = receive()
+                    self.assertEqual(end(), 0)
+                    self.assertEqual((result['phase'], result['next']), NEXT[index])
+                self.assertEqual(result['status'], expected_status)
                 self.assertEqual(json.dumps(self.ledger()).replace(run_id, 'RUN'), expected)
                 final = self.status(run_id)['runs'][0]
                 self.assertEqual((final['phase'], final['next'], final['resumable']), ('finish', None, False))
                 self.assertEqual(self.status()['runs'], [])
                 shutil.rmtree(self.state)
 
-    def test_unrelated_run_is_refused_while_a_live_run_holds_the_repository(self):
-        def original(emit, wait):
-            cycle = self.f.start()
-            emit({'run_id': cycle.run_id, 'repair': cycle.handle({'op': 'acquire-repair', 'repositories': ['a']})})
-            wait()
-        receive, control, end = self.process(original)
-        started = receive()
-        self.assertTrue(started['repair']['owner'])
-        self.assertTrue(self.status(started['run_id'])['runs'][0]['resident_active'])
-        self.assertEqual(self.f.start().acquire_repair(['a']), {'permission': 'busy', 'owner': False})
-        end(signal.SIGKILL)
+    def test_repair_ownership_lives_in_the_receipt_until_snapshot_finish_or_abort(self):
+        for ending, count in (('abort', 2), ('reconciliation-snapshot', 6), ('finish', 8)):
+            with self.subTest(released_by=ending):
+                def body(emit, wait):
+                    cycle = self.f.start()
+                    for step in STEPS[:min(count, 5)]:
+                        step(self.f, cycle)
+                    emit({'run_id': cycle.run_id})
+                receive, control, end = self.process(body)
+                run_id = receive()['run_id']
+                self.assertEqual(end(), 0)
+                # The owning process is gone; the receipt alone carries ownership.
+                repair = self.receipt(run_id)['repair']
+                self.assertEqual((repair['permission'], repair['owner'], repair['owner_run'], repair['repositories']),
+                                 ('authorized', True, run_id, ['a']))
+                self.assertIn('started_at', repair)
+                self.assertEqual(self.f.start().acquire_repair(['a']), {'permission': 'busy', 'owner': False, 'held_by': [run_id]})
+                self.assertEqual(self.f.start().acquire_repair(['a', 'b'])['permission'], 'busy')
+                disjoint = self.f.start()
+                self.assertTrue(disjoint.acquire_repair(['b'])['owner'])
+                disjoint.handle({'op': 'abort'})
+                cycle = self.load(run_id)
+                if ending == 'abort':
+                    cycle.handle({'op': 'abort'})
+                else:
+                    for step in STEPS[5:count]:
+                        step(self.f, cycle)
+                    cycle.detach()
+                self.assertFalse(self.receipt(run_id)['repair']['owner'])
+                self.assertTrue(self.f.start().acquire_repair(['a'])['owner'])
+                for cycle in self.f.cycles:
+                    cycle.detach()
+                self.f.cycles.clear()
+                shutil.rmtree(self.state)
 
-        def resumed(emit, wait):
-            cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', started['run_id'], plugin_root=self.f.plugin,
-                                       resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
-            emit({'repair': cycle.summary()['repair']})
-            wait()
-        receive, control, end = self.process(resumed)
-        self.assertTrue(receive()['repair']['owner'])
-        # The resumed run is live again: the same repository is refused, a disjoint one is not.
-        self.assertEqual(self.f.start().acquire_repair(['a']), {'permission': 'busy', 'owner': False})
-        self.assertEqual(self.f.start().acquire_repair(['a', 'b'])['permission'], 'busy')
-        self.assertTrue(self.f.start().acquire_repair(['b'])['owner'])
+    def test_take_over_is_explicit_and_ends_the_other_runs_ownership_in_its_receipt(self):
+        abandoned = self.f.start()
+        for step in STEPS[:2]:
+            step(self.f, abandoned)
+        later = self.f.start()
+        self.assertEqual(later.acquire_repair(['a']), {'permission': 'busy', 'owner': False, 'held_by': [abandoned.run_id]})
+        with self.assertRaisesRegex(CYCLE.CycleError, 'final'):
+            later.acquire_repair(['a'])
+        # While the owner has an operation in progress it cannot be displaced, and nothing changes.
+        before = (abandoned.run_dir / 'receipt.json').read_bytes()
+        with self.assertRaisesRegex(CYCLE.Busy, f'run {abandoned.run_id} owns repair and has an operation in progress'):
+            later.acquire_repair(['a'], take_over=True)
+        self.assertEqual((abandoned.run_dir / 'receipt.json').read_bytes(), before)
+        self.assertEqual(later.receipt['repair']['permission'], 'busy')
+        abandoned.detach()
+        later.detach()
+        request = json.dumps({'op': 'acquire-repair', 'repositories': ['a']})
+        code, reply = self.f.command('op', '--run-id', later.run_id, '--take-over', request)
+        self.assertEqual((code, reply), (0, {'permission': 'authorized', 'owner': True, 'context_refreshed': True}))
+        repair = self.receipt(abandoned.run_id)['repair']
+        self.assertEqual((repair['permission'], repair['owner'], repair['taken_over_by']), ('taken-over', False, later.run_id))
+        self.assertEqual(self.receipt(later.run_id)['repair']['owner_run'], later.run_id)
+        self.assertEqual(self.f.start().acquire_repair(['a'])['held_by'], [later.run_id])
+        # The displaced run can no longer deliver; it still accounts for its work and needs no reconciliation pass.
+        displaced = self.load(abandoned.run_id)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'repair ownership'):
+            STEPS[2](self.f, displaced)
+        with self.assertRaisesRegex(CYCLE.CycleError, 'authorized repair owner'):
+            STEPS[3](self.f, displaced)
+        self.f.record(displaced, 'a', status='deferred', reason='Repair ownership was taken over', issues=[{'id': 'fix', 'status': 'deferred'}])
+        self.f.record(displaced, 'b')
+        self.assertEqual(displaced.summary()['next'], {'op': 'finish'})
+        self.assertEqual(displaced.finish()['status'], 'completed-with-deferrals')
+        self.assertEqual(self.f.start().acquire_repair(['a'])['held_by'], [later.run_id])
 
-    def test_resume_is_refused_unchanged_while_another_live_run_owns_the_repository(self):
+    def test_receipt_ended_by_an_earlier_release_takes_its_repair_ownership_again_unless_another_run_holds_it(self):
         run_id = self.killed_after(2)
         path = self.state / 'runs' / run_id / 'receipt.json'
+        receipt = self.receipt(run_id)
+        # As an earlier release left it: its process dropped the repair lock and recorded an end when its input closed.
+        del receipt['repair']['owner_run']
+        receipt['repair']['owner'] = False
+        receipt.update(ended_at=receipt['started_at'], end_reason='stdin EOF before finish', takeover='unavailable',
+                       takeover_error='resident opened no control channel',
+                       resumed_by=[{'at': receipt['started_at'], 'host_application': {'value': 'unknown', 'source': 'absent'}}])
+        CYCLE.write_json(path, receipt)
         before = path.read_bytes()
+        run = self.status(run_id)['runs'][0]
+        self.assertEqual((run['resumable'], run['next'], run['end_reason']),
+                         (True, {'op': 'record', 'repositories': ['a', 'b']}, 'stdin EOF before finish'))
         other = self.f.start()
         self.assertTrue(other.acquire_repair(['a'])['owner'])
-        with self.assertRaisesRegex(CYCLE.Busy, 'another live run'):
-            self.resume(run_id)
+        with self.assertRaisesRegex(CYCLE.Busy, 'now held by run ' + other.run_id):
+            self.load(run_id)
+        self.assertEqual(self.f.command('op', '--run-id', run_id, '{"op":"summary"}')[0], 75)
         self.assertEqual(path.read_bytes(), before)
-        self.assertFalse(self.status(run_id)['runs'][0]['resident_active'])
-        self.assertTrue(other.receipt['repair']['owner'])
-        other.close('incomplete', 'fixture release')
-        cycle = self.resume(run_id)
-        self.assertTrue(cycle.receipt['repair']['owner'])
-        self.assertEqual(self.f.start().acquire_repair(['a'])['permission'], 'busy')
-
-    def resident(self, fifo_error=None):
-        """The real main loop in another process, its stdin held open by this one: alive but idle."""
-        stdin_read, stdin_write = os.pipe()
-        stdout_read, stdout_write = os.pipe()
-        pid = os.fork()
-        if pid == 0:
-            os.close(stdin_write)
-            os.close(stdout_read)
-            sys.stdin = os.fdopen(stdin_read, encoding='utf-8')
-            sys.stdout = os.fdopen(stdout_write, 'w', encoding='utf-8')
-            try:
-                cycle = self.f.start()
-                with patch.object(CYCLE, 'Cycle', return_value=cycle), patch.object(sys, 'argv',
-                        ['review-cycle', 'manual', '--config', str(self.f.config), '--job', 'weekly']), \
-                        patch.object(CYCLE.os, 'mkfifo', side_effect=fifo_error or os.mkfifo):
-                    result = CYCLE.main()
-            except BaseException:
-                result = 99
-            sys.stdout.flush()
-            os._exit(result)
-        os.close(stdin_read)
-        os.close(stdout_write)
-        requests, replies = os.fdopen(stdin_write, 'w'), os.fdopen(stdout_read)
-        reaped = []
-
-        def end():
-            if not reaped:
-                reaped.append(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
-            return reaped[0]
-
-        def cleanup():
-            if not reaped:
-                os.kill(pid, signal.SIGKILL)
-                end()
-            requests.close()
-            replies.close()
-        self.addCleanup(cleanup)
-
-        def send(request):
-            requests.write(json.dumps(request) + '\n')
-            requests.flush()
-            return json.loads(replies.readline())
-        return json.loads(replies.readline()), send, replies, end
-
-    def test_resume_takes_over_from_idle_resident_of_same_run_but_unrelated_run_stays_refused(self):
-        packet, send, replies, end = self.resident()
-        self.assertTrue(send({'op': 'acquire-repair', 'repositories': ['a']})['owner'])
-        self.assertEqual(send({'op': 'select', 'issues': [ISSUE]})['status'], 'selected')
-        # Stdin is still open, so the resident lives and holds its leases, but no session will write again.
-        self.assertTrue(self.status(packet['run_id'])['runs'][0]['resident_active'])
-        run = self.status(packet['run_id'])['runs'][0]
-        self.assertEqual((run['takeover'], run['plugin_version'], run['state_format']), ('available', '0.0.0-fixture', 1))
-        self.assertEqual(self.f.start().acquire_repair(['a'])['permission'], 'busy')
-        # Plain resume never disturbs a live resident: busy, receipt unchanged, resident still serving.
-        path = self.state / 'runs' / packet['run_id'] / 'receipt.json'
-        before = path.read_bytes()
-        with self.assertRaisesRegex(CYCLE.Busy, 'live resident; resume --take-over'):
-            self.resume(packet['run_id'])
-        self.assertEqual(self.main(['resume', '--run-id', packet['run_id']])[0], 75)
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(send({'op': 'summary'})['next'], {'op': 'record', 'repositories': ['a', 'b']})
-        cycle = self.resume(packet['run_id'], take_over=True)
-        self.assertEqual(json.loads(replies.readline()), {'status': 'error', 'error': 'released to a resume of this run'})
-        self.assertEqual(end(), 2)
-        self.assertEqual(cycle.summary()['next'], {'op': 'record', 'repositories': ['a', 'b']})
+        other.handle({'op': 'abort'})
+        cycle = self.load(run_id)
         self.assertTrue(cycle.receipt['repair']['owner'])
         self.assertNotIn('end_reason', cycle.receipt)
-        self.assertEqual(self.f.start().acquire_repair(['a'])['permission'], 'busy')
+        self.assertEqual(self.f.start().acquire_repair(['a'])['held_by'], [run_id])
         for step in STEPS[2:]:
             step(self.f, cycle)
         self.assertEqual(cycle.receipt['status'], 'completed-with-deferrals')
-
-    def test_reader_frames_requests_and_notices_signals_and_release_only_while_waiting(self):
-        directory = self.f.root / 'control'
-        directory.mkdir()
-        with self.assertRaisesRegex(CYCLE.Busy, 'accepts no release request'):
-            CYCLE.Takeover.request(directory)  # No resident is listening.
-        takeover = CYCLE.Takeover(directory)
-        self.addCleanup(takeover.close)
-        read_fd, write_fd = os.pipe()
-        stream = os.fdopen(read_fd, encoding='utf-8')
-        self.addCleanup(stream.close)
-        self.addCleanup(os.close, write_fd)
-        received = []
-        previous = signal.signal(signal.SIGTERM, lambda signum, frame: received.append(signum))
-        self.addCleanup(signal.signal, signal.SIGTERM, previous)
-        with CYCLE.signal_wakeup() as wakeup:
-            lines = CYCLE.requests(stream, wakeup, takeover)
-            # A release request and a signal both arrive before the reader next waits.
-            # Complete requests already received are answered first.
-            os.write(write_fd, '{"op":"summary"}\n{"op":"漢'.encode())
-            CYCLE.Takeover.request(directory)
-            os.kill(os.getpid(), signal.SIGTERM)
-            self.assertEqual(next(lines), '{"op":"summary"}\n')
-            self.assertFalse(takeover.requested)
-            # The signal that landed before the wait still wakes it; then the release ends the read.
-            with self.assertRaisesRegex(KeyboardInterrupt, 'released to a resume of this run'):
-                next(lines)
-            self.assertEqual(received, [signal.SIGTERM])
-            self.assertTrue(takeover.requested)
-        takeover.close()
-        with self.assertRaisesRegex(CYCLE.Busy, 'accepts no release request'):
-            CYCLE.Takeover.request(directory)
-
-    def test_reader_yields_unterminated_tail_at_end_of_input(self):
-        takeover = CYCLE.Takeover(self.f.root)
-        self.addCleanup(takeover.close)
-        with CYCLE.signal_wakeup() as wakeup:
-            self.assertEqual(list(CYCLE.requests(fixture.pipe_input(self, 'one\ntwo'), wakeup, takeover)), ['one\n', 'two'])
-            self.assertEqual(list(CYCLE.requests(fixture.pipe_input(self, ''), wakeup, takeover)), [])
-
-    def test_start_survives_unavailable_control_fifo_and_take_over_reports_the_reason(self):
-        packet, send, replies, end = self.resident(fifo_error=PermissionError(1, 'Operation not permitted'))
-        self.assertEqual(packet['status'], 'active')
-        self.assertTrue(send({'op': 'acquire-repair', 'repositories': ['a']})['owner'])
-        run = self.status(packet['run_id'])['runs'][0]
-        self.assertEqual((run['takeover'], run['resident_active']), ('unavailable', True))
-        self.assertIn('Operation not permitted', run['takeover_error'])
-        receipt = json.loads((self.state / 'runs' / packet['run_id'] / 'receipt.json').read_text())
-        self.assertEqual((receipt['takeover'], receipt['takeover_error']), ('unavailable', run['takeover_error']))
-        self.assertFalse((self.state / 'runs' / packet['run_id'] / 'control').exists())
-        for take_over, reason in ((False, 'live resident; resume --take-over'), (True, 'accepts no release request: .*Operation not permitted')):
-            with self.assertRaisesRegex(CYCLE.Busy, reason):
-                self.resume(packet['run_id'], take_over=take_over)
-        code, replies_ = self.main(['resume', '--take-over', '--run-id', packet['run_id']])
-        self.assertEqual((code, replies_[0]['status']), (75, 'busy'))
-        self.assertIn('Operation not permitted', replies_[0]['error'])
-        # The run is unaffected and completes over its own stdin; after it exits a plain resume would apply.
-        self.assertEqual(send({'op': 'select', 'issues': []})['status'], 'selected')
-        self.assertEqual(send({'op': 'abort'})['status'], 'incomplete')
-        self.assertEqual(end(), 1)
-
-    def test_lease_held_by_resident_without_control_channel_refuses_resume(self):
-        cycle = self.f.start()  # Holds the run lease in this process; no main loop, no FIFO.
-        self.f.select(cycle)
-        with self.assertRaisesRegex(CYCLE.Busy, 'live resident; resume --take-over'):
-            self.resume(cycle.run_id)
-        with self.assertRaisesRegex(CYCLE.Busy, 'accepts no release request: resident opened no control channel'):
-            self.resume(cycle.run_id, take_over=True)
-        self.assertFalse(cycle.closed)
-        self.f.record(cycle, 'a')
-
-    def test_concurrent_resume_of_same_run_fails_fast(self):
-        run_id = self.killed_after(1)
-        held = CYCLE.acquire_lock(self.state / 'runs' / run_id / 'resume.lock')
-        self.addCleanup(held.close)
-        with self.assertRaisesRegex(CYCLE.Busy, 'another resume'):
-            self.resume(run_id)
 
     def test_finished_aborted_unstarted_and_unknown_runs_are_not_resumable(self):
         finished = self.f.start()
@@ -396,12 +307,12 @@ class ResumeTests(unittest.TestCase):
             self.assertIn(reason, run['not_resumable'])
             before = (cycle.run_dir / 'receipt.json').read_bytes()
             with self.assertRaisesRegex(CYCLE.CycleError, reason):
-                self.resume(cycle.run_id)
+                self.load(cycle.run_id)
             self.assertEqual((cycle.run_dir / 'receipt.json').read_bytes(), before)
         self.assertEqual({run['run_id'] for run in self.status()['runs']}, {aborted.run_id, legacy.run_id})
         for run_id in ('0' * 32, '../' + finished.run_id, None):
             with self.assertRaisesRegex(CYCLE.CycleError, 'unknown run|invalid run identity'):
-                self.resume(run_id)
+                self.load(run_id)
         with self.assertRaisesRegex(CYCLE.CycleError, 'another job'):
             CYCLE.run_status(self.f.config, 'other-job', finished.run_id, plugin_root=self.f.plugin, resolver=self.resolver)
 
@@ -412,23 +323,23 @@ class ResumeTests(unittest.TestCase):
         for written in ('absent', CYCLE.STATE_FORMAT + 1, str(CYCLE.STATE_FORMAT)):
             receipt = copy.deepcopy(original)
             if written == 'absent':
-                del receipt['state_format']  # Every receipt written before resumable state existed.
+                del receipt['state_format']  # Every receipt written before run state had a format.
             else:
                 receipt['state_format'] = written
             CYCLE.write_json(path, receipt)
             before = path.read_bytes()
             message = f'receipt state format {written} cannot be read by this launcher, which reads state format {CYCLE.STATE_FORMAT}'
-            for refused in (lambda: self.resume(run_id), lambda: self.resume(run_id, take_over=True), lambda: self.status(run_id)):
+            for refused in (lambda: self.load(run_id), lambda: self.status(run_id)):
                 with self.assertRaises(CYCLE.CycleError) as caught:
                     refused()
                 self.assertEqual(str(caught.exception), message)
             self.assertEqual(self.status()['runs'], [{'run_id': run_id, 'receipt_path': str(path), 'resumable': False, 'not_resumable': message}])
-            self.assertEqual(self.main(['resume', '--run-id', run_id]), (2, [{'status': 'error', 'error': message}]))
+            self.assertEqual(self.f.command('op', '--run-id', run_id, '{"op":"summary"}'), (2, {'status': 'error', 'error': message}))
             self.assertEqual(path.read_bytes(), before)
         CYCLE.write_json(path, original)
-        self.assertEqual(self.resume(run_id).summary()['next'], {'op': 'record', 'repositories': ['a', 'b']})
+        self.assertEqual(self.load(run_id).summary()['next'], {'op': 'record', 'repositories': ['a', 'b']})
 
-    def test_kill_between_record_ledger_write_and_receipt_save_resumes_to_the_uninterrupted_ledger(self):
+    def test_kill_between_record_ledger_write_and_receipt_save_continues_to_the_uninterrupted_ledger(self):
         expected, expected_status = self.uninterrupted_ledger()
         for moment in ('before', 'after'):
             with self.subTest(killed=moment + ' the ledger write'):
@@ -457,8 +368,8 @@ class ResumeTests(unittest.TestCase):
                 self.assertEqual(bool(list(self.state.glob('ledger-v2-*.json'))), moment == 'after')
 
                 def resumed(emit, wait):
-                    cycle = CYCLE.Cycle.resume(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin,
-                                               resolver=self.resolver, provider=self.f.provider, graph_probe=self.f.graph_probe)
+                    cycle = CYCLE.Cycle.load(self.f.config, 'weekly', run_id, plugin_root=self.f.plugin,
+                                             resolver=self.resolver, provider=self.f.provider)
                     emit({'intent': cycle.receipt['ledger_intent'], 'awaiting': self.ledger()['repositories']['a']['awaiting_prs'][0]['number']})
                     for step in STEPS[4:]:
                         step(self.f, cycle)
@@ -474,14 +385,14 @@ class ResumeTests(unittest.TestCase):
         cycle = self.f.start()
         for step in STEPS[:4]:
             step(self.f, cycle)
-        cycle.close('incomplete', 'session ended')
+        cycle.detach()
         receipt = json.loads((cycle.run_dir / 'receipt.json').read_text())
         receipt['ledger_intent'] = {'a': None}  # As left by a kill before the ledger write.
         CYCLE.write_json(cycle.run_dir / 'receipt.json', receipt)
         other = {'fingerprint': None, 'pending': [{'id': 'other', 'summary': 'Concurrent finding'}], 'awaiting_prs': [],
                  'retry_required': True, 'last_run': 'f' * 32}
         CYCLE.write_json(cycle.ledger_path, {'schema_version': 1, 'repositories': {'a': other}})
-        resumed = self.resume(cycle.run_id)
+        resumed = self.load(cycle.run_id)
         self.assertEqual(resumed.receipt['ledger_intent'], {})
         self.assertNotIn('a', resumed.ledger['repositories'])
         self.assertEqual(self.ledger()['repositories']['a'], other)
@@ -490,15 +401,15 @@ class ResumeTests(unittest.TestCase):
         entry = self.ledger()['repositories']['a']
         self.assertEqual(([item['id'] for item in entry['pending']], entry['retry_required']), (['fix', 'other'], True))
 
-    def test_snapshot_interrupted_during_provider_refresh_is_completed_after_resume(self):
+    def test_snapshot_interrupted_during_provider_refresh_is_completed_by_a_later_command(self):
         cycle = self.f.start()
         for step in STEPS[:5]:
             step(self.f, cycle)
         with patch.object(self.f.provider, 'prepare', side_effect=KeyboardInterrupt('session ended')):
             with self.assertRaises(KeyboardInterrupt):
                 cycle.handle({'op': 'reconciliation-snapshot'})
-        cycle.close('incomplete', 'session ended')
-        resumed = self.resume(cycle.run_id)
+        cycle.detach()
+        resumed = self.load(cycle.run_id)
         self.assertEqual(resumed.summary()['next'], {'op': 'reconciliation-snapshot'})
         # Ownership ended at the interrupted freeze and is not reacquired; another run may repair.
         self.assertFalse(resumed.receipt['repair']['owner'])
@@ -528,57 +439,51 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual((entry['fingerprint'], entry['pending'], entry['retry_required'], entry['last_run']),
                          (baseline['fingerprint'], [], True, interrupted.run_id))
         self.assertEqual(entry['awaiting_prs'], interrupted.receipt['records']['a']['prs'])
-        interrupted.close('incomplete', 'session ended')
+        interrupted.handle({'op': 'abort'})
         later = self.f.start()
         repo = later.receipt['repositories']['a']
         self.assertTrue(repo['selected'] and repo['incomplete_prior_cycle'])
         self.assertEqual(repo['prior_awaiting_prs'][0]['issue_ids'], ['fix'])
         self.assertEqual(later.summary()['previous_incomplete_cycle']['run_id'], interrupted.run_id)
 
-    def main(self, argv, stdin=''):
-        output = io.StringIO()
-        with patch.object(CYCLE, 'load_resolver', return_value=self.resolver), patch.object(CYCLE, 'Provider', return_value=self.f.provider), \
-                patch.object(sys, 'argv', ['review-cycle', *argv, '--config', str(self.f.config), '--job', 'weekly']), \
-                patch.object(sys, 'stdin', fixture.pipe_input(self, stdin)), patch.object(sys, 'stdout', output):
-            code = CYCLE.main()
-        return code, [json.loads(line) for line in output.getvalue().splitlines()]
-
-    def test_command_line_status_and_resume_entry_points(self):
+    def test_command_line_status_and_op_entry_points(self):
         cycle = self.f.start()
         self.f.select(cycle)
         self.f.record(cycle, 'a')
-        cycle.close('incomplete', 'session ended')
-        code, replies = self.main(['status'])
+        cycle.detach()
+        code, reply = self.f.command('status')
         self.assertEqual(code, 0)
-        self.assertEqual([(run['run_id'], run['next'], run['end_reason']) for run in replies[0]['runs']],
-                         [(cycle.run_id, {'op': 'record', 'repositories': ['b']}, 'session ended')])
-        self.assertEqual(self.main(['status', '--run-id', cycle.run_id])[1], replies)
-        self.assertEqual(self.main(['status', '--run-id', 'f' * 32]), (2, [{'status': 'error', 'error': 'unknown run'}]))
-        for argv, flag in ((['resume'], '--run-id'), (['manual', '--run-id', cycle.run_id], '--run-id'), (['manual', '--take-over'], '--take-over')):
-            with patch.object(CYCLE.Cycle, '__init__', side_effect=AssertionError('must not start a run')):
-                code, replies = self.main(argv)
-            self.assertEqual((code, replies[0]['status']), (2, 'error'))
-            self.assertIn(flag, replies[0]['error'])
-        # EOF interrupts the resumed resident again; a second resume continues from the same state.
-        code, replies = self.main(['resume', '--run-id', cycle.run_id])
-        self.assertEqual((code, replies[0]['status'], replies[0]['next'], replies[-1]['status']),
-                         (1, 'active', {'op': 'record', 'repositories': ['b']}, 'incomplete'))
+        self.assertEqual([(run['run_id'], run['next'], run['resumable']) for run in reply['runs']],
+                         [(cycle.run_id, {'op': 'record', 'repositories': ['b']}, True)])
+        self.assertAlmostEqual(datetime.fromisoformat(reply['runs'][0]['updated_at']).timestamp(),
+                               (cycle.run_dir / 'receipt.json').stat().st_mtime, places=3)
+        self.assertFalse({'resident_active', 'takeover', 'resumed_by'} & set(reply['runs'][0]))
+        self.assertEqual(self.f.command('status', '--run-id', cycle.run_id)[1], reply)
+        self.assertEqual(self.f.command('status', '--run-id', 'f' * 32), (2, {'status': 'error', 'error': 'unknown run'}))
+        summary = '{"op":"summary"}'
+        for argv, text in ((['op', summary], '--run-id'), (['manual', '--run-id', cycle.run_id], '--run-id'),
+                           (['manual', '--take-over'], 'op only'), (['manual', summary], 'op only'), (['status', summary], 'op only'),
+                           (['status', '--request-file', str(self.f.config)], 'op only'),
+                           (['op', '--run-id', cycle.run_id, '--host-application', 'claude', summary], 'host application from the run'),
+                           (['op', '--run-id', cycle.run_id, '--repository', 'a', summary], 'repository scope'),
+                           (['op', '--run-id', cycle.run_id, '--take-over', summary], 'acquire-repair request only')):
+            with patch.object(CYCLE.Cycle, '__init__', side_effect=AssertionError('must not start a run')), \
+                    patch.object(CYCLE.Cycle, 'load', side_effect=AssertionError('must not open a run')):
+                code, reply = self.f.command(*argv)
+            self.assertEqual((code, reply['status']), (2, 'error'), argv)
+            self.assertIn(text, reply['error'])
+        code, reply = self.f.command('op', '--run-id', cycle.run_id, summary)
+        self.assertEqual((code, reply['status'], reply['next']), (0, 'active', {'op': 'record', 'repositories': ['b']}))
         report = cycle.run_dir / 'b.md'
         report.write_text('Evidence review for b')
         record = {'op': 'record', 'repository': 'b', 'status': 'no-op', 'reviewed_head': fixture.SHA,
                   'reports': {fixture.PERSONA: str(report)}, 'issues': [], 'prs': [], 'pending': [], 'pending_resolutions': [],
                   'deferred_findings': [], 'issue_backlog': [], 'filed_issues': [], 'completion_assessments': []}
-        code, replies = self.main(['resume', '--run-id', cycle.run_id], json.dumps(record) + '\n{"op":"finish"}\n')
-        self.assertEqual((code, replies[1]['status'], replies[2]['status'], replies[2]['next']), (0, 'recorded', 'completed', None))
-
-    def test_command_line_resume_reports_busy_without_starting_or_changing_the_run(self):
-        run_id = self.killed_after(2)
-        before = (self.state / 'runs' / run_id / 'receipt.json').read_bytes()
-        other = self.f.start()
-        self.assertTrue(other.acquire_repair(['a'])['owner'])
-        code, replies = self.main(['resume', '--run-id', run_id])
-        self.assertEqual((code, len(replies), replies[0]['status']), (75, 1, 'busy'))
-        self.assertEqual((self.state / 'runs' / run_id / 'receipt.json').read_bytes(), before)
+        (cycle.run_dir / 'request.json').write_text(json.dumps(record))
+        code, reply = self.f.command('op', '--run-id', cycle.run_id, '--request-file', str(cycle.run_dir / 'request.json'))
+        self.assertEqual((code, reply['status']), (0, 'recorded'))
+        code, reply = self.f.command('op', '--run-id', cycle.run_id, '{"op":"finish"}')
+        self.assertEqual((code, reply['status'], reply['next']), (0, 'completed', None))
 
 
 if __name__ == '__main__':

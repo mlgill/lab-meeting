@@ -140,14 +140,13 @@ class CompletionTests(unittest.TestCase):
         cycle.save()
         self.assertEqual(delivery.DELIVERY.export([cycle.run_dir / 'receipt.json'])['findings'][0]['completion']['state'], 'unknown')
 
-    def test_real_resident_git_patch_A_only_rejected_blocked_or_complete_pass(self):
-        # Each case uses actual Git commits, resident PTY transport and the
+    def test_real_commands_git_patch_A_only_rejected_blocked_or_complete_pass(self):
+        # Each case uses actual Git commits, one launcher command per step and the
         # existing provider adapter fixture. No live provider or service writes.
         for complete in (False, True):
-            transport = fixture.TransportTests()
-            transport.setUp()
-            self.addCleanup(transport.doCleanups)
-            f = transport.fixture
+            f = fixture.CycleTests()
+            f.setUp()
+            self.addCleanup(f.doCleanups)
             source = f.root / 'git-source'
             CYCLE.command(['git', 'init', str(source)])
             def git(*args):
@@ -170,11 +169,12 @@ class CompletionTests(unittest.TestCase):
             f.provider.prs[0]['base'] = baseline
             f.resolved['values']['final_review'] = True
             with patch.object(fixture, 'SHA', baseline):
-                master, pid, ready, receive, wait = transport.launch()
+                ready = f.command('manual')[1]
             run_dir = Path(ready['run_directory'])
             def send(request):
-                transport.send(master, request)
-                return receive()
+                (run_dir / 'request.json').write_text(json.dumps(request))
+                with patch.object(fixture, 'SHA', baseline):
+                    return f.command('op', '--run-id', ready['run_id'], '--request-file', str(run_dir / 'request.json'))[1]
             self.assertEqual(send({'op': 'acquire-repair', 'repositories': ['a', 'b']})['permission'], 'authorized')
             issue = {'id': 'AB', 'repository': 'a', 'summary': 'A and B acceptance',
                      'acceptance_criteria': [{'id': key, 'description': 'Source accepts ' + key, 'scope': 'source'} for key in ('A', 'B')]}
@@ -215,7 +215,6 @@ class CompletionTests(unittest.TestCase):
             for rid in ('a', 'b'):
                 self.assertEqual(send({'op': 'reconcile', 'repository': rid, 'status': 'reviewed', 'report': str(report), 'decisions': []})['status'], 'reconciled')
             self.assertEqual(send({'op': 'finish'})['status'], 'completed' if complete else 'completed-with-deferrals')
-            self.assertEqual(wait(), 0)
             ledger = json.loads(next((f.root / 'state').glob('ledger-v2-*.json')).read_text())
             self.assertEqual(bool(ledger['repositories']['a']['pending']), not complete)
 

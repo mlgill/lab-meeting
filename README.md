@@ -53,7 +53,7 @@ The [comparison boundary](plugins/thermonuclear-code-review/references/review-bo
 
 The shared [code graph launcher](plugins/thermonuclear-code-review/scripts/code-graph.py) pins `codebase-memory-mcp==0.11.0` and uses the read-only `analysis` profile for both host frontends. Python 3.9+ and `uvx` are required for the graph launcher on macOS or Linux; configuration and cycle scripts require Python 3.11+. The graph runtime stays at `HOME/.local/state/cbm`. Read the [runtime policy](plugins/thermonuclear-code-review/references/graph-runtime.md) before migrating an older runtime. Reviews can use repository search when the graph is unavailable and must disclose the coverage limit.
 
-The graph supports caller, impact and near-duplicate investigation; indexing writes to the local codebase-memory cache. See the [graph-assisted review procedure](plugins/thermonuclear-code-review/references/codebase-memory-review.md). Resident cycles require newline-framed records, full report artifacts and explicit record/finish acknowledgments. EOF or interruption remains incomplete.
+The graph supports caller, impact and near-duplicate investigation; indexing writes to the local codebase-memory cache. See the [graph-assisted review procedure](plugins/thermonuclear-code-review/references/codebase-memory-review.md). Review cycles run as one short command per step and require full report artifacts and explicit record/finish replies. A run without `finish` remains incomplete.
 
 ## Development and verification
 
@@ -76,8 +76,8 @@ records the host application of each run, and accepts per-host model assignments
 
 Version 0.12.0 makes interrupted review cycles resumable and records graph
 availability. Each receipt carries the run's phase and next operation; `status`
-reports unfinished runs and `resume` continues one by run id in a new process
-([status and resume](plugins/thermonuclear-code-review/references/review-cycle.md#interrupted-runs-status-and-resume)).
+reports unfinished runs and one can be continued by run id in a new process
+([status](plugins/thermonuclear-code-review/references/review-cycle.md#unfinished-runs-status)).
 Every run probes the code graph through the launcher's `launcher-preflight` and
 records the result per repository; an unavailable graph marks the run degraded
 ([graph state](plugins/thermonuclear-code-review/references/review-cycle.md#graph-state)).
@@ -103,7 +103,7 @@ uv run --no-project --python 3.11 python -m unittest discover -s plugins/thermon
 uv run --no-project --python 3.11 python -m unittest discover -s tests -v
 ```
 
-The plugin suite uses temporary homes, local Git fixtures and substituted provider/`uvx` executables. It checks launcher stdio, host configuration, package-local paths, configuration resolution, concurrency, resident framing and lifecycle outcomes without contacting a provider or starting the real graph daemon. It also runs from a relocated copy containing only the plugin directory. The separate repository suite checks the source README links. No package installation into the system interpreter is required.
+The plugin suite uses temporary homes, local Git fixtures and substituted provider/`uvx` executables. It checks launcher stdio, host configuration, package-local paths, configuration resolution, concurrency, the per-step commands and lifecycle outcomes without contacting a provider or starting the real graph daemon. It also runs from a relocated copy containing only the plugin directory. The separate repository suite checks the source README links. No package installation into the system interpreter is required.
 
 `scripts/test-intake-boundary.py --handoffs ABS_PACKET_JSON --review-root ABS_PLUGIN_ROOT`
 is the generic version-1 consumer test interface. A packet explicitly supplies

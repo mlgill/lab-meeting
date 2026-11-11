@@ -6,31 +6,17 @@ Use the [cycle skill](../skills/repository-review-cycle/SKILL.md) for a named jo
 
 ```sh
 uv run --no-project /absolute/plugin/root/scripts/review-cycle.py manual --config /absolute/repository-review.toml --job weekly
+uv run --no-project /absolute/plugin/root/scripts/review-cycle.py op --config /absolute/repository-review.toml --job weekly --run-id RUN_ID '{"op":"summary"}'
+uv run --no-project /absolute/plugin/root/scripts/review-cycle.py op --config /absolute/repository-review.toml --job weekly --run-id RUN_ID --request-file /absolute/request.json
 ```
 
-Use `scheduled` only on a scheduler-fired turn with that job explicitly enabled. Keep the process's stdin open. The first response identifies the run directory, receipt, pinned instruction paths, resolved settings and selected repository worktrees. Read the issue-context and PR-context artifacts for the repository being reviewed rather than dumping every PR body into the conversation.
+Use `scheduled` only on a scheduler-fired turn with that job explicitly enabled. The start command prints the work packet and exits: the `run_id`, run directory, receipt, pinned instruction paths, resolved settings and selected repository worktrees. Read the issue-context and PR-context artifacts for the repository being reviewed rather than dumping every PR body into the conversation.
 
-Start the launcher in an interactive terminal session and retain its returned session ID. Use that session's input to collect the initial response and send each newline-terminated JSON request; [assistant adapters](assistant-adapters.md) names the tools per host application (under Codex terminal tools, `exec_command` with `tty: true`, then `write_stdin`). A short output-yield interval is not an execution timeout. A client that cannot maintain interactive stdin cannot run this resident workflow; report that capability gap rather than substituting disconnected invocations. Direct reviewer skills remain usable independently.
-
-After reading startup, send `{"op":"summary"}` followed by a newline through
-that same session and inspect its successful reply before investigation or
-delegation. A startup packet alone does not prove that stdin is still open.
-When using `functions.exec`, emit each tool result with `text(...)` and preserve
-the returned session ID across calls, for example with `store`/`load`. A short
-yield with a running session and no complete reply means output is pending.
-Collect subsequent output with empty `write_stdin` calls on that same session;
-do not resend the request or impose a deadline. Only a confirmed exit before
-readiness, an error reply, or inability to preserve interactive stdin establishes
-a transport/readiness gap: preserve the incomplete outcome and stop dependent
-work rather than launching another cycle. One roundtrip does not guarantee future liveness; record and finish still
-need acknowledgments. Kept-open pipe clients are supported under the same
-request/reply contract.
-
-Before its initial response, the launcher switches terminal stdin to noncanonical, non-echoing machine input so long JSON records bypass terminal keyboard-editing limits. It preserves terminal signal handling and restores the original settings on normal exit, abort, EOF, setup failure or interruption. Terminal setup failure ends the run with an error; it never falls back to a size-limited input mode. Pipe stdin receives no terminal changes.
+Every later step is one `op` command with that `run_id`. It loads the run from its receipt, performs the one request, saves, prints one JSON reply and exits; no process stays open between steps. Give the request inline, or in a file with `--request-file` for a long one such as `record`. Exit status 0 means the request was accepted, 2 that the reply is `{"status":"error"}`, and 75 that it is `{"status":"busy"}` because another command is working on that run. Direct reviewer skills remain usable independently.
 
 The launcher verifies all local machine, checkout and fetch/push identities before any network access. It resolves each remote's advertised default branch and exact commit, fetches into a unique run ref, obtains open PRs and open issue descriptions/comments, and prepares a detached worktree only when review is needed. It preserves the source branch, index, tracked edits and untracked files. Checkout hooks and recursive submodule setup are disabled for preparation. Repository installation and tests remain deliberate agent actions under that repository's instructions.
 
-The private state directory cannot overlap a configured source checkout. Each invocation holds a private OS liveness lease and uses unique run files, fetch refs and worktrees. Reviews and filing proceed concurrently, including same-job runs. A nonblocking repair lease excludes only repairs; busy requests become issue-only for the rest of that run. A short bookkeeping lock merges fresh ledger deltas without provider or git calls under it. Instruction/configuration snapshots and hashes make the receipt reproducible. Completed baselines compare source, configured review policy, PR identities and issue content. The plugin revision is recorded in the receipt (`pin.plugin_sha256`, `pin.plugin_version`) but is not part of the comparison, so a plugin release alone does not reselect an unchanged repository. A baseline written by a release that still included the revision matches when everything else is unchanged, using the revision its own run pinned; failed or interrupted runs cannot establish a clean baseline. Deferred work remains eligible. PRs awaiting human review do not force repeated review while unchanged.
+The private state directory cannot overlap a configured source checkout. Each run uses unique run files, fetch refs and worktrees. Reviews and filing proceed concurrently, including same-job runs. [Repair ownership](#repair-ownership) excludes only repairs; a busy request makes that run issue-only. A short bookkeeping lock merges fresh ledger deltas without provider or git calls under it. Instruction/configuration snapshots and hashes make the receipt reproducible. Completed baselines compare source, configured review policy, PR identities and issue content. The plugin revision is recorded in the receipt (`pin.plugin_sha256`, `pin.plugin_version`) but is not part of the comparison, so a plugin release alone does not reselect an unchanged repository. A baseline written by a release that still included the revision matches when everything else is unchanged, using the revision its own run pinned; failed or interrupted runs cannot establish a clean baseline. Deferred work remains eligible. PRs awaiting human review do not force repeated review while unchanged.
 
 ### Outcome-only selection
 
@@ -66,34 +52,38 @@ and `status` record `host_application` as `{"value", "source"}` with source
 recorded as `unknown`, and such a run resolves model assignments without any
 host override. A stated value selects the matching
 [`model_policy` host overrides](review-configuration.md#per-host-application-overrides).
-`resume` keeps the settings its starter resolved and appends the resuming host
-application to `resumed_by`. Run leases, repair leases, the ledger and provider
-snapshots are OS- and provider-level and do not depend on which host application
-holds them, so two host applications may run the same job against one state
-directory on different days, or concurrently under the existing concurrency rules.
+Later `op` commands keep the settings the start resolved and take no host
+application. Receipts, the ledger and provider snapshots do not depend on which
+host application wrote them, so two host applications may run the same job
+against one state directory on different days, or concurrently under the
+existing concurrency rules.
 
-## Resident protocol
+## Operations
 
-Send one JSON object per stdin line and inspect each reply. Requests may span multiple writes, including UTF-8 character boundaries, but each complete request must end with a newline. An unterminated tail at EOF is rejected before dispatch, even if it contains valid JSON; EOF or interruption leaves the run incomplete. Preserve full report artifacts and wait for the record and finish acknowledgments before reporting success. The operation key is `op`.
+Send each request as one `op` command and inspect its reply. Preserve full report artifacts and wait for the record and finish replies before reporting success. The operation key is `op`.
 
 | Operation | Purpose |
 | --- | --- |
 | `{"op":"summary"}` | Inspect the compact work packet and current outcomes. |
 | `{"op":"refresh-prs","repository":"REPO"}` | Refresh PR and issue provider context before implementation or publication. |
-| `{"op":"acquire-repair","repositories":["source","consumer"]}` | Request repair ownership once, before selection; positive implementation allowance and PR or explicit merge delivery required. `busy` is final and never blocks issue filing. |
-| `{"op":"reconciliation-snapshot"}` | End recorded repair delivery, release ownership and freeze one fresh source/PR/issue context. |
+| `{"op":"acquire-repair","repositories":["source","consumer"]}` | Request repair ownership once, before selection; positive implementation allowance and PR or explicit merge delivery required. `busy` names the owning runs, is final unless the user asks for a take-over, and never blocks issue filing. |
+| `{"op":"reconciliation-snapshot"}` | End recorded repair delivery, end repair ownership and freeze one fresh source/PR/issue context. |
 | `{"op":"reconcile",...}` | Record an agent report and verified dispositions for one frozen repository. |
 | `{"op":"select","issues":[{"id":"REPO:issue","repository":"REPO","summary":"Concrete failure"}]}` | Freeze one combined selection before implementation; the new-finding issue ceiling is global. |
 | `{"op":"record",...}` | Record one repository's reviewed/deferred outcome, reports, issue dispositions and PR evidence. |
 | `{"op":"declare-deliveries","deliveries":[...]}` | Declare the complete required delivery set, including missing PRs, after selection and before reconciliation; see the [versioned delivery contract](delivery-contract.md). |
-| `{"op":"finish"}` | Verify completeness, persist eligible baselines, record the outcome and release run resources. |
-| `{"op":"abort"}` | Preserve incomplete-run evidence and release owned resources. |
+| `{"op":"finish"}` | Verify completeness, persist eligible baselines, record the outcome and end repair ownership. |
+| `{"op":"abort"}` | Preserve incomplete-run evidence and end repair ownership. |
 
-The `repositories` list is required and must name the prepared, selected repositories that this run intends to repair, including companion destinations. Do not claim every reviewed repository merely because it appears in the job. Acquisition is all-or-nothing for that explicit set; contention releases partial leases. Locks use provider host and numeric repository ID, so aliases and remote spellings share ownership. Disjoint sets can proceed concurrently. Selection, delivery declarations and PR outcomes cannot expand the owned set. If a necessary destination was omitted, record the remaining companion work for a subsequent bounded run rather than editing it without ownership.
+The `repositories` list is required and must name the prepared, selected repositories that this run intends to repair, including companion destinations. Do not claim every reviewed repository merely because it appears in the job. Acquisition is all-or-nothing for that explicit set. Ownership is keyed by provider host and numeric repository ID, so aliases and remote spellings share it. Disjoint sets can proceed concurrently. Selection, delivery declarations and PR outcomes cannot expand the owned set. If a necessary destination was omitted, record the remaining companion work for a subsequent bounded run rather than editing it without ownership.
 
-Winning `acquire-repair` refreshes the owned repositories' current default source and open PR/issue context before selection. A changed default head gets a new isolated repair worktree; inspect `summary` and revalidate findings against the new head and competing PRs. Earlier duplicate checks are insufficient after another repair completes. The compact packet exposes explicit repair permission and ownership, never infers authorization from configured PR delivery alone. A nonempty implementation selection and PR outcomes require granted ownership. Use an explicit empty selection when no implementation is warranted. Review-only delivery allows no implementation selection and needs no fix allowance. A rejected operation returns an error and keeps the resident run available for a corrected request; it does not silently accept a partial result.
+Winning `acquire-repair` refreshes the owned repositories' current default source and open PR/issue context before selection. A changed default head gets a new isolated repair worktree; inspect `summary` and revalidate findings against the new head and competing PRs. Earlier duplicate checks are insufficient after another repair completes. The compact packet exposes explicit repair permission and ownership, never infers authorization from configured PR delivery alone. A nonempty implementation selection and PR outcomes require granted ownership. Use an explicit empty selection when no implementation is warranted. Review-only delivery allows no implementation selection and needs no fix allowance. A rejected operation returns an error and leaves the run available for a corrected request; it does not silently accept a partial result.
 
-New coordinators hold shared compatibility leases on the old global lock files. These do not serialize new repairs, but an older coordinator holding either exclusive global lease still excludes them until it exits normally. New ownership also prevents an old coordinator from starting an overlapping global repair. Never delete lock files, release another owner's lease or restart a running coordinator to accelerate migration. Run leases and brief ledger bookkeeping locks remain independent of repository repair ownership.
+### Repair ownership
+
+Repair ownership is an entry in the owning run's receipt: `repair.owner`, `repair.owner_run`, the acquisition time `repair.started_at` and the owned `repositories`. No process holds it. It lasts across commands and ends when that run sends `reconciliation-snapshot`, `finish` or `abort`. `acquire-repair` reads the receipts of the other runs in the state directory, across jobs: a run that has not finished or been aborted and owns one of the requested repositories makes the reply `busy`, with those run ids in `held_by`.
+
+An owner that never returns keeps its repositories until someone ends it; no deadline does. Abort an abandoned owner with `op --run-id OWNER_RUN_ID '{"op":"abort"}'`, or add `--take-over` to this run's `acquire-repair` command, also after a `busy` reply. Take-over writes `permission: "taken-over"` and `taken_over_by` into each owning run's receipt and makes this run the owner. It reports `busy` (exit 75) and changes nothing while an owning run has a command in progress. A run whose ownership was taken can no longer select, declare or record PR deliveries; it records its remaining work as deferred and finishes without a reconciliation pass. Use `--take-over` only when the user asked for it or this session started the owning run. Never edit another run's receipt by hand.
 
 Selection entries require `id`, `repository` and `summary`; `acceptance_criteria`
 is optional and [described below](#issue-acceptance-contract-v1). A verified external
@@ -226,11 +216,11 @@ Use the actual configured persona set, not the illustrative one above. PR delive
 
 Every selected repository requires an outcome before `finish`. Missing reports, changed PR heads and unaccounted pending items prevent a clean completion. Unexpected PR changes during review remain eligible for another pass; the launcher may account for its own verified deliveries without treating unrelated provider changes as reviewed.
 
-`completed` and `completed-with-deferrals` are distinct receipts. Open PRs remain open deliveries; only provider-verified merged entries establish merged source. Report coverage gaps and retained pending work honestly. EOF, interruption and `abort` retain an incomplete receipt and release owned run/repair leases. A subsequent new run obtains fresh provider/source state and must reconcile any PRs created before an interruption rather than blindly repeating writes.
+`completed` and `completed-with-deferrals` are distinct receipts. Open PRs remain open deliveries; only provider-verified merged entries establish merged source. Report coverage gaps and retained pending work honestly. `abort` retains an incomplete receipt and ends its repair ownership. A run left without `finish` or `abort` stays unfinished and keeps its repair ownership. A subsequent new run obtains fresh provider/source state and must reconcile any PRs an unfinished run created rather than blindly repeating writes.
 
 ### Graph state
 
-At startup, and again on resume, the launcher starts `scripts/code-graph.py launcher-preflight` from the pinned plugin copy: one real `cli list_projects` request through the same package pin and runtime as the MCP frontends. The run does not wait for it. `summary` and the receipt carry `graph`:
+The start command starts `scripts/code-graph.py launcher-preflight` from the pinned plugin copy, once per run: one real `cli list_projects` request through the same package pin and runtime as the MCP frontends. The start command does not wait for it; later commands read its report from the run directory. `summary` and the receipt carry `graph`:
 
 - `{"state": "available"}`: the client answered.
 - `{"state": "unavailable", "error": "..."}`: the launcher's or client's own error text, with `condition` when the launcher identified a specific cause.
@@ -238,30 +228,23 @@ At startup, and again on resume, the launcher starts `scripts/code-graph.py laun
 
 `record` stores the state on that repository's record; a probe still running then is recorded as `unavailable` for that repository, and one still running when the run ends is stopped and recorded as `unavailable` for the run. No deadline is applied in between, so a client that neither answers nor fails cannot block a review. `summary` reports `graph` per repository, `degraded` and `degraded_reasons`; the receipt keeps `degraded_reasons`. A degraded run keeps its `completed` or `completed-with-deferrals` status: the mark states that graph-backed evidence was not available, and the final report must say so for each affected repository. This launcher fact is separate from the reviewer's own `current`/`not-used`/`stale`/`unavailable` judgment in [graph-assisted review](codebase-memory-review.md).
 
-### Interrupted runs: status and resume
+### Unfinished runs: status
 
-The receipt is rewritten after every accepted operation and carries `progress`: the run's `phase` (`review`, `delivery`, `reconciliation` or `finish`) and the one `next` operation it requires, computed only from recorded state. `summary` returns the same two fields. `record` also writes that repository's verified unmerged PRs to the ledger's `awaiting_prs` immediately, marks the repository retry-eligible and leaves its reviewed fingerprint unchanged; only `finish` establishes a baseline. The receipt names that ledger write in `ledger_intent` before making it, and resume completes a write that an interruption cut short, so the resumed run finishes with the same ledger. Declared deliveries are in the receipt from `declare-deliveries` onward.
+The receipt is rewritten after every accepted operation and carries `progress`: the run's `phase` (`review`, `delivery`, `reconciliation` or `finish`) and the one `next` operation it requires, computed only from recorded state. `summary` returns the same two fields. `record` also writes that repository's verified unmerged PRs to the ledger's `awaiting_prs` immediately, marks the repository retry-eligible and leaves its reviewed fingerprint unchanged; only `finish` establishes a baseline. The receipt names that ledger write in `ledger_intent` before making it, and the next command completes a write that an interruption cut short, so the run finishes with the same ledger. Declared deliveries are in the receipt from `declare-deliveries` onward.
 
 ```sh
 uv run --no-project /absolute/plugin/root/scripts/review-cycle.py status --config CONFIG --job JOB [--run-id RUN_ID]
-uv run --no-project /absolute/plugin/root/scripts/review-cycle.py resume --config CONFIG --job JOB --run-id RUN_ID
 ```
 
-`status` reads only. It prints one JSON object and exits: the named run, or every unfinished run of the job, each with `phase`, `next`, `resumable`, `resident_active`, `takeover`, `state_format`, the `plugin_version` that started the run, repair permission, declared `deliveries` and recorded `prs`. `resume` becomes the resident of that existing run in a new process, replies with its `summary` and then speaks the same protocol; the run continues at `next` with its original selection, records, pinned instructions and observed ledger baseline. A finished run, an explicitly aborted run and a run that never completed startup are not resumable.
+`status` reads only. It prints one JSON object and exits: the named run, or every unfinished run of the job, each with `phase`, `next`, `resumable`, `updated_at` (when its receipt was last written), `state_format`, the `plugin_version` that started the run, repair permission and ownership, declared `deliveries` and recorded `prs`. Any session continues a `resumable` run by sending its `next` operation with `op --run-id`; the run keeps its original selection, records, pinned instructions and observed ledger baseline. A finished run, an explicitly aborted run and a run that never completed startup are not resumable. Nothing records whether another session is still working on an unfinished run: commands from two sessions to one run are serialized, not coordinated.
 
-Each receipt records the `state_format` it was written with. `resume` and `status --run-id` reject any other format, including receipts written before this field existed, with an error naming the receipt's format and the launcher's; the job listing reports such a run as not resumable with the same text. A format is never converted.
+Each receipt records the `state_format` it was written with. `op` and `status --run-id` reject any other format, including receipts written before this field existed, with an error naming the receipt's format and the launcher's; the job listing reports such a run as not resumable with the same text. A format is never converted.
 
-Lease behavior on resume:
+A receipt that an earlier release ended when its process exited (an `end_reason` such as `stdin EOF before finish`) is continued the same way. If that run owned repair and had not reached `reconciliation-snapshot`, its first `op` takes that ownership again, or reports `busy` (exit 75) and changes nothing while another run owns one of its repositories.
 
-- No process holds the run lease (the resident exited or was killed): resume takes it.
-- A resident of that same run still holds it, typically an idle process whose session ended while its stdin stayed open: plain `resume` reports `busy` (exit 75) and changes nothing. `resume --take-over` asks that resident, through a FIFO in the run directory, to release. A resident waiting for input exits at once with `released to a resume of this run`; one executing an operation replies to it first. Resume waits on the lease itself, with no deadline; the lease is released when that process exits.
-- A host that cannot create the FIFO does not stop a run from starting. The receipt and `status` then show `takeover: "unavailable"` with the OS error in `takeover_error`, and `resume --take-over` reports `busy` with that reason; resume applies once that resident exits.
-- If the run owned repair and had not yet reached `reconciliation-snapshot`, resume reacquires the same repository leases. When another live run holds one, resume reports `busy` (exit 75) and changes nothing; retry after that run ends.
-- Resume never releases a lease of a different run. A second, unrelated run still receives `busy` from `acquire-repair` while any live process owns the repository, including a resumed one.
+A later command does not refresh provider state. Use `refresh-prs` and re-verify recorded PR heads before acting on them; `record` and `finish` repeat provider readback as usual. A `reconciliation-snapshot` interrupted before writing its context is the reported `next` operation and completes the same freeze without reacquiring repair ownership.
 
-Resume does not refresh provider state. Use `refresh-prs` and re-verify recorded PR heads before acting on them; `record` and `finish` repeat provider readback as usual. A `reconciliation-snapshot` interrupted before writing its context is the reported `next` operation and completes the same freeze without reacquiring repair ownership.
-
-When the packet includes `previous_incomplete_cycle`, inspect that receipt before selecting new work. Its recorded claims are recovery evidence, not proof of completed provider effects. Affected repositories are reevaluated; the previous incomplete run does not establish a clean baseline.
+When the packet includes `previous_incomplete_cycle`, the most recently started run ended without finishing; inspect that receipt before selecting new work. Its recorded claims are recovery evidence, not proof of completed provider effects. Affected repositories are reevaluated; the previous incomplete run does not establish a clean baseline.
 
 Run artifacts, unique fetch refs and selected worktrees are retained in this version. Inspect them for recovery; do not delete active or modified worktrees as routine cleanup. The repository source checkout remains separate from this retained evidence.
 
@@ -274,7 +257,7 @@ The scheduler stores cadence through its native scheduling tool. The central fil
 ## Targeted operational intake
 
 `review-cycle.py intake --config CONFIG --job JOB --repository OWNER_ID` uses
-this same resident protocol, private run lease, pinned instructions/source, provider snapshots,
+these same commands, pinned instructions/source, provider snapshots,
 filing limits, issue readback and ledger. `OWNER_ID` must be an explicit member
 of the resolved job; all job identities are verified first. Only that owner is
 prepared; other repository baselines/pending work are preserved. This mode is
@@ -293,7 +276,7 @@ Its packet reports `repair_allowed: false` and repair permission `report-only`;
 resolved settings remain visible as configuration provenance. No repair worktree
 is created. Manual/scheduled review retains its configured repair permissions.
 
-Start the resident run before final investigation or filing; neither waits for repair ownership. Refresh provider
+Start the run before final investigation or filing; neither waits for repair ownership. Refresh provider
 context immediately before a write and again afterward. `issue_backlog` accounts
 for the latest refreshed snapshot when present, otherwise startup. Record
 `filed_issues: [NUMBER]` (explicit empty list for no filings in either entry path); each
@@ -313,7 +296,7 @@ repair cycles use the post-repair reconciliation contract below.
 ## One post-repair pass
 
 After all repository outcomes are recorded, a repair owner calls `reconciliation-snapshot`.
-This ends repair execution and releases its exclusive leases before provider refresh;
+This ends repair execution and its ownership before provider refresh;
 other repairs may proceed. The operation freezes once, even if provider refresh fails.
 It never starts another repair or automatically absorbs later arrivals. Repair records
 and issue selection are then immutable. `finish` requires the explicit final reports.
@@ -389,14 +372,11 @@ merge current pending/awaiting changes under `bookkeeping.lock`, removing only w
 in their observed baseline. Concurrent divergence forces retry. Unique temporary
 files avoid colliding atomic replacements. The legacy ledger is imported on change:
 pending/awaiting work is conservatively unioned and later source review resolves it.
-Old runners cannot overwrite v2 state. Legacy receipt schemas remain readable;
-incomplete receipts with live per-run leases are never labeled crashed. An old
-receipt lacking a per-run lease is treated as potentially live while `cycle.lock`
-is held. All incomplete runs are examined so a newer last-cycle pointer cannot hide
-an interrupted overlapping run. A new repair also nonblockingly acquires the legacy
-`cycle.lock`, preventing overlap with a still-running old repair; reviews do not need
-it. Never delete lock files or kill owners to acquire ownership. OS process exit
-releases leases. Existing source-job operational leases/no-replay rules remain separate.
+Old runners cannot overwrite v2 state. Legacy receipt schemas remain readable.
+An unfinished receipt with no recorded end may still be in progress and is never
+labeled crashed. All ended incomplete runs are examined so a newer last-cycle
+pointer cannot hide an interrupted overlapping run. Existing source-job
+operational leases/no-replay rules remain separate.
 
 ## Issue acceptance contract v1
 
@@ -457,4 +437,4 @@ before considering them again. Abort and
 interruption stay incomplete; busy/empty-selection paths require no assessments.
 Legacy receipts remain readable with unknown/unverified completion; never invent
 criteria, reviewer approval or historical provenance for them. Unsupported contract
-versions reject. A pinned older resident cannot be hot-swapped by a source update.
+versions reject.

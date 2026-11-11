@@ -7,29 +7,34 @@ description: Run an explicitly configured manual or scheduled repository review 
 
 The launcher owns repeatable setup, snapshots, overlap prevention and outcome recording. The agent owns review judgment, disproof, implementation and authored PRs. The scheduler names this skill, the central configuration and the job; it does not duplicate the workflow.
 
-Use [shared issue preparation](../../references/issue-preparation.md) for semantic deduplication, safe investigation, sanitized repair-plan issues and exact provider readback. Both operational and periodic entry paths use the same resolved routing/model/allowance contract and resident lifecycle; filing requires its explicit ceiling and never implies implementation authority.
+Use [shared issue preparation](../../references/issue-preparation.md) for semantic deduplication, safe investigation, sanitized repair-plan issues and exact provider readback. Both operational and periodic entry paths use the same resolved routing/model/allowance contract and launcher lifecycle; filing requires its explicit ceiling and never implies implementation authority.
 
-## Start one resident run
+## Start one run
 
-Resolve this installed skill's plugin root once. Start the launcher with the explicit configuration, job ID and invocation mode supplied by the request:
-
-```sh
-uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" scheduled --config "$CONFIG_PATH" --job "$JOB_ID"
-```
-
-Add `--host-application NAME` with this host application's identifier from [assistant adapters](../../references/assistant-adapters.md) to the start and resume commands. The receipt records it and the matching model overrides apply; without it the run is recorded as `unknown`. Do not state another host application's identifier.
-
-Before starting, ask the launcher for unfinished runs of this job:
+Resolve this installed skill's plugin root once. Ask the launcher for unfinished runs of this job:
 
 ```sh
 uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" status --config "$CONFIG_PATH" --job "$JOB_ID"
 ```
 
-If a listed run is `resumable`, has `resident_active: false` and its `next` operation is past `select`, continue it with `resume --run-id RUN_ID` in place of the mode and perform the reported `next` operation instead of starting a second run. Re-verify its recorded PRs and declared deliveries with the provider. Add `--take-over` for a run with `resident_active: true` only when this session started that run or the user asked; otherwise leave it and start a new run. A resumed run keeps the model assignments its starter resolved: when `status` shows it was started by a different host application, verify those models are supported here before continuing, and otherwise leave it for its starter. See [status and resume](../../references/review-cycle.md#interrupted-runs-status-and-resume).
+If a listed run is `resumable` and its `next` operation is past `select`, continue it instead of starting a second run: re-verify its recorded PRs and declared deliveries with the provider, then send its `next` operation with the `op` command below. Leave it and start a new run when another session may still be working on it, or when it was started by a different host application whose model assignments are not supported here. See [status](../../references/review-cycle.md#unfinished-runs-status).
 
-Use `scheduled` only for a scheduler-fired turn and `manual` for an authorized manual invocation. Installing, configuring or testing this plugin does not authorize a real review run or schedule activation. Do not manufacture a missing job or silently substitute another machine's configuration.
+Otherwise start a run with the explicit configuration, job ID and invocation mode supplied by the request:
 
-Keep stdin open and reuse this process for the run; [assistant adapters](../../references/assistant-adapters.md) names the interactive terminal session tools per host application. Read its returned pinned instruction paths and work packet, then use the [resident protocol](../../references/review-cycle.md). Do not launch a second coordinator for this invocation, invent checkouts, or hand-edit its receipts/baselines. Other invocations can review and file issues concurrently; each has its own worktree and run lease. Only repair execution needs exclusive ownership. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.
+```sh
+uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" scheduled --config "$CONFIG_PATH" --job "$JOB_ID" --host-application NAME
+```
+
+`NAME` is this host application's identifier from [assistant adapters](../../references/assistant-adapters.md). The receipt records it and the matching model overrides apply; without it the run is recorded as `unknown`. Do not state another host application's identifier. Use `scheduled` only for a scheduler-fired turn and `manual` for an authorized manual invocation. Installing, configuring or testing this plugin does not authorize a real review run or schedule activation. Do not manufacture a missing job or silently substitute another machine's configuration.
+
+The start command prints the work packet with its `run_id` and exits. Send each later request as its own command; it prints one JSON reply and exits:
+
+```sh
+uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" op --config "$CONFIG_PATH" --job "$JOB_ID" --run-id "$RUN_ID" '{"op":"summary"}'
+uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" op --config "$CONFIG_PATH" --job "$JOB_ID" --run-id "$RUN_ID" --request-file "$REQUEST_JSON"
+```
+
+Read the packet's pinned instruction paths, then use the [operations](../../references/review-cycle.md#operations). Do not start a second run for this invocation, invent checkouts, or hand-edit its receipts/baselines. Other invocations can review and file issues concurrently; each has its own run and worktrees. Only repair execution needs exclusive ownership. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.
 
 ## Review the returned scope
 
@@ -47,7 +52,7 @@ Inspect the returned issue-context and open-PR context before discovery. Read al
 
 Inspect the returned open-PR context before discovery. Read relevant patches and coordinate same-problem work with its owner. Refresh PR context immediately before implementation/publication so a newly opened or changed PR is not missed. The launcher validates mechanics; the agent must still disprove a finding against current source and decide whether it is consequential enough to fix.
 
-Select from the combined, deduplicated findings across all repositories in the order [proportion](../../references/proportion.md) gives: structural findings and defects that have occurred before hypothetical ones, for filing as for repair. Before a nonempty implementation selection, request `acquire-repair` with an explicit `repositories` list containing only the intended repair and companion destinations, and inspect explicit `permission`/`owner`. A busy response is final for this run: investigate and publish supported issues within the filing ceiling, select an empty implementation list, record deferred repair work and finish without waiting. Never retry acquisition or silently implement later. Submit the selection through the launcher before implementing. Allowances are ceilings, never quotas; do not invent an issue count per repository or per persona. A zero-selection pass is successful. Preserve explicit reasons for deferred or rejected findings and account for earlier pending items rather than silently dropping them.
+Select from the combined, deduplicated findings across all repositories in the order [proportion](../../references/proportion.md) gives: structural findings and defects that have occurred before hypothetical ones, for filing as for repair. Before a nonempty implementation selection, request `acquire-repair` with an explicit `repositories` list containing only the intended repair and companion destinations, and inspect explicit `permission`/`owner`. A busy response names the owning runs in `held_by` and is final for this run: investigate and publish supported issues within the filing ceiling, select an empty implementation list, record deferred repair work and finish without waiting. Never retry acquisition or silently implement later; only the user can ask for a [take-over](../../references/review-cycle.md#repair-ownership). Submit the selection through the launcher before implementing. Allowances are ceilings, never quotas; do not invent an issue count per repository or per persona. A zero-selection pass is successful. Preserve explicit reasons for deferred or rejected findings and account for earlier pending items rather than silently dropping them.
 
 ## Deliver and record
 
@@ -77,7 +82,7 @@ release consumes already merged source and does not finish these merges. Follow
 the [merge protocol](../../references/review-cycle.md#explicit-merge-delivery).
 Merging never authorizes deployment, live configuration changes or service work.
 
-After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass): inspect the exact refreshed source and open PRs, assess the frozen issue set, update worthwhile partial/improved plans, close only fully redundant work with verified explanation/link, submit reports and dispositions through `reconcile`, and stop without another repair batch. Reports arriving after the snapshot remain future work. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. EOF or interruption is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
+After recording repair delivery, invoke `reconciliation-snapshot` to end exclusive ownership. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass): inspect the exact refreshed source and open PRs, assess the frozen issue set, update worthwhile partial/improved plans, close only fully redundant work with verified explanation/link, submit reports and dispositions through `reconcile`, and stop without another repair batch. Reports arriving after the snapshot remain future work. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. A run without `finish` is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
 
 Report worthwhile findings, PR links and consequential coverage limits concisely. Copy each repository's `graph` state from the final `summary`; when `degraded` is true, state that the run was degraded and give the `degraded_reasons` text. Keep no-op, deferred, failed, PR-open and verified merged outcomes distinct. A completed manual invocation or a fixture test is not evidence of a completed scheduler-fired run.
 

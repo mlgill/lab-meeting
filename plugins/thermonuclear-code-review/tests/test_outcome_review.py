@@ -242,17 +242,19 @@ class HostApplicationTests(unittest.TestCase):
         self.f.provider.add_issue()
         self.assertTrue(all(repo['selected'] for repo in self.start({'value': 'claude', 'source': 'argument'}).receipt['repositories'].values()))
 
-    def test_resume_records_the_resuming_host_application_and_keeps_resolved_settings(self):
+    def test_later_commands_keep_the_host_application_and_settings_the_start_resolved(self):
         first = self.start({'value': 'codex', 'source': 'argument'})
-        first.close('incomplete', 'agent disconnected')
-        resumed = CYCLE.Cycle.resume(self.f.config, 'weekly', first.run_id, plugin_root=self.f.plugin, resolver=self.resolver,
-                                     provider=self.f.provider, graph_probe=self.f.graph_probe,
-                                     host_application={'value': 'claude', 'source': 'argument'})
-        self.f.cycles.append(resumed)
-        receipt = json.loads((resumed.run_dir / 'receipt.json').read_text())
+        first.detach()
+        calls = len(self.calls)
+        later = CYCLE.Cycle.load(self.f.config, 'weekly', first.run_id, plugin_root=self.f.plugin, resolver=self.resolver,
+                                 provider=self.f.provider)
+        self.f.cycles.append(later)
+        receipt = json.loads((later.run_dir / 'receipt.json').read_text())
         self.assertEqual(receipt['host_application'], {'value': 'codex', 'source': 'argument'})
-        self.assertEqual([entry['host_application'] for entry in receipt['resumed_by']], [{'value': 'claude', 'source': 'argument'}])
-        self.assertEqual(resumed.summary()['repositories'][0]['model_assignments']['roles']['reviewer']['values']['model'], 'codex-model')
+        self.assertNotIn('resumed_by', receipt)
+        self.assertEqual(later.summary()['repositories'][0]['model_assignments']['roles']['reviewer']['values']['model'], 'codex-model')
+        # Loading locates the state directory only; no host application is resolved again.
+        self.assertEqual(self.calls[calls:], [None])
 
     def test_main_passes_the_argument_or_environment_to_the_cycle(self):
         for argv, environment, expected in (
@@ -264,10 +266,10 @@ class HostApplicationTests(unittest.TestCase):
             with patch.object(CYCLE, 'Cycle', return_value=cycle) as started, \
                     patch.dict(CYCLE.os.environ, environment, clear=False), \
                     patch.object(sys, 'argv', ['review-cycle', 'manual', '--config', str(self.f.config), '--job', 'weekly', *argv]), \
-                    patch.object(sys, 'stdin', fixture.pipe_input(self, '')), patch.object(sys, 'stdout', output):
+                    patch.object(sys, 'stdout', output):
                 if not environment:
                     CYCLE.os.environ.pop(CYCLE.HOST_ENVIRONMENT, None)
-                self.assertEqual(CYCLE.main(), 1)
+                self.assertEqual(CYCLE.main(), 0)
             self.assertEqual(started.call_args.kwargs['host_application'], expected)
         with patch.object(sys, 'argv', ['review-cycle', 'manual', '--config', str(self.f.config), '--job', 'weekly', '--host-application', 'Not Valid']), \
                 patch.object(sys, 'stdout', io.StringIO()) as output:

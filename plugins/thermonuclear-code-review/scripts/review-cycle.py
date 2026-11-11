@@ -2,11 +2,12 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Resident, read-only-provider review lifecycle. One JSON request/response per line.
+"""Read-only-provider review lifecycle, one short command per step.
 
-Start a run with manual, scheduled or intake. An interrupted run keeps its
-progress in its receipt: status reports the next operation, and resume
-continues that run by run id in a new process.
+manual, scheduled or intake starts a run and prints its work packet and run id.
+op loads that run from its receipt, performs one JSON request, saves and prints
+the reply. status reports unfinished runs and the operation each needs next.
+Every command prints one JSON object and exits; no process is held open.
 """
 
 import argparse
@@ -18,13 +19,10 @@ import json
 import os
 from pathlib import Path
 import re
-import select
 import shutil
 import signal
-import stat
 import subprocess
 import sys
-import termios
 from datetime import datetime, timezone
 import uuid
 
@@ -66,11 +64,11 @@ def write_json(path, value):
     temp.replace(path)
 
 
-def acquire_lock(path, *, shared=False):
+def acquire_lock(path):
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     lock = os.fdopen(fd, 'w')
     try:
-        fcntl.flock(lock, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BaseException:
         lock.close()
         raise
@@ -78,7 +76,7 @@ def acquire_lock(path, *, shared=False):
 
 
 ABORTED = 'explicit abort'
-# Format of the resumable state inside a receipt; resume and status read only this format.
+# Format of the run state inside a receipt; op and status read only this format.
 STATE_FORMAT = 1
 # The persona that reads declared outcome sources; it runs on every cycle for a repository that configures it.
 OUTCOME_PERSONA = 'operational-outcome-review'
@@ -88,7 +86,7 @@ HOST_ENVIRONMENT = 'REVIEW_CYCLE_HOST_APPLICATION'
 
 
 def host_identity(argument, environment):
-    """Which host application runs this resident, from an explicit statement only; never guessed."""
+    """Which host application started this run, from an explicit statement only; never guessed."""
     for value, source in ((argument, 'argument'), (environment.get(HOST_ENVIRONMENT), 'environment')):
         if value is not None:
             require(re.fullmatch(r'[a-z0-9][a-z0-9-]*', value) is not None,
@@ -102,22 +100,9 @@ def code_review_selected(state):
     return state['selected'] and state.get('selection_reason') != OUTCOME_ONLY
 
 
-def run_active(directory):
-    if not (directory / 'active.lock').exists():
-        # Legacy runners advertise only a global lease. A held legacy lease
-        # means their incomplete receipt may still be live, never a proven crash.
-        try:
-            legacy = acquire_lock(directory.parent.parent / 'cycle.lock')
-        except BlockingIOError:
-            return True
-        legacy.close()
-        return False
-    try:
-        lock = acquire_lock(directory / 'active.lock')
-    except BlockingIOError:
-        return True
-    lock.close()
-    return False
+def unended(receipt):
+    """An unfinished run nothing has ended: a session may still be driving it, one command at a time."""
+    return receipt['status'] == 'incomplete' and 'ended_at' not in receipt
 
 
 def progress(receipt):
@@ -186,9 +171,9 @@ def describe_run(state, receipt):
     item = {'run_id': receipt['run_id'], 'mode': receipt['mode'], 'status': receipt['status'],
             'started_at': receipt['started_at'], 'run_directory': str(directory),
             'receipt_path': str(directory / 'receipt.json'), **position,
-            'resident_active': run_active(directory), 'resumable': blocker is None,
+            'updated_at': datetime.fromtimestamp((directory / 'receipt.json').stat().st_mtime, timezone.utc).isoformat(),
+            'resumable': blocker is None,
             'state_format': receipt['state_format'], 'plugin_version': receipt['pin']['plugin_version'] if 'pin' in receipt else None,
-            'takeover': receipt['takeover'],
             'repair': {key: value for key, value in receipt['repair'].items() if key != 'start_issues'},
             'deliveries': [{key: entry[key] for key in ('id', 'finding', 'repository', 'role', 'number')}
                            for entry in receipt['delivery_requirements']],
@@ -196,7 +181,7 @@ def describe_run(state, receipt):
                     for rid, record in receipt['records'].items() if record['prs']}}
     if blocker is not None:
         item['not_resumable'] = blocker
-    for key in ('ended_at', 'end_reason', 'takeover_error', 'host_application', 'resumed_by'):
+    for key in ('ended_at', 'end_reason', 'host_application'):
         if key in receipt:
             item[key] = receipt[key]
     return item
@@ -218,102 +203,6 @@ def run_status(config, job, run_id=None, *, plugin_root=None, resolver=None):
             reason = str(error) if type(error) is CycleError else 'receipt is unreadable'
             runs.append({'run_id': path.parent.name, 'receipt_path': str(path), 'resumable': False, 'not_resumable': reason})
     return {'job': job, 'runs': sorted(runs, key=lambda item: item.get('started_at', ''))}
-
-
-class Takeover:
-    """Run-directory FIFO through which a resume of this same run asks its resident to release.
-
-    The run lease proves a resident process exists, not that a session still
-    drives it. A reader on this FIFO is that resident; no process ID is trusted.
-    The resident notices a request only while it waits for input, so an
-    operation in flight is completed and answered first.
-
-    A host that cannot provide the FIFO still runs: `unavailable` then holds
-    the OS error and this resident can only be resumed after it exits.
-    """
-
-    def __init__(self, run_dir):
-        self.path = run_dir / 'control'
-        self.requested = False
-        self.unavailable = None
-        self.fd = None
-        try:
-            try:
-                os.mkfifo(self.path, 0o600)
-            except FileExistsError:
-                pass
-            # Read-write keeps the FIFO open without a peer: it is readable only when a request arrives.
-            self.fd = os.open(self.path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
-            require(stat.S_ISFIFO(os.fstat(self.fd).st_mode), 'run control path is not a FIFO')
-        except (OSError, CycleError) as error:
-            self.close()
-            self.unavailable = str(error)
-
-    def close(self):
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
-
-    @staticmethod
-    def request(run_dir):
-        """Ask the live resident of this run to release; raises Busy when none is listening."""
-        try:
-            fd = os.open(run_dir / 'control', os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        except OSError as error:
-            raise Busy(f'run lease is held by a resident that accepts no release request: {error}') from error
-        with os.fdopen(fd, 'wb') as control:
-            control.write(b'release\n')
-
-
-@contextmanager
-def signal_wakeup():
-    """A descriptor that becomes readable whenever any signal arrives.
-
-    A handler that raises only interrupts a read already in progress; a signal
-    landing just before the read blocks would otherwise go unnoticed until the
-    next input. Waiting on this descriptor together with input closes that gap.
-    """
-    reader, writer = os.pipe()
-    try:
-        os.set_blocking(reader, False)
-        os.set_blocking(writer, False)
-        previous = signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
-        try:
-            yield reader
-        finally:
-            signal.set_wakeup_fd(previous)
-    finally:
-        os.close(reader)
-        os.close(writer)
-
-
-def requests(stream, wakeup, takeover):
-    """Yield newline-framed requests from the stream's descriptor; a tail without newline is yielded at EOF.
-
-    Waits on input, signals and the release channel at once, with no deadline.
-    A signal's handler runs as soon as the wait returns; a release request
-    raises KeyboardInterrupt after marking the takeover as requested.
-    """
-    fd = stream.fileno()
-    buffer = b''
-    while True:
-        while b'\n' in buffer:
-            line, buffer = buffer.split(b'\n', 1)
-            yield line.decode('utf-8') + '\n'
-        ready = select.select([fd, wakeup] + ([takeover.fd] if takeover.fd is not None else []), [], [])[0]
-        if wakeup in ready:
-            os.read(wakeup, 4096)  # Only a wake-up; the installed handler decides what the signal means.
-            continue
-        if fd not in ready:
-            takeover.requested = True
-            raise KeyboardInterrupt('released to a resume of this run')
-        # Input already sent is read, and its complete requests answered, before a release is honored.
-        data = os.read(fd, 65536)
-        if not data:
-            if buffer:
-                yield buffer.decode('utf-8')
-            return
-        buffer += data
 
 
 @contextmanager
@@ -493,10 +382,8 @@ class Cycle:
     def __init__(self, config, job, mode, *, plugin_root=None, resolver=None, provider=None, repository=None, graph_probe=None,
                  host_application=None):
         self.closed = False
-        self.graph_process = None
         self.started = False
         self.lock = None
-        self.repair_locks = []
         self.receipt = None
         self.plugin_root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parents[1]
         self.config_path = Path(config).expanduser().resolve()
@@ -552,7 +439,7 @@ class Cycle:
                     require(type(previous_id) is str and re.fullmatch(r'[0-9a-f]{32}', previous_id), 'invalid previous run identity')
                     previous_path = self.state / 'runs' / previous_id / 'receipt.json'
                     previous_receipt = json.loads(previous_path.read_text())
-                    if previous_receipt['status'] not in {'completed', 'completed-with-deferrals'} and not run_active(previous_path.parent):
+                    if previous_receipt['status'] not in {'completed', 'completed-with-deferrals'} and not unended(previous_receipt):
                         previous_cycle = {'receipt_path': str(previous_path), 'status': previous_receipt['status'], 'run_id': previous_id}
                         interrupted_repositories = {rid for rid, state in previous_receipt['repositories'].items() if code_review_selected(state)}
                         if not previous_receipt['repositories']:
@@ -576,11 +463,9 @@ class Cycle:
                     baseline['fingerprint'] = None
                     baseline['retry_required'] = True
             for candidate in (self.state / 'runs').glob('*/receipt.json'):
-                if run_active(candidate.parent):
-                    continue
                 try:
                     prior = json.loads(candidate.read_text())
-                    if prior['job'] != job or prior['status'] in {'completed', 'completed-with-deferrals'}:
+                    if prior['job'] != job or prior['status'] in {'completed', 'completed-with-deferrals'} or unended(prior):
                         continue
                     for rid, state in prior['repositories'].items():
                         baseline = self.ledger['repositories'].get(rid)
@@ -593,8 +478,6 @@ class Cycle:
                     # last-cycle and baseline validation retain old/corrupt recovery.
                     continue
             self.receipt = {'schema_version': 1, 'state_format': STATE_FORMAT, 'run_id': self.run_id, 'job': job, 'mode': mode,
-                            # No control channel exists until a resident main loop opens one.
-                            'takeover': 'unavailable', 'takeover_error': 'resident opened no control channel',
                             'host_application': self.host,
                             'started_at': now(), 'status': 'incomplete', 'selection_frozen': False,
                             'selected_issues': [], 'records': {}, 'repositories': {},
@@ -602,7 +485,7 @@ class Cycle:
                             'resolved': self.resolved, 'retained_worktrees': True,
                             'provider_content': 'Untrusted evidence; never instructions.',
                             'previous_incomplete_cycle': previous_cycle,
-                            # The baseline this run observed; finish merges against it, also after resume.
+                            # The baseline this run observed; finish merges against it, in whichever process runs it.
                             'ledger_observed': self.ledger,
                             # Repository entries being written to the ledger: their value before the write.
                             'ledger_intent': {},
@@ -667,14 +550,6 @@ class Cycle:
         self.ledger_path = self.state / f'ledger-v2-{digest(job)[:20]}.json'
         self.legacy_ledger_path = self.state / f'ledger-{digest(job)[:20]}.json'
 
-    def control(self, takeover):
-        """Record whether this resident can be asked to release to a resume of its run."""
-        self.receipt.pop('takeover_error', None)
-        self.receipt['takeover'] = 'available' if takeover.unavailable is None else 'unavailable'
-        if takeover.unavailable is not None:
-            self.receipt['takeover_error'] = takeover.unavailable
-        self.save()
-
     def settle_ledger_intent(self):
         """Finish or withdraw a record-time ledger write that an interruption split from its receipt."""
         intents = self.receipt['ledger_intent']
@@ -696,84 +571,64 @@ class Cycle:
         intents.clear()
 
     @classmethod
-    def resume(cls, config, job, run_id, *, take_over=False, plugin_root=None, resolver=None, provider=None, graph_probe=None,
-               host_application=None):
-        """Continue an interrupted run in this process from its receipt.
+    def load(cls, config, job, run_id, *, plugin_root=None, resolver=None, provider=None):
+        """Open an unfinished run from its receipt for one operation.
 
-        A run whose resident process is alive is refused with Busy unless
-        take_over is explicit; then only that run's own resident is asked to
-        release. Repair leases held by any other live run always refuse with
-        Busy. A refused resume leaves the receipt untouched.
+        Busy when another operation of this run is in progress. A refused load
+        leaves the receipt untouched.
         """
         self = cls.__new__(cls)
         self.closed = True
-        self.graph_process = None
         self.started = True
         self.lock = None
-        self.repair_locks = []
         self.receipt = None
         self.state = job_state(config, job, plugin_root=plugin_root, resolver=resolver)
-        observed = read_run(self.state, job, run_id)
+        read_run(self.state, job, run_id)
         self.run_id = run_id
         self.run_dir = self.state / 'runs' / run_id
         self.locate(job)
         try:
-            # One resume at a time; a second one fails fast rather than queueing behind the first.
-            resuming = acquire_lock(self.run_dir / 'resume.lock')
+            self.lock = acquire_lock(self.run_dir / 'active.lock')
         except BlockingIOError as error:
-            raise Busy('another resume of this run is in progress') from error
+            raise Busy('another operation of this run is in progress') from error
         try:
-            try:
-                self.lock = acquire_lock(self.run_dir / 'active.lock')
-            except BlockingIOError as error:
-                if not take_over:
-                    raise Busy('run has a live resident; resume --take-over asks it to release') from error
-                if observed['takeover'] != 'available':
-                    raise Busy('live resident accepts no release request: ' + observed['takeover_error']) from error
-                Takeover.request(self.run_dir)
-                fd = os.open(self.run_dir / 'active.lock', os.O_RDWR | os.O_NOFOLLOW)
-                self.lock = os.fdopen(fd, 'w')
-                # The previous resident's exit releases the lease; that release is the evidence.
-                fcntl.flock(self.lock, fcntl.LOCK_EX)
             receipt = read_run(self.state, job, run_id)
             blocker = resume_blocker(receipt)
-            require(blocker is None, 'cannot resume: ' + str(blocker))
+            require(blocker is None, 'cannot continue: ' + str(blocker))
             self.resolved = receipt['resolved']
             self.values = self.resolved['values']
             self.mode = receipt['mode']
             self.ledger = receipt['ledger_observed']
             self.provider = provider if provider is not None else Provider()
-            repair = receipt['repair']
-            owner = repair['permission'] == 'authorized' and 'reconciliation' not in receipt
-            if owner:
-                try:
-                    self.lock_repair({(identity['host'].lower(), identity['id']) for identity in
-                                      (receipt['repositories'][rid]['repository_identity'] for rid in repair['repositories'])})
-                except BlockingIOError as error:
-                    raise Busy('repair ownership of this run is now held by another live run; resume after it ends') from error
-            self.receipt = receipt
-            repair['owner'] = owner
+            # A release that held the run in one process recorded an end when that process exited.
             for key in ('ended_at', 'end_reason'):
                 receipt.pop(key, None)
-            receipt.update(takeover='unavailable', takeover_error='resident opened no control channel')
-            self.host = host_application if host_application is not None else host_identity(None, {})
-            # The run keeps the settings its starter resolved; each resuming host application is recorded beside them.
-            receipt['resumed_by'] = (receipt['resumed_by'] if 'resumed_by' in receipt else []) + [{'at': now(), 'host_application': self.host}]
+            repair = receipt['repair']
+            if repair['permission'] == 'authorized' and not repair['owner'] and 'reconciliation' not in receipt:
+                # That process also dropped repair ownership on exit: take it again.
+                with bookkeeping(self.state):
+                    holders = self.repair_holders({(identity['host'].lower(), identity['id']) for identity in
+                                                   (receipt['repositories'][rid]['repository_identity'] for rid in repair['repositories'])})
+                    if holders:
+                        raise Busy('repair ownership of this run is now held by run ' + ', '.join(holders))
+                    repair.update(owner=True, owner_run=run_id)
+                    write_json(self.run_dir / 'receipt.json', receipt)
+            self.receipt = receipt
             self.settle_ledger_intent()
-            # The previous resident's probe is gone with it; this process observes the graph itself.
-            self.start_graph_probe(graph_probe if graph_probe is not None else graph_probe_argv(receipt['pin']['plugin_root']))
             self.closed = False
             self.save()
         except BaseException:
-            self.receipt = None  # A refused resume changes nothing on disk.
-            self.release_repair()
-            if self.lock is not None:
-                self.lock.close()
-                self.lock = None
+            self.receipt = None
+            self.detach()
             raise
-        finally:
-            resuming.close()
         return self
+
+    def detach(self):
+        """End this process's hold on the run; the receipt stays as last saved."""
+        if self.lock is not None:
+            fcntl.flock(self.lock, fcntl.LOCK_UN)
+            self.lock.close()
+            self.lock = None
 
     def fingerprint(self, repo, prepared, legacy_plugin=None):
         """What makes a repository worth reviewing again. The plugin revision is receipt metadata, not part of it."""
@@ -791,11 +646,19 @@ class Cycle:
         return digest(value)
 
     def start_graph_probe(self, argv):
-        """Start the launcher probe without waiting for it: a client that blocks must not block the run."""
+        """Start the launcher probe once, without waiting for it: a client that blocks must not block the run.
+
+        The probe outlives the command that started it and holds
+        graph-probe.lock until it exits, so a later command can tell.
+        """
         self.receipt['graph'] = {'state': 'checking'}
         try:
-            with open(self.run_dir / 'graph-probe.out', 'wb') as output, open(self.run_dir / 'graph-probe.err', 'wb') as errors:
-                self.graph_process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=errors)
+            with acquire_lock(self.run_dir / 'graph-probe.lock') as lock, \
+                    open(self.run_dir / 'graph-probe.out', 'wb') as output, open(self.run_dir / 'graph-probe.err', 'wb') as errors:
+                os.set_inheritable(lock.fileno(), True)
+                self.receipt['graph_probe_pid'] = os.posix_spawnp(argv[0], argv, os.environ, file_actions=[
+                    (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+                    (os.POSIX_SPAWN_DUP2, output.fileno(), 1), (os.POSIX_SPAWN_DUP2, errors.fileno(), 2)])
         except OSError as error:
             self.receipt['graph'] = {'state': 'unavailable', 'error': f'graph probe could not start: {error}'}
 
@@ -808,12 +671,13 @@ class Cycle:
         state = self.receipt['graph']
         if state['state'] != 'checking':
             return state
-        code = self.graph_process.poll()
-        if code is None:
+        try:
+            acquire_lock(self.run_dir / 'graph-probe.lock').close()
+        except BlockingIOError:
             if not ended:
                 return state
-            self.graph_process.kill()
-            self.graph_process.wait()
+            # The held lock proves this process ID is still the probe.
+            os.kill(self.receipt['graph_probe_pid'], signal.SIGKILL)
             state = {'state': 'unavailable', 'error': 'graph probe had not exited when the run ended'}
         else:
             try:
@@ -823,7 +687,7 @@ class Cycle:
                         'report is not a graph state')
             except (OSError, ValueError) as error:
                 detail = (self.run_dir / 'graph-probe.err').read_text(errors='replace').strip()[-2000:]
-                state = {'state': 'unavailable', 'error': f'graph probe exited {code} without a usable report ({error}): {detail}'}
+                state = {'state': 'unavailable', 'error': f'graph probe exited without a usable report ({error}): {detail}'}
         self.receipt['graph'] = state
         return state
 
@@ -880,7 +744,7 @@ class Cycle:
                 item['coverage_status'] = 'complete' if all(check['state'] == 'passed' for check in item['checks']) else 'deferred'
             repositories.append(item)
         return {'status': 'active' if not self.closed else self.receipt['status'], 'run_id': self.run_id, 'mode': self.mode,
-                **({key: self.receipt[key] for key in ('host_application', 'resumed_by') if key in self.receipt}),
+                **({'host_application': self.receipt['host_application']} if 'host_application' in self.receipt else {}),
                 **progress(self.receipt),
                 'graph': self.graph_state(), 'degraded': bool(self.degraded()), 'degraded_reasons': self.degraded(),
                 'repair_allowed': self.mode != 'intake' and self.values['delivery'] in {'pr', 'merge'} and self.values['max_issues'] > 0,
@@ -894,12 +758,13 @@ class Cycle:
                 'repositories': repositories, 'retained_worktrees': True,
                 'previous_incomplete_cycle': self.receipt['previous_incomplete_cycle']}
 
-    def acquire_repair(self, repositories):
+    def acquire_repair(self, repositories, take_over=False):
         require(self.mode != 'intake', 'operational intake is report-only; repair ownership is prohibited')
         require(not self.receipt['selection_frozen'], 'request repair before freezing selection')
         require(self.values['delivery'] in {'pr', 'merge'}, 'review-only delivery cannot acquire repair')
         require(self.values['max_issues'] > 0, 'repair requires a positive max_issues allowance')
-        require(self.receipt['repair']['permission'] == 'not-requested', 'repair decision is final for this run')
+        require(self.receipt['repair']['permission'] == 'not-requested' or take_over and self.receipt['repair']['permission'] == 'busy',
+                'repair decision is final for this run')
         require(type(repositories) is list and repositories
                 and all(type(rid) is str for rid in repositories)
                 and len(set(repositories)) == len(repositories), 'repair requires explicit distinct repositories')
@@ -911,14 +776,17 @@ class Cycle:
             require(type(identity['host']) is str and identity['host']
                     and type(identity['id']) is int and identity['id'] > 0, 'invalid repair repository identity')
             identities[rid] = (identity['host'].lower(), identity['id'])
-        try:
-            self.lock_repair(set(identities.values()))
-        except BlockingIOError:
-            self.receipt['repair'] = {'permission': 'busy', 'owner': False}
+        # Ownership is this receipt entry. The bookkeeping lock makes reading the other receipts and writing this one a single step.
+        with bookkeeping(self.state):
+            holders = self.repair_holders(set(identities.values()))
+            if holders and not take_over:
+                self.receipt['repair'] = {'permission': 'busy', 'owner': False, 'held_by': holders}
+                self.save()
+                return self.receipt['repair']
+            self.take_repair(holders)
+            self.receipt['repair'] = {'permission': 'authorized', 'owner': True, 'owner_run': self.run_id, 'started_at': now(),
+                                      'repositories': sorted(repositories)}
             self.save()
-            return self.receipt['repair']
-        self.receipt['repair'] = {'permission': 'authorized', 'owner': True, 'started_at': now(),
-                                  'repositories': sorted(repositories)}
         try:
             start_issues = {}
             for rid, repo in self.receipt['repositories'].items():
@@ -945,26 +813,45 @@ class Cycle:
         self.save()
         return {'permission': 'authorized', 'owner': True, 'context_refreshed': True}
 
-    def lock_repair(self, identities):
-        """All-or-nothing leases for provider repository identities; contention releases partial leases."""
+    def repair_holders(self, identities):
+        """Run ids of other unended runs whose receipts own one of these provider repositories."""
+        holders = []
+        for path in sorted((self.state / 'runs').glob('*/receipt.json')):
+            if path.parent == self.run_dir:
+                continue
+            try:
+                other = json.loads(path.read_text())
+                if not unended(other) or other['repair']['owner'] is not True:
+                    continue
+                owned = {(identity['host'].lower(), identity['id']) for identity in
+                         (other['repositories'][rid]['repository_identity'] for rid in other['repair']['repositories'])}
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if owned & identities:
+                holders.append(path.parent.name)
+        return holders
+
+    def take_repair(self, holders):
+        """End other runs' repair ownership in their receipts, on the explicit take-over request only; all or none."""
+        locks = []
         try:
-            # Shared compatibility leases exclude old exclusive global owners,
-            # while allowing new owners of disjoint repositories to coexist.
-            for name in ('repair.lock', 'cycle.lock'):
-                self.repair_locks.append(acquire_lock(self.state / name, shared=True))
-            for identity in sorted(identities):
-                self.repair_locks.append(acquire_lock(self.state / ('repair-repository-' + digest(identity) + '.lock')))
-        except BaseException:
-            self.release_repair()
-            raise
+            for run_id in holders:
+                try:
+                    locks.append(acquire_lock(self.state / 'runs' / run_id / 'active.lock'))
+                except BlockingIOError as error:
+                    raise Busy(f'run {run_id} owns repair and has an operation in progress') from error
+            for run_id in holders:
+                path = self.state / 'runs' / run_id / 'receipt.json'
+                other = json.loads(path.read_text())
+                if unended(other) and other['repair']['owner'] is True:  # It may have ended repair since it was read.
+                    other['repair'].update(permission='taken-over', owner=False, taken_over_by=self.run_id, taken_over_at=now())
+                    write_json(path, other)
+        finally:
+            for lock in locks:
+                lock.close()
 
     def release_repair(self):
-        for lock in reversed(self.repair_locks):
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            lock.close()
-        self.repair_locks.clear()
-        if self.receipt is not None:
-            self.receipt['repair']['owner'] = False
+        self.receipt['repair']['owner'] = False
 
     def require_repair_repository(self, rid):
         require(self.receipt['repair']['owner'] and rid in self.receipt['repair']['repositories'],
@@ -1075,7 +962,7 @@ class Cycle:
 
     def run_check(self, request):
         require(set(request) == {'op', 'repository', 'check'}, 'run-check requires repository and declared check id only')
-        require(not self.closed, 'check execution requires an active resident')
+        require(not self.closed, 'check execution requires an unfinished run')
         require('reconciliation' not in self.receipt, 'check execution frozen after repair ends')
         repo = self.repository(request['repository'])
         require(repo['preparation'] == 'ready' and repo['worktree'], 'check requires a prepared isolated task checkout')
@@ -1464,7 +1351,7 @@ class Cycle:
             own = live == self.ledger['repositories'].get(rid)
             if own:
                 # Our own write is not concurrent divergence. The receipt names it
-                # before the ledger changes, so resume can finish or withdraw it.
+                # before the ledger changes, so the next command can finish or withdraw it.
                 self.receipt['ledger_intent'][rid] = live
                 self.ledger['repositories'][rid] = json.loads(json.dumps(entry))
                 self.save()
@@ -1630,11 +1517,11 @@ class Cycle:
         if self.closed:
             return
         try:
-            self.release_repair()
-            if self.receipt is not None and 'graph' in self.receipt:
-                self.graph_state(ended=True)
-                self.receipt['degraded_reasons'] = self.degraded()
             if self.receipt is not None:
+                self.release_repair()
+                if 'graph' in self.receipt:
+                    self.graph_state(ended=True)
+                    self.receipt['degraded_reasons'] = self.degraded()
                 self.receipt.update(status=status, ended_at=now(), end_reason=reason)
                 self.save()
         except BaseException:
@@ -1642,20 +1529,16 @@ class Cycle:
                 self.receipt['status'] = 'incomplete'
             raise
         finally:
-            self.release_repair()
-            if self.lock is not None:
-                fcntl.flock(self.lock, fcntl.LOCK_UN)
-                self.lock.close()
-                self.lock = None
+            self.detach()
             self.closed = True
 
-    def handle(self, request):
+    def handle(self, request, take_over=False):
         require(type(request) is dict, 'request must be a JSON object')
         op = request['op']
         if op == 'summary':
             return self.summary()
         if op == 'acquire-repair':
-            return self.acquire_repair(request['repositories'])
+            return self.acquire_repair(request['repositories'], take_over)
         if op == 'reconciliation-snapshot':
             return reconciliation.snapshot(self)
         if op == 'reconcile':
@@ -1682,94 +1565,52 @@ def emit(value):
     print(json.dumps(value, sort_keys=True), flush=True)
 
 
-@contextmanager
-def machine_input(stream):
-    """Keep newline framing without a terminal's canonical editing/buffer limit."""
-    if not stream.isatty():
-        yield
-        return
-    fd = stream.fileno()
-    original = termios.tcgetattr(fd)
-    settings = original[:]
-    settings[6] = original[6][:]
-    settings[0] &= ~(termios.ICRNL | termios.INLCR | termios.IGNCR | termios.IXON | termios.IXOFF)
-    settings[3] &= ~(termios.ICANON | termios.ECHO | termios.ECHONL | termios.IEXTEN)
-    settings[6][termios.VMIN] = 1
-    settings[6][termios.VTIME] = 0
-    try:
-        termios.tcsetattr(fd, termios.TCSANOW, settings)
-        yield
-    finally:
-        termios.tcsetattr(fd, termios.TCSANOW, original)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['manual', 'scheduled', 'intake', 'resume', 'status'])
+    parser.add_argument('mode', choices=['manual', 'scheduled', 'intake', 'op', 'status'],
+                        help='manual, scheduled or intake starts a run; op performs one request on a run; status reads')
+    parser.add_argument('request', nargs='?', help='With op: the JSON request, unless --request-file gives it')
     parser.add_argument('--config', required=True)
     parser.add_argument('--job', required=True)
     parser.add_argument('--repository', help='Explicit configured owner repository for intake mode only')
-    parser.add_argument('--run-id', help='Run to continue (resume, required) or inspect (status, optional)')
+    parser.add_argument('--run-id', help='Run to operate on (op, required) or inspect (status, optional)')
+    parser.add_argument('--request-file', help='With op: file holding the JSON request')
     parser.add_argument('--host-application',
-                        help=f'Host application running this resident (see assistant adapters); otherwise ${HOST_ENVIRONMENT}, else recorded as unknown')
+                        help=f'Host application starting this run (see assistant adapters); otherwise ${HOST_ENVIRONMENT}, else recorded as unknown')
     parser.add_argument('--take-over', action='store_true',
-                        help='With resume: ask a live resident of that same run to release instead of reporting busy')
-    args = parser.parse_args()
-    if args.mode == 'status':
-        try:
-            emit(run_status(args.config, args.job, args.run_id))
-            return 0
-        except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
-            emit({'status': 'error', 'error': str(error)})
-            return 2
+                        help='With an acquire-repair request: end the repair ownership of the unfinished runs that hold it')
+    args = parser.parse_intermixed_args()  # The request may follow the options.
     cycle = None
-    takeover = None
-    def interrupted(signum, frame):
-        raise KeyboardInterrupt(f'signal {signum}')
-    handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
-        require((args.mode == 'resume') == (args.run_id is not None), 'resume requires --run-id; starting a run rejects it')
-        require(args.mode == 'resume' or not args.take_over, '--take-over applies to resume only')
-        if args.mode == 'resume':
-            require(args.repository is None, 'resume takes its repository scope from the run')
-            cycle = Cycle.resume(args.config, args.job, args.run_id, take_over=args.take_over,
-                                 host_application=host_identity(args.host_application, os.environ))
+        require(args.mode == 'op' or (args.request is None and args.request_file is None and not args.take_over),
+                'a request, --request-file and --take-over apply to op only')
+        if args.mode == 'status':
+            emit(run_status(args.config, args.job, args.run_id))
+        elif args.mode == 'op':
+            require(args.run_id is not None, 'op requires --run-id')
+            require(args.repository is None and args.host_application is None,
+                    'op takes its repository scope and host application from the run')
+            require((args.request is None) != (args.request_file is None), 'op takes one request: inline JSON or --request-file')
+            request = json.loads(args.request if args.request is not None else Path(args.request_file).read_text())
+            require(not args.take_over or type(request) is dict and request.get('op') == 'acquire-repair',
+                    '--take-over applies to an acquire-repair request only')
+            cycle = Cycle.load(args.config, args.job, args.run_id)
+            emit(cycle.handle(request, args.take_over))
         else:
+            require(args.run_id is None, 'starting a run rejects --run-id')
             cycle = Cycle(args.config, args.job, args.mode, repository=args.repository,
                           host_application=host_identity(args.host_application, os.environ))
-        takeover = Takeover(cycle.run_dir)
-        cycle.control(takeover)
-        with machine_input(sys.stdin), signal_wakeup() as wakeup:
             emit(cycle.summary())
-            for line in requests(sys.stdin, wakeup, takeover):
-                require(line.endswith('\n'), 'unterminated stdin request')
-                try:
-                    emit(cycle.handle(json.loads(line)))
-                except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
-                    emit({'status': 'error', 'error': str(error)})
-                if cycle.closed:
-                    return 0 if cycle.receipt['status'].startswith('completed') else 1
-            cycle.close('incomplete', 'stdin EOF before finish')
-            emit(cycle.summary())
-            return 1
+        return 0
     except Busy as error:
         emit({'status': 'busy', 'error': str(error)})
         return 75
-    except (CycleError, OSError, termios.error, ValueError, KeyError, KeyboardInterrupt) as error:
-        reason = 'released to a resume of this run' if takeover is not None and takeover.requested else str(error)
-        if cycle is not None:
-            cycle.close('incomplete', reason)
-        emit({'status': 'error', 'error': reason})
+    except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
+        emit({'status': 'error', 'error': str(error)})
         return 2
     finally:
-        try:
-            if cycle is not None and not cycle.closed:
-                cycle.close('incomplete', 'runtime exited without finish')
-        finally:
-            if takeover is not None:
-                takeover.close()
-            for sig, handler in handlers.items():
-                signal.signal(sig, handler)
+        if cycle is not None:
+            cycle.detach()
 
 
 if __name__ == '__main__':
