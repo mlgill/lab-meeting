@@ -790,7 +790,7 @@ class Cycle:
                       for pr in prepared['open_prs']]
         # Host-specific model overrides are not review policy: the baseline is shared by every host application.
         assignments = repo['model_assignments_shared'] if 'model_assignments_shared' in repo else repo['model_assignments']
-        # Where the owner's priorities document lives is read by the outcome review alone; moving it changes no code review.
+        # Where the owner's priorities document lives is not review policy: naming or moving it reselects no repository.
         policy = {key: value for key, value in self.values.items() if key != 'priorities'}
         value = {'repository': repo['values'], 'model_assignments': assignments, 'policy': policy,
                  'review_mode': 'intake' if self.mode == 'intake' else 'review',

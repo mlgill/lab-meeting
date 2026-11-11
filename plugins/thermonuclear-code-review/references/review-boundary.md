@@ -1,6 +1,6 @@
 # Review boundary
 
-Establish what changed and what owns it before forming conclusions. This file is procedure only; each skill's SKILL.md defines what counts as a finding.
+Establish what changed and what owns it before forming conclusions. This file is procedure only; each skill's SKILL.md defines what counts as a finding, and [proportion](proportion.md) decides which findings are worth reporting.
 
 ## Select the review mode
 

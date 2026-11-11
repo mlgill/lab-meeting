@@ -239,13 +239,13 @@ def outcome_requirements(selected_personas, values, label):
             f"{label}: {OUTCOME_PERSONA} requires configured outcome_sources")
 
 
-def priorities_document(values, sources, config, path, job_id, job, needed):
-    """Record the configured priorities path; when an outcome review will read it, it must be a nonempty file."""
+def priorities_document(values, sources, config, path, job_id, job):
+    """Record the configured priorities path. Every persona ranks by it, so a configured path must be a nonempty file."""
     if job is not None and "priorities" in job:
         values["priorities"], sources["priorities"] = job["priorities"], f"{path}:jobs.{job_id}.priorities"
     elif "priorities" in config:
         values["priorities"], sources["priorities"] = config["priorities"], f"{path}:priorities"
-    if needed and "priorities" in values:
+    if "priorities" in values:
         document = Path(values["priorities"])
         require(document.is_file() and document.stat().st_size > 0,
                 f"priorities: expected existing nonempty file: {document}")
@@ -416,7 +416,7 @@ def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=No
             repositories[-1]["model_assignments_shared"] = resolve_models(
                 config, path, repo_id, (job_id, job), repo_values["personas"], model_policy, complete=False)
     outcome = any(OUTCOME_PERSONA in repo["values"]["personas"] for repo in repositories)
-    priorities_document(values, sources, config, path, job_id, job, outcome)
+    priorities_document(values, sources, config, path, job_id, job)
     optional = {"max_issues", "max_prs", "max_filed_issues", "final_review", "schedule"} | ({"priorities"} if outcome else set())
     result = {"status": "resolved", "execution": "preview_only",
               "selection": {"config": str(path), "job": job_id, "repositories": repo_ids},
@@ -498,7 +498,7 @@ def resolve(args):
     if args.host_application is not None:
         host_application(args.host_application, "--host-application")
     if args.config is not None:
-        priorities_document(values, sources, config, config_path, args.job, job, OUTCOME_PERSONA in values["personas"])
+        priorities_document(values, sources, config, config_path, args.job, job)
     for key in ("path", "machine", "remote"):
         if key in values:
             string(values[key], key)

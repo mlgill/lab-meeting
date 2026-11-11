@@ -9,7 +9,7 @@ Trace a stated scientific claim from its data and assumptions through the comput
 
 This skill is provisional: synthetic examples can exercise its instructions, but it has not been calibrated on the user's scientific repositories. State the domain and evidence limits in the report. Do not imply expert validation or empirical calibration from loading the skill or passing its scaffold checks.
 
-Review only unless additional actions are requested. Do not rerun expensive experiments, retrieve private datasets, mutate results or launch external jobs merely to complete a review.
+Review only unless more is requested. Do not rerun expensive experiments, retrieve private datasets, mutate results or launch external jobs merely to complete a review.
 
 ## Establish scope
 
@@ -29,7 +29,9 @@ Try to falsify each concern with upstream data guarantees, held-out paths, contr
 
 ## Report
 
-For each material finding give the exact location, affected scientific claim, trigger/data path, evidence checked, why the inference changes and the smallest corrective experiment or code change. Separate confirmed defects from assumptions needing domain-owner adjudication. Use `blocker` when the demonstrated issue invalidates the principal claim, `major` for materially biased or unsupported results, and `follow-up` for bounded robustness concerns. A clean result can still have explicit domain limits.
+Read [proportion](../../references/proportion.md) before deciding what to report. A defect on the path that produced a reported result is never hypothetical; a concern about data, populations or designs the study does not use is, and is `major` or `blocker` only under that reference's serious-and-irreversible test.
+
+For each material finding give the exact location, affected scientific claim, trigger/data path, evidence checked, why the inference changes and the smallest corrective experiment or code change. Separate confirmed defects from assumptions needing domain-owner adjudication. Use `blocker` when the demonstrated issue invalidates the principal claim, `major` for materially biased or unsupported results, and `follow-up` for bounded robustness concerns.
 
 Close with the resolved comparison, inspected claims, checks performed, unavailable data/experiments and provisional calibration status. Emit this JSON for diff reviews:
 
@@ -40,4 +42,4 @@ Close with the resolved comparison, inspected claims, checks performed, unavaila
  "findings": [{"file": "relative/path", "line": 42, "severity": "blocker|major|follow-up", "summary": "<=120 characters"}]}
 ```
 
-Use null for a file-level line and an empty array when no finding survives. Discovery uses its separately tagged schema instead. Overlapping reproducibility or correctness issues with `research-code-review` should be one root-cause finding, not two votes for severity.
+Use null for a file-level line and an empty array when no finding survives. Overlapping reproducibility or correctness issues with `research-code-review` should be one root-cause finding, not two votes for severity.

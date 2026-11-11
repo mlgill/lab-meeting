@@ -187,15 +187,17 @@ arguments. A source that is unavailable at review time is reported and the
 review continues.
 
 `priorities` is an absolute path to the owner's priorities document, at the root
-or on a job; a job value replaces the root value for that job. Resolution returns
-it in `values` with its source and, when a selected repository uses the outcome
-persona, requires an existing nonempty file. It has no default path. When it is
-absent and the outcome persona is selected, `unspecified` lists `priorities` and
-the persona judges against the plugin's
-[neutral levels](../skills/operational-outcome-review/references/priority-levels.md),
-naming them in its report. The plugin ships no person's priorities. The path is
-not part of the changed-or-pending comparison, so naming or moving the document
-does not reselect any repository for code review.
+or on a job; a job value replaces the root value for that job. It is optional and
+has no default path. Every reviewing persona and the repair skill rank by it, as
+[proportion](proportion.md) describes. Resolution returns a configured path in
+`values` with its source and requires an existing nonempty file, whichever
+personas are selected. When it is absent, resolution output is the same as
+before: the reviewers use the plugin's
+[neutral levels](../skills/operational-outcome-review/references/priority-levels.md)
+and name them in their reports, and `unspecified` lists `priorities` only when
+the outcome persona is selected. The plugin ships no person's priorities. The
+path is not part of the changed-or-pending comparison, so naming or moving the
+document does not reselect any repository for code review.
 
 In a lifecycle job with `selection = "changed-or-pending"`, a repository with the
 outcome persona is reviewed on every run; see

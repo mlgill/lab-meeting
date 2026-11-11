@@ -14,7 +14,12 @@ There are eight before/fixed pairs, a local clean control and three executor
 simulations. Case 13 is one outcome-review input: a synthetic fourteen-day run
 history in which one housekeeping cause blocks every daily run, with one declared
 source that matches nothing and one command that cannot be run. It has no fixed
-twin and no executed trial. Source-review inputs cover completed
+twin and no executed trial. Case 14 is one proportion input for
+`testing-integration-review`: a single-user job in which one failing item leaves a
+lock that stops every later run, with a run record of it happening, beside three
+edge cases that only change a summary line and have no record. Its key expects
+the structural finding first and none of the three at `major` or `blocker`. It has
+no fixed twin and no executed trial. Source-review inputs cover completed
 drafts, source/consumer closeout, manual intake, initial receipt interruption,
 stale approval, accepted-but-unconfirmed merge, known-issue deduplication and fresh
 recovery followed by ordinary completion. They are generic contract fixtures,

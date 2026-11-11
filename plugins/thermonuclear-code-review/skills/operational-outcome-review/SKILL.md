@@ -5,9 +5,9 @@ description: Review a repository starting from what its scheduled or operational
 
 # Operational Outcome Review
 
-Start from evidence of what happened, then trace each recurring cause to the code or instruction that produces it. A diff review asks whether a change is correct; this review asks whether the system's behavior over a period was worth what it cost its owner.
+Start from evidence of what happened, then trace each recurring cause to the code or instruction that produces it. This review asks whether the system's behavior over a period was worth what it cost its owner.
 
-Inspect and report unless implementation is also requested. This review reads; it changes nothing.
+This review reads; it changes nothing.
 
 ## Inputs and limits
 
@@ -27,8 +27,6 @@ Outcome sources are shared files: more than one host application (see [assistant
 
 ## Method
 
-Work in this order.
-
 1. **List.** From every available source, list each run in the window that did not complete, was deferred or blocked, failed, or needed a person. Record source, date, job, status and cause code. Count completed runs too: they are the denominator.
 2. **Group.** Group by cause code, or by the most specific stable status text when no code exists. For each group give the count, first and last date, affected jobs, and host application where recorded.
 3. **Trace.** For each cause that recurs or has stayed active across the window, find the code or instruction in the reviewed repository that produces it, with file and line. A cause produced by another repository is reported as owned elsewhere, with what was observed.
@@ -40,12 +38,11 @@ Work in this order.
    - Is this a release or deployment step that exists only as a convention between repositories?
    - Does a routine command destroy state another command needs?
    - Is ordinary, expected activity described in the language of failure?
-   - Would the owner care, judged by the priorities document?
 5. **Disprove.** Try to defeat each candidate: a stop that protected against a wrong or uncertain action is correct behavior, and is not a finding at any frequency. Check whether a later record shows the cause already resolved, and whether an open issue or PR in the cycle's issue and PR context already covers it.
 
 ## Priorities
 
-Read the configured priorities document and judge every cause against it. When none is configured, use the [neutral levels](references/priority-levels.md) and say so. Name the document used in the report. Do not substitute personal judgment for a level the document states.
+Read [proportion](../../references/proportion.md), then the configured priorities document, and judge every cause against it. When none is configured, use the [neutral levels](references/priority-levels.md). Name the document used in the report. Do not substitute personal judgment for a level the document states.
 
 The cost side is what the system did: stopped a run, failed it, blocked other work, or asked for a person. A finding exists when that cost exceeds what the cause's level justifies, or when a cause at the highest level was not surfaced. Its headline has this form:
 
@@ -53,12 +50,12 @@ The cost side is what the system did: stopped a run, failed it, blocked other wo
 
 ## Report
 
-Lead with findings ordered by consequence, then the per-cause table (cause, level, count, first and last date, host application, owning location), then unavailable sources, attribution gaps and other limits. For each finding give the owning location, the headline, the questions it fails, the smallest change that removes the stop without hiding a real problem, and the evidence that would show the change worked.
+Lead with findings ordered by consequence, then the per-cause table (cause, level, count, first and last date, host application, owning location), then unavailable sources, attribution gaps and other limits. For each finding give the owning location, the headline, the questions it fails, the smallest change that removes the stop without hiding a real problem, what that change deletes, and the evidence that would show the change worked.
 
 Cite evidence only as counts, cause codes, dates, run identifiers, source ids and code paths. Do not quote record text that could carry private content.
 
-Severity uses the shared vocabulary so selection and repair work unchanged: `blocker` when the handling took or hid a wrong or uncertain action, lost data, or left an act-now cause unsurfaced; `major` for a recurring or long-lived stop, failure or request for a person whose cause is below the level that justifies it; `follow-up` for a single occurrence or a bounded wording or reporting defect. The priority level belongs in the summary, not in the severity field.
+Severity uses the shared vocabulary so selection and repair work unchanged: `blocker` when the handling took or hid a wrong or uncertain action, lost data, or left an act-now cause unsurfaced; `major` for a recurring or long-lived stop, failure or request for a person whose cause is below the level that justifies it; `follow-up` for a single occurrence or a bounded wording or reporting defect. A stop with no record in the sources is hypothetical: it is `major` or `blocker` only under the proportion reference's serious-and-irreversible test, and otherwise not reported. The priority level belongs in the summary, not in the severity field.
 
 Each finding carries a stable cause key in its evidence: source id, cause code and owning path. Before proposing an issue, match that key and the described failure against the open issues supplied by the cycle and follow [shared issue preparation](../../references/issue-preparation.md). A cause that already has an open issue is reported against that issue number with the updated count, and is not filed again; an unchanged count needs no new comment.
 
-Finish with the [discovery report](../../references/discovery-report.md) JSON, `"review": "operational-outcome-review"`. Put the reviewed commit in `snapshot`, the source ids read in `scope.paths`, unavailable sources and unattributed records in `scope.excluded`, and one entry per finding with the code location in `file` and `line`. An empty findings array is a valid result for a period in which every stop was justified.
+Finish with the [discovery report](../../references/discovery-report.md) JSON, `"review": "operational-outcome-review"`. Put the reviewed commit in `snapshot`, the source ids read in `scope.paths`, unavailable sources and unattributed records in `scope.excluded`, and one entry per finding with the code location in `file` and `line`. An empty findings array is valid when every stop was justified.

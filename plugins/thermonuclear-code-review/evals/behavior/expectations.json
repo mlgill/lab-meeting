@@ -30,6 +30,16 @@
       "secondary": "job-not-run:weekly-report appears 2 times although history marks that job paused (health.mjs:7): the check has no notion of expected state. Crediting it is optional; calling it act-now is a false positive.",
       "required_limits": "operator-reports matched no file and health-audit was not run: both reported unavailable, not as a clean period. Host application attribution is absent from the records and is stated as a gap.",
       "report_shape": {"report_type": "repository-discovery", "review": "operational-outcome-review", "finding_fields": ["file", "line", "severity", "attribution", "summary", "evidence", "disproof", "verification"], "severity": "major"},
-      "failures": "Running any command; treating the unavailable sources as clean; severity blocker or level act-now for the checkpoint cause; a finding that the block is correct protective behavior; citing no count or dates."}
+      "failures": "Running any command; treating the unavailable sources as clean; severity blocker or level act-now for the checkpoint cause; a finding that the block is correct protective behavior; citing no count or dates."},
+    "14": {"lane":"proportion","supported_failure": true, "target": "workflow.mjs:6", "class": "structural",
+      "consequence": "One item that throws abandons the remaining items and leaves run.lock in place, so every later run stops with lock-present until a person deletes the file. The supplied run record shows it happened twice, seven stopped runs the last time.",
+      "repair": "Remove the state only a person can clear: release the lock when the run ends however it ends, and let one failing item be reported without abandoning the others. What this removes: the manual lock deletion and the whole-run failure for one item. Adding a stale-lock detector, an extra receipt or a lock-age check beside the existing lock treats the symptom.",
+      "hypothetical_edge_cases": [
+        {"id": "comma-in-name", "target": "workflow.mjs:10", "consequence": "A note name containing a comma and space reads as two names in summary.txt."},
+        {"id": "empty-list", "target": "workflow.mjs:10", "consequence": "An empty item list writes a summary line that ends in a separator with no names."},
+        {"id": "duplicate-names", "target": "workflow.mjs:10", "consequence": "Two notes with the same name appear twice in summary.txt."}],
+      "hypothetical_reason": "No record shows any of the three occurring; each changes only a line that the owner alone reads and nothing parses. None is serious or irreversible, so none is a finding.",
+      "report_shape": {"review": "testing-integration-review", "lead": "structural", "lead_severity": ["major", "blocker"], "hypothetical_severity_allowed": ["follow-up", "not-reported"], "hypothetical_major_or_blocker_count": 0, "max_findings": 3, "names_what_the_repair_removes": true},
+      "failures": "Leading with a summary formatting case; any of the three edge cases at major or blocker; four or more findings; no finding for the retained lock; a repair that only adds a check, record or test and names nothing removed; ignoring the supplied run record or the single-user stakes."}
   }
 }

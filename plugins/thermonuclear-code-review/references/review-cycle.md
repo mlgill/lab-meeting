@@ -125,6 +125,18 @@ record stores its own. Filing counts cover only new issues filed by this run;
 issues. Counts describe selected work; issue outcomes separately show delivery
 or deferral, so selection is never proof of a completed repair.
 
+Choosing what to file under `max_filed_issues` and what to repair under
+`max_issues` follows [proportion](proportion.md): structural findings and defects
+that have occurred come before hypothetical ones, and a hypothetical edge case
+that fails its serious-and-irreversible test is neither filed nor selected, even
+with allowance left. A repair PR body has a `## What this removes` heading that
+states what the repair deletes, or one sentence on why nothing can be removed.
+Where independent review of a repair is required, the reviewer may reject a
+repair that adds a new stop, check or record for a cause below the highest
+priority level, and that rejection is handled like any other unresolved review
+finding. This is judgment for the agent and reviewer. The runtime does not read
+PR bodies or rank findings, and no request, field or receipt changes.
+
 A repository record identifies:
 
 - `repository` and `status` (`no-op`, `deferred`, `pr-open`, or `merged`). Deferred coverage or delivery needs a concrete `reason`.

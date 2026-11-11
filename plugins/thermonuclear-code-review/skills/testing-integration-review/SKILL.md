@@ -5,7 +5,7 @@ description: Review whether a code change or explicitly scoped repository audit 
 
 # Testing and Integration Review
 
-Find consequential behavior that can fail while the current checks pass. Follow one concrete user path across its real boundaries before asking for more tests.
+Find consequential behavior that can fail while the current checks pass. Follow one concrete user path across its real boundaries before asking for more tests. Read [proportion](../../references/proportion.md) before deciding what to report.
 
 Inspect and report unless implementation is also requested. Local tests must use disposable state or repository fixtures. Review permission does not authorize live emails, purchases, credential changes, deployments or service mutations. Report any verification that needs separate authorization.
 
@@ -58,17 +58,15 @@ Approval for an old head and an accepted merge request are separate from current
 approval and confirmed merged state. Installation and activation need their own
 evidence; source merge alone cannot close a required consumer delivery.
 
-Keep this analysis proportional: trace only consequential changed transitions and
-supported callers. Existing guards and clean controls can disprove a candidate;
-do not demand a repository-wide state matrix, new persona or new test for every
-local change. Recommend the smallest failing-before/passing-after fixture at the
-owning boundary, and identify what its mocks still leave unverified.
+Trace only consequential changed transitions and supported callers; do not
+demand a repository-wide state matrix, new persona or new test for every local
+change.
 
-Try to disprove each candidate with existing validation, supported usage, caller guarantees and tests. Reproduce safely when feasible; label source-derived findings and unavailable environments honestly. Recommend the smallest regression check that fails before the fix and passes after it. Do not demand live integration runs when a contract fixture proves the relevant property.
+Try to disprove each candidate with existing guards, clean controls, supported usage, caller guarantees and tests. Reproduce safely when feasible; label source-derived findings and unavailable environments honestly. Where removing or simplifying something does not fix the cause, recommend the smallest failing-before/passing-after fixture at the owning boundary and identify what its mocks still leave unverified. Do not demand live integration runs when a contract fixture proves the relevant property.
 
 ## Report
 
-Lead with findings ordered by consequence. For each, give the smallest location, triggering path, failure the current checks miss, evidence/disproof, and the focused repair/check. Use `blocker` for a demonstrated critical break or unsafe result; `major` for a consequential supported-path failure or well-established blind spot; `follow-up` for bounded non-blocking concerns. Report no findings when none meet the bar.
+Lead with findings ordered by consequence. For each, give the smallest location, triggering path, failure the current checks miss, evidence/disproof, and the focused repair/check. Use `blocker` for a demonstrated critical break or unsafe result; `major` for a consequential failure on a supported path that runs in normal use or has occurred; `follow-up` for bounded non-blocking concerns. A hypothetical edge case is `major` or `blocker` only under the proportion reference's serious-and-irreversible test; otherwise it is not reported.
 
 Finish with the resolved comparison, inspected boundaries and performed checks versus unverified limits, then this JSON for diff reviews:
 
@@ -79,4 +77,4 @@ Finish with the resolved comparison, inspected boundaries and performed checks v
  "findings": [{"file": "relative/path", "line": 42, "severity": "blocker|major|follow-up", "summary": "<=120 characters"}]}
 ```
 
-Use null for a file-level line, and an empty array for a clean change. Discovery uses its separately tagged schema instead.
+Use null for a file-level line, and an empty array for a clean change.

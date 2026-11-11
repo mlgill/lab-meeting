@@ -495,10 +495,27 @@ read_only = true
             self.config.write_text(source.replace("schema_version = 1", "schema_version = 1\n" + bad))
             self.failure(self.call("validate", "--config", str(self.config)), message)
 
-    def test_priorities_file_is_not_required_without_the_outcome_persona(self):
+    def test_priorities_apply_to_every_persona_and_stay_optional(self):
         plain, _ = self.cycle_config()
-        self.config.write_text(plain.replace("schema_version = 1", f'schema_version = 1\npriorities = {json.dumps(str(self.root / "absent.md"))}'))
-        self.assertEqual(REVIEW_RUN.resolve_cycle(self.config, "inspect")["values"]["priorities"], str(self.root / "absent.md"))
+        # Without the key, resolution is unchanged: no value, no source, and nothing reported as unspecified.
+        absent = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertNotIn("priorities", absent["values"])
+        self.assertNotIn("priorities", absent["sources"])
+        self.assertNotIn("priorities", absent["unspecified"])
+        # A configured document is read by every persona, so it must exist without the outcome persona too.
+        document = self.root / "priorities.md"
+        self.config.write_text(plain.replace("schema_version = 1", f'schema_version = 1\npriorities = {json.dumps(str(document))}'))
+        self.success(self.call("validate", "--config", str(self.config)))
+        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "priorities: expected existing nonempty file"):
+            REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.failure(self.resolve(), "priorities: expected existing nonempty file")
+        document.write_text("Levels\n")
+        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
+        self.assertEqual(output["values"]["priorities"], str(document))
+        self.assertTrue(output["sources"]["priorities"].endswith(":priorities"))
+        self.assertEqual({key: value for key, value in output.items() if key not in ("values", "sources")},
+                         {key: value for key, value in absent.items() if key not in ("values", "sources")})
+        self.success(self.resolve())
 
     HOSTED = """
 [model_policy.roles.reviewer]

@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Find the smallest, clearest design that preserves the requested behavior. Look beyond local cleanup for changes to ownership, state, data flow, or module boundaries that remove whole branches, wrappers, modes, or duplicate paths.
 
-This is a review skill. Inspect and report when the user asks for review; do not edit code, post comments, or change external state unless the user also asks for those actions. If implementation is requested, keep behavior stable and verify in proportion to the change.
+Inspect and report when the user asks for review; do not edit code, post comments, or change external state unless the user also asks for those actions. If implementation is requested, keep behavior stable and verify in proportion to the change.
 
 When acting as the required independent repair reviewer, assess every original
 source acceptance criterion and any blocker/alternatives alongside the patch using
@@ -30,7 +30,7 @@ For a non-trivial change, read [references/review-rubric.md](references/review-r
 - Inspect configuration and policy ownership across code, entrypoints and documentation. Look for coordinated edits or divergent copies that could be replaced by a small, coherent set of authoritative sources; apply the rubric's configuration criteria rather than treating fewer files as an end in itself.
 - Treat a file crossing roughly 1,000 lines, or growing far beyond local norms, as a strong prompt to inspect decomposition. It is evidence, not an automatic defect; generated files, cohesive tables, and unavoidable protocol definitions can justify size.
 - Flag avoidable sequential work and non-atomic updates when they make control flow or failure recovery materially harder. Do not turn this into a micro-optimization exercise.
-- Report correctness, safety, security, or data-loss issues discovered during the audit ahead of maintainability findings, even though structural quality is the primary focus.
+- Report correctness, safety, security, or data-loss issues discovered during the audit ahead of maintainability findings.
 
 ## Demand evidence
 
@@ -40,11 +40,11 @@ A high-severity finding needs all three:
 2. an explanation of how the change makes future work or reasoning harder;
 3. a plausible simpler design that preserves required behavior.
 
-Do not block on taste, vocabulary, hypothetical future requirements, or a rewrite that is merely different. Validate important claims against tests, call sites, repository history, or runnable checks when available.
+Read [proportion](../../references/proportion.md) before deciding what to report. A hypothetical edge case is a `blocker` or `strong-improvement` only under its serious-and-irreversible test; otherwise leave it out. Do not block on taste, vocabulary, hypothetical future requirements, or a rewrite that is merely different. Validate important claims against tests, call sites, repository history, or runnable checks when available.
 
 ## Output
 
-For explicitly requested whole-repository discovery, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The existing JSON shape below is unchanged and applies only to diff reviews.
+For explicitly requested whole-repository discovery, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The JSON shape below applies only to diff reviews.
 
 Lead with findings, ordered by impact. For each finding provide:
 
@@ -53,11 +53,11 @@ Lead with findings, ordered by impact. For each finding provide:
 - the simpler ownership, state model, or flow you recommend;
 - whether it is a blocker, a strong improvement, or a judgment call.
 
-Prefer a few high-conviction findings over a catalog of nits. Group symptoms that share one root cause. Keep naming, formatting, and minor cleanup out of the main findings unless they hide a real contract problem.
+Group symptoms that share one root cause. Keep naming, formatting, and minor cleanup out of the findings unless they hide a real contract problem.
 
-After the findings, briefly note the resolved comparison method and range, what was inspected, and any verification limits. If no substantial issue survives the evidence bar, say so directly; do not invent criticism to satisfy the skill's tone.
+After the findings, briefly note the resolved comparison method and range, what was inspected, and any verification limits. If no substantial issue survives the evidence bar, say so directly.
 
-After the prose, emit a fenced `json` block with exactly this shape. The block is for tooling and graders; the prose is for the reader.
+After the prose, emit a fenced `json` block with exactly this shape, for tooling and graders.
 
 ```json
 {"review": "thermonuclear-code-review",
@@ -70,7 +70,7 @@ Set `line` to `null` for a file-level finding. Set `graph` to the graph state de
 
 ## Tone
 
-Be direct and serious without being theatrical or rude. Explain why the structure is costly and what would make it simpler. Do not use harshness as a substitute for evidence.
+Be direct and serious without being theatrical or rude. Do not use harshness as a substitute for evidence.
 
 ## Origin
 

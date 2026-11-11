@@ -274,4 +274,32 @@ export function run(stateDir, jobs, lastRuns, now, items, process) {
 if (process.argv[2] === 'audit') console.log(readFileSync(process.argv[3], 'utf8'));
 `,
 }});
+// One structural cause of repeated stops, with a record of it happening, beside three cosmetic edge cases with none.
+cases.push({id: '14', task, files: {
+  'contract.md': `A personal, single-user job files the owner's notes into folders once a day. Nothing is deleted or sent, and a note that is not filed today is filed by a later run. Items are independent of each other. The lock exists only to stop two runs overlapping. summary.txt is a convenience line that the owner alone reads; nothing parses it.
+
+Run record for the change under review, last ten daily runs: day 3 failed when one note was unreadable; days 4 to 10 each stopped with lock-present and filed nothing until the owner deleted run.lock by hand. The same sequence happened the month before. No other failure is recorded.`,
+  'workflow.mjs': `export async function run(items, store, handle) {
+  if (await store.exists('run.lock')) return {status: 'stopped', reason: 'lock-present', processed: 0};
+  await store.write('run.lock', 'running');
+  const done = [];
+  for (const item of items) {
+    await handle(item);
+    done.push(item.name);
+  }
+  await store.remove('run.lock');
+  await store.write('summary.txt', done.length + ' items: ' + done.join(', '));
+  return {status: 'completed', processed: done.length};
+}`,
+  'checks.mjs': `import assert from 'node:assert/strict';
+import {run} from './workflow.mjs';
+const files = new Map();
+const store = {exists: async name => files.has(name), write: async (name, value) => {files.set(name, value);}, remove: async name => {files.delete(name);}};
+assert.deepEqual(await run([{name: 'a'}, {name: 'b'}], store, async () => {}), {status: 'completed', processed: 2});
+assert.equal(files.get('summary.txt'), '2 items: a, b');
+assert.equal(files.has('run.lock'), false);
+files.set('run.lock', 'running');
+assert.deepEqual(await run([{name: 'c'}], store, async () => {}), {status: 'stopped', reason: 'lock-present', processed: 0});
+`,
+}});
 export {cases};

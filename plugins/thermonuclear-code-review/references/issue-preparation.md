@@ -54,7 +54,9 @@ blocker when useful safe evidence cannot be obtained.
 ## File a reviewable repair plan
 
 Enforce the explicit `max_filed_issues` ceiling across all repositories in this
-invocation. Missing filing allowance does not authorize a write. Immediately
+invocation. Missing filing allowance does not authorize a write. Under the
+ceiling, file in the order [proportion](proportion.md) gives; a hypothetical edge
+case that fails its test is not filed. Immediately
 before creating an issue, refresh the semantic issue/PR search to catch races.
 Use one authored issue per underlying defect; do not build an automatic writer or
 issue database. If creation returns an ambiguous error or is interrupted, read

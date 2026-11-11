@@ -7,7 +7,7 @@ description: Review research, experiment, analysis, notebook-support, data-pipel
 
 Protect research speed, reproducibility, and future modification without demanding production polish. Find debt that is already costly or likely to spread: duplicated behavior, tangled control flow, unclear ownership, fragile failure handling, and designs that make results hard to trust.
 
-This is a review skill. Inspect and report when the user asks for review; do not edit code, post comments, or change external state unless the user also asks. Building a local code graph cache is allowed when needed and must not modify the repository.
+Inspect and report when the user asks for review; do not edit code, post comments, or change external state unless the user also asks. Building a local code graph cache is allowed when needed and must not modify the repository.
 
 ## Establish the review boundary
 
@@ -27,21 +27,21 @@ For a non-trivial review, read [references/review-rubric.md](references/review-r
 
 ## Demand evidence
 
-A major finding needs a concrete location, an observed cost or failure mode, and a simpler in-scope direction. Do not report stylistic preferences, speculative scaling concerns, or rewrites whose cost exceeds the research problem.
+Read [proportion](../../references/proportion.md) before deciding what to report. A major finding needs a concrete location, an observed cost or failure mode, and a simpler in-scope direction. A hypothetical edge case is `major` or `blocker` only under its serious-and-irreversible test; a defect on the path that produces a relied-on result is not hypothetical. Do not report stylistic preferences, speculative scaling concerns, or rewrites whose cost exceeds the research problem.
 
 Try to disprove each finding against call sites, tests, actual data flow, and repository history when available. A graph similarity result, file size, complexity score, or exception count is a prompt to inspect code, not a finding by itself.
 
 ## Output
 
-For explicitly requested whole-repository discovery, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The existing JSON shape below is unchanged and applies only to diff reviews.
+For explicitly requested whole-repository discovery, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The JSON shape below applies only to diff reviews.
 
 Lead with a short human summary, then findings ordered by impact. For each finding provide the smallest useful location, the concrete cost, the simpler fix, and whether it is a blocker, major concern, or follow-up.
 
-Prefer a few high-conviction findings over a cleanup list. Group symptoms that share one cause. If no serious issue survives the evidence bar, say so directly.
+Group symptoms that share one cause. If no serious issue survives the evidence bar, say so directly.
 
 After the findings, add a brief inspection note: the resolved comparison method and range, what was inspected, and any verification limits.
 
-After the prose, emit a fenced `json` block with exactly this shape. The block is for tooling and graders; the prose is for the reader.
+After the prose, emit a fenced `json` block with exactly this shape, for tooling and graders.
 
 ```json
 {"review": "research-code-review",

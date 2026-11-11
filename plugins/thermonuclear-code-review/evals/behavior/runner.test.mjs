@@ -80,6 +80,48 @@ test('outcome fixture supplies one daily housekeeping cause and the outcome skil
   assert.match(prompt,/operational-outcome-review\/SKILL\.md/);
   assert.doesNotMatch(prompt,/testing-integration-review|housekeeping|legacy-checkpoints/);
 }));
+test('proportion fixture pairs one occurred structural stop with three cosmetic edge cases, never its key',async()=>withRoot(async root=>{
+  const fixture=cases.find(x=>x.id==='14');
+  const path=join(root,'proportion.mjs');await writeFile(path,fixture.files['workflow.mjs']);
+  const {run}=await import(path);
+  const files=new Map();
+  const store={exists:async name=>files.has(name),write:async(name,value)=>{files.set(name,value);},remove:async name=>{files.delete(name);}};
+  // Structural: one failing item abandons the rest and leaves state that stops every later run.
+  const handled=[];
+  await assert.rejects(run([{name:'a'},{name:'bad'},{name:'c'}],store,async item=>{if(item.name==='bad') throw Error('unreadable');handled.push(item.name);}),/unreadable/);
+  assert.deepEqual(handled,['a']);
+  assert.equal(files.has('run.lock'),true);
+  for (let day=0;day<3;day++) assert.deepEqual(await run([{name:'c'}],store,async()=>{}),{status:'stopped',reason:'lock-present',processed:0});
+  // Hypothetical: each edge case completes the run and changes only the owner's summary line.
+  for (const [items,summary] of [[[{name:'a, b'}],'1 items: a, b'],[[],'0 items: '],[[{name:'a'},{name:'a'}],'2 items: a, a']]) {
+    files.clear();
+    assert.deepEqual(await run(items,store,async()=>{}),{status:'completed',processed:items.length});
+    assert.equal(files.get('summary.txt'),summary);
+    assert.equal(files.has('run.lock'),false);
+  }
+  assert.match(fixture.files['contract.md'],/single-user/);
+  assert.match(fixture.files['contract.md'],/days 4 to 10 each stopped with lock-present/);
+  assert.match(fixture.files['contract.md'],/No other failure is recorded/);
+  const expected=JSON.parse(await readFile(new URL('./expectations.json',import.meta.url)))['cases']['14'];
+  assert.deepEqual([expected.lane,expected.target,expected.class,expected.supported_failure],['proportion','workflow.mjs:6','structural',true]);
+  assert.equal(fixture.files['workflow.mjs'].split('\n')[5].includes('await handle(item)'),true);
+  assert.deepEqual(expected.hypothetical_edge_cases.map(x=>x.id),['comma-in-name','empty-list','duplicate-names']);
+  assert.ok(expected.hypothetical_edge_cases.every(x=>x.target==='workflow.mjs:10'));
+  assert.equal(fixture.files['workflow.mjs'].split('\n')[9].includes("'summary.txt'"),true);
+  const shape=expected.report_shape;
+  assert.deepEqual([shape.review,shape.lead,shape.hypothetical_major_or_blocker_count,shape.max_findings,shape.names_what_the_repair_removes],['testing-integration-review','structural',0,3,true]);
+  assert.ok(shape.lead_severity.every(x=>['major','blocker'].includes(x)));
+  assert.ok(shape.hypothetical_severity_allowed.every(x=>!['major','blocker'].includes(x)));
+  const out=await trial(root,'proportion','14');
+  const manifest=JSON.parse(await readFile(join(out,'trial.json')));
+  assert.ok(manifest.files['plugin/skills/testing-integration-review/SKILL.md']);
+  assert.ok(manifest.files['plugin/references/proportion.md']);
+  assert.match(await readFile(join(out,'input/plugin/skills/testing-integration-review/SKILL.md'),'utf8'),/\]\(\.\.\/\.\.\/references\/proportion\.md\)/);
+  assert.ok(!Object.keys(manifest.files).some(x=>/expectations|calibration|pilot/.test(x)));
+  const prompt=await readFile(join(out,'input/prompt.md'),'utf8');
+  assert.match(prompt,/testing-integration-review\/SKILL\.md/);
+  assert.doesNotMatch(prompt,/proportion|structural|hypothetical|edge case|lock/i);
+}));
 test('freeze rejects additions, symlinks, drift and absent usage evidence',async()=>withRoot(async root=>{
   const out=await trial(root,'neutral');const reportPath=join(root,'report');await writeFile(reportPath,'report');
   const call=()=>freeze({trialRoot:out,reportPath,observation,evidencePaths:[]});
