@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Whole-issue acceptance through the resident, real Git and local providers."""
+"""Whole-issue acceptance through the launcher, real Git and local providers."""
 import copy
 import json
 from pathlib import Path

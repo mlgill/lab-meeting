@@ -93,11 +93,9 @@ class SourcePackageTests(unittest.TestCase):
                           "review-configuration.md"):
             with self.subTest(reference=reference):
                 self.assertIn("](proportion.md)", (PLUGIN / "references" / reference).read_text())
-        cycle = (PLUGIN / "references/review-cycle.md").read_text()
         improvement = (PLUGIN / "skills/repository-improvement/SKILL.md").read_text()
-        for text in (cycle, improvement):
-            self.assertIn("`## What this removes`", text)
-            self.assertIn("adds a new stop, check or record for a cause below the highest", " ".join(text.split()))
+        self.assertIn("`## What this removes`", improvement)
+        self.assertIn("adds a new stop, check or record for a cause below the highest", " ".join(improvement.split()))
 
     def test_outcome_review_instructions_name_capabilities_and_keep_their_limits(self):
         skill = (PLUGIN / "skills/operational-outcome-review/SKILL.md").read_text()

@@ -14,9 +14,9 @@ Use `scheduled` only on a scheduler-fired turn with that job explicitly enabled.
 
 Every later step is one `op` command with that `run_id`. It loads the run from its receipt, performs the one request, saves, prints one JSON reply and exits; no process stays open between steps. Give the request inline, or in a file with `--request-file` for a long one such as `record`. Exit status 0 means the request was accepted, 2 that the reply is `{"status":"error"}`, and 75 that it is `{"status":"busy"}` because another command is working on that run. Direct reviewer skills remain usable independently.
 
-The launcher verifies all local machine, checkout and fetch/push identities before any network access. It resolves each remote's advertised default branch and exact commit, fetches into a unique run ref, obtains open PRs and open issue descriptions/comments, and prepares a detached worktree only when review is needed. It preserves the source branch, index, tracked edits and untracked files. Checkout hooks and recursive submodule setup are disabled for preparation. Repository installation and tests remain deliberate agent actions under that repository's instructions.
+Checkout hooks and submodule setup do not run in prepared worktrees; repository installation and tests remain deliberate agent actions under that repository's instructions.
 
-The private state directory cannot overlap a configured source checkout. Each run uses unique run files, fetch refs and worktrees. Reviews and filing proceed concurrently, including same-job runs. [Repair ownership](#repair-ownership) excludes only repairs; a busy request makes that run issue-only. A short bookkeeping lock merges fresh ledger deltas without provider or git calls under it. Instruction/configuration snapshots and hashes make the receipt reproducible. Completed baselines compare source, configured review policy, PR identities and issue content. The plugin revision is recorded in the receipt (`pin.plugin_sha256`, `pin.plugin_version`) but is not part of the comparison, so a plugin release alone does not reselect an unchanged repository. A baseline written by a release that still included the revision matches when everything else is unchanged, using the revision its own run pinned; failed or interrupted runs cannot establish a clean baseline. Deferred work remains eligible. PRs awaiting human review do not force repeated review while unchanged.
+Reviews and filing proceed concurrently, including same-job runs. [Repair ownership](#repair-ownership) excludes only repairs; a busy request makes that run issue-only.
 
 ### Outcome-only selection
 
@@ -46,17 +46,10 @@ every persona.
 ### Host application
 
 Start the launcher with `--host-application codex` or `--host-application claude`,
-or set `REVIEW_CYCLE_HOST_APPLICATION`; the argument wins. The receipt, `summary`
-and `status` record `host_application` as `{"value", "source"}` with source
-`argument`, `environment` or `absent`. Nothing is guessed: an absent statement is
-recorded as `unknown`, and such a run resolves model assignments without any
-host override. A stated value selects the matching
+or set `REVIEW_CYCLE_HOST_APPLICATION`; the argument wins. A stated value selects
+the matching
 [`model_policy` host overrides](review-configuration.md#per-host-application-overrides).
-Later `op` commands keep the settings the start resolved and take no host
-application. Receipts, the ledger and provider snapshots do not depend on which
-host application wrote them, so two host applications may run the same job
-against one state directory on different days, or concurrently under the
-existing concurrency rules.
+Later `op` commands take no host application.
 
 ## Operations
 
@@ -77,11 +70,11 @@ Send each request as one `op` command and inspect its reply. Preserve full repor
 
 The `repositories` list is required and must name the prepared, selected repositories that this run intends to repair, including companion destinations. Do not claim every reviewed repository merely because it appears in the job. Acquisition is all-or-nothing for that explicit set. Ownership is keyed by provider host and numeric repository ID, so aliases and remote spellings share it. Disjoint sets can proceed concurrently. Selection, delivery declarations and PR outcomes cannot expand the owned set. If a necessary destination was omitted, record the remaining companion work for a subsequent bounded run rather than editing it without ownership.
 
-Winning `acquire-repair` refreshes the owned repositories' current default source and open PR/issue context before selection. A changed default head gets a new isolated repair worktree; inspect `summary` and revalidate findings against the new head and competing PRs. Earlier duplicate checks are insufficient after another repair completes. The compact packet exposes explicit repair permission and ownership, never infers authorization from configured PR delivery alone. A nonempty implementation selection and PR outcomes require granted ownership. Use an explicit empty selection when no implementation is warranted. Review-only delivery allows no implementation selection and needs no fix allowance. A rejected operation returns an error and leaves the run available for a corrected request; it does not silently accept a partial result.
+Winning `acquire-repair` refreshes the owned repositories' current default source and open PR/issue context before selection. A changed default head gets a new isolated repair worktree. The compact packet exposes explicit repair permission and ownership, never infers authorization from configured PR delivery alone. A nonempty implementation selection and PR outcomes require granted ownership. Use an explicit empty selection when no implementation is warranted. Review-only delivery allows no implementation selection and needs no fix allowance. A rejected operation returns an error and leaves the run available for a corrected request; it does not silently accept a partial result.
 
 ### Repair ownership
 
-Repair ownership is an entry in the owning run's receipt: `repair.owner`, `repair.owner_run`, the acquisition time `repair.started_at` and the owned `repositories`. No process holds it. It lasts across commands and ends when that run sends `reconciliation-snapshot`, `finish` or `abort`. `acquire-repair` reads the receipts of the other runs in the state directory, across jobs: a run that has not finished or been aborted and owns one of the requested repositories makes the reply `busy`, with those run ids in `held_by`.
+Repair ownership lasts across commands and ends when the owning run sends `reconciliation-snapshot`, `finish` or `abort`. While another unfinished run, of any job, owns one of the requested repositories, `acquire-repair` replies `busy` with those run ids in `held_by`.
 
 An owner that never returns keeps its repositories until someone ends it; no deadline does. Abort an abandoned owner with `op --run-id OWNER_RUN_ID '{"op":"abort"}'`, or add `--take-over` to this run's `acquire-repair` command, also after a `busy` reply. Take-over writes `permission: "taken-over"` and `taken_over_by` into each owning run's receipt and makes this run the owner. It reports `busy` (exit 75) and changes nothing while an owning run has a command in progress. A run whose ownership was taken can no longer select, declare or record PR deliveries; it records its remaining work as deferred and finishes without a reconciliation pass. Use `--take-over` only when the user asked for it or this session started the owning run. Never edit another run's receipt by hand.
 
@@ -93,19 +86,13 @@ startup issue snapshot. The launcher validates every reference against that
 snapshot, even after repair acquisition or `refresh-prs` sees newer issues.
 References must be unique within an entry and across entries in the same
 repository. The same number in another repository has a separate identity.
-Missing references use the legacy format and count conservatively as new; empty,
-forged or wrong-repository references are rejected. IDs and titles grant no
-exemption. Post-start issues are not exempt until the next run.
+Missing references count as new; empty, forged or wrong-repository references
+are rejected. IDs and titles grant no exemption.
 
 The agent must verify that referenced reports describe the same underlying cause
 and retain all origin/contribution evidence in its report and candidate summary.
-A mixed-origin duplicate is one existing-backlog repair; an unrelated new cause
-must remain a separate new candidate. Runtime identity validation cannot prove
-semantic equivalence. Existing backlog repairs do not consume `max_issues`;
-newly discovered underlying repairs do, globally. There is no separate total-issue
-work cap. All PR work still consumes any explicit `max_prs` allowance, and an
-explicit zero `max_issues` forbids all implementation. Ownership and review-only
-gates apply to both origins.
+Runtime identity validation cannot prove semantic equivalence. Ownership and
+review-only gates apply to both origins.
 
 `select` replies and `summary` expose `selection_counts` with `total`,
 `existing_backlog` and `new_findings`. Repository records store the same counts
@@ -116,16 +103,8 @@ issues. Counts describe selected work; issue outcomes separately show delivery
 or deferral, so selection is never proof of a completed repair.
 
 Choosing what to file under `max_filed_issues` and what to repair under
-`max_issues` follows [proportion](proportion.md): structural findings and defects
-that have occurred come before hypothetical ones, and a hypothetical edge case
-that fails its serious-and-irreversible test is neither filed nor selected, even
-with allowance left. A repair PR body has a `## What this removes` heading that
-states what the repair deletes, or one sentence on why nothing can be removed.
-Where independent review of a repair is required, the reviewer may reject a
-repair that adds a new stop, check or record for a cause below the highest
-priority level, and that rejection is handled like any other unresolved review
-finding. This is judgment for the agent and reviewer. The runtime does not read
-PR bodies or rank findings, and no request, field or receipt changes.
+`max_issues` follows [proportion](proportion.md), as
+[Repository Improvement](../skills/repository-improvement/SKILL.md) applies it.
 
 A repository record identifies:
 
@@ -220,27 +199,23 @@ Every selected repository requires an outcome before `finish`. Missing reports, 
 
 ### Graph state
 
-The start command starts `scripts/code-graph.py launcher-preflight` from the pinned plugin copy, once per run: one real `cli list_projects` request through the same package pin and runtime as the MCP frontends. The start command does not wait for it; later commands read its report from the run directory. `summary` and the receipt carry `graph`:
+`summary` carries `graph`, the launcher's own check of the code graph client:
 
 - `{"state": "available"}`: the client answered.
 - `{"state": "unavailable", "error": "..."}`: the launcher's or client's own error text, with `condition` when the launcher identified a specific cause.
 - `{"state": "checking"}`: the probe process has not exited yet. This value never reaches a finished receipt.
 
-`record` stores the state on that repository's record; a probe still running then is recorded as `unavailable` for that repository, and one still running when the run ends is stopped and recorded as `unavailable` for the run. No deadline is applied in between, so a client that neither answers nor fails cannot block a review. `summary` reports `graph` per repository, `degraded` and `degraded_reasons`; the receipt keeps `degraded_reasons`. A degraded run keeps its `completed` or `completed-with-deferrals` status: the mark states that graph-backed evidence was not available, and the final report must say so for each affected repository. This launcher fact is separate from the reviewer's own `current`/`not-used`/`stale`/`unavailable` judgment in [graph-assisted review](codebase-memory-review.md).
+A check still running when a repository is recorded counts as `unavailable` for that repository. `summary` reports `graph` per repository, `degraded` and `degraded_reasons`. A degraded run keeps its `completed` or `completed-with-deferrals` status: the mark states that graph-backed evidence was not available. This launcher fact is separate from the reviewer's own `current`/`not-used`/`stale`/`unavailable` judgment in [graph-assisted review](codebase-memory-review.md).
 
 ### Unfinished runs: status
 
-The receipt is rewritten after every accepted operation and carries `progress`: the run's `phase` (`review`, `delivery`, `reconciliation` or `finish`) and the one `next` operation it requires, computed only from recorded state. `summary` returns the same two fields. `record` also writes that repository's verified unmerged PRs to the ledger's `awaiting_prs` immediately, marks the repository retry-eligible and leaves its reviewed fingerprint unchanged; only `finish` establishes a baseline. The receipt names that ledger write in `ledger_intent` before making it, and the next command completes a write that an interruption cut short, so the run finishes with the same ledger. Declared deliveries are in the receipt from `declare-deliveries` onward.
+The receipt is rewritten after every accepted operation and carries `progress`: the run's `phase` (`review`, `delivery`, `reconciliation` or `finish`) and the one `next` operation it requires, computed only from recorded state. `summary` returns the same two fields.
 
 ```sh
 uv run --no-project /absolute/plugin/root/scripts/review-cycle.py status --config CONFIG --job JOB [--run-id RUN_ID]
 ```
 
 `status` reads only. It prints one JSON object and exits: the named run, or every unfinished run of the job, each with `phase`, `next`, `resumable`, `updated_at` (when its receipt was last written), `state_format`, the `plugin_version` that started the run, repair permission and ownership, declared `deliveries` and recorded `prs`. Any session continues a `resumable` run by sending its `next` operation with `op --run-id`; the run keeps its original selection, records, pinned instructions and observed ledger baseline. A finished run, an explicitly aborted run and a run that never completed startup are not resumable. Nothing records whether another session is still working on an unfinished run: commands from two sessions to one run are serialized, not coordinated.
-
-Each receipt records the `state_format` it was written with. `op` and `status --run-id` reject any other format, including receipts written before this field existed, with an error naming the receipt's format and the launcher's; the job listing reports such a run as not resumable with the same text. A format is never converted.
-
-A receipt that an earlier release ended when its process exited (an `end_reason` such as `stdin EOF before finish`) is continued the same way. If that run owned repair and had not reached `reconciliation-snapshot`, its first `op` takes that ownership again, or reports `busy` (exit 75) and changes nothing while another run owns one of its repositories.
 
 A later command does not refresh provider state. Use `refresh-prs` and re-verify recorded PR heads before acting on them; `record` and `finish` repeat provider readback as usual. A `reconciliation-snapshot` interrupted before writing its context is the reported `next` operation and completes the same freeze without reacquiring repair ownership.
 
@@ -269,12 +244,9 @@ The packet's `required_reports` is `["investigator"]` in intake mode and the
 configured personas in manual/scheduled review mode, or the outcome persona alone
 for an [outcome-only selection](#outcome-only-selection). The report uses the resolved
 investigator role and targets the observed defect; configured personas do not
-force a whole-repository audit. Intake is always report-only. The runtime rejects
-`acquire-repair`, nonempty implementation selection and repair/PR outcome records,
-even with stale `delivery = "pr"`, positive `max_issues`, or repair role assignments.
-Its packet reports `repair_allowed: false` and repair permission `report-only`;
-resolved settings remain visible as configuration provenance. No repair worktree
-is created. Manual/scheduled review retains its configured repair permissions.
+force a whole-repository audit. The intake packet reports `repair_allowed: false`
+and repair permission `report-only`; resolved settings remain visible as
+configuration provenance.
 
 Start the run before final investigation or filing; neither waits for repair ownership. Refresh provider
 context immediately before a write and again afterward. `issue_backlog` accounts
@@ -287,10 +259,7 @@ ambiguous-create recovery from [shared issue preparation](issue-preparation.md).
 
 Pending unrelated provider issues can be deferred without investigation. Freeze
 an empty implementation selection, retain repair plans as pending/deferred, and
-record issue readback plus the investigator report before finishing. Intake does
-not modify repair source, commit fixes, deliver PRs, close provider issues, change
-its source runtime, replay operations, merge or deploy. Separately authorized
-repair cycles use the post-repair reconciliation contract below.
+record issue readback plus the investigator report before finishing.
 
 
 ## One post-repair pass
@@ -365,23 +334,9 @@ Reports and frozen context are rehashed at finish. The successful readback recor
 capture publication evidence at the inspected context; later issues do not enlarge
 this pass. No second repair selection is allowed.
 
-## Concurrent recovery and migration
-
-`ledger-v2-JOBHASH.json` is separate from the old `ledger-JOBHASH.json`. New runners
-merge current pending/awaiting changes under `bookkeeping.lock`, removing only work
-in their observed baseline. Concurrent divergence forces retry. Unique temporary
-files avoid colliding atomic replacements. The legacy ledger is imported on change:
-pending/awaiting work is conservatively unioned and later source review resolves it.
-Old runners cannot overwrite v2 state. Legacy receipt schemas remain readable.
-An unfinished receipt with no recorded end may still be in progress and is never
-labeled crashed. All ended incomplete runs are examined so a newer last-cycle
-pointer cannot hide an interrupted overlapping run. Existing source-job
-operational leases/no-replay rules remain separate.
-
 ## Issue acceptance contract v1
 
-New receipts retain `schema_version: 1` with additive
-`completion_contract_version: 1`. A selected issue may include
+A selected issue may include
 `acceptance_criteria`: objects with `description` and `scope` (`source` or
 `outside-authority`), at least one of them `source`. When omitted, the launcher
 records the issue `summary` as the single source criterion. A criterion without
@@ -435,6 +390,3 @@ as a separate deferral; it alone does not retry source repair. Document withdraw
 or forbidden operations as unresolved, never passed, and require fresh authority
 before considering them again. Abort and
 interruption stay incomplete; busy/empty-selection paths require no assessments.
-Legacy receipts remain readable with unknown/unverified completion; never invent
-criteria, reviewer approval or historical provenance for them. Unsupported contract
-versions reject.

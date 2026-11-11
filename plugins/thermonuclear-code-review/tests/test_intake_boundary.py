@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Reject invalid consumer fixture contracts before creating resident state."""
+"""Reject invalid consumer fixture contracts before creating run state."""
 import importlib.util
 from pathlib import Path
 import unittest

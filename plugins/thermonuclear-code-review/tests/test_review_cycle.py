@@ -646,37 +646,6 @@ class CycleTests(unittest.TestCase):
         fifth = self.start()
         self.assertTrue(all(repo['selected'] for repo in fifth.receipt['repositories'].values()))
 
-    def test_ledger_fingerprint_from_before_plugin_exclusion_does_not_reselect_on_upgrade(self):
-        first = self.start()
-        self.complete_clean(first)
-        # Rewrite the baseline as the previous release computed it: with its own pinned plugin revision.
-        ledger = json.loads(first.ledger_path.read_text())
-        for rid, repo in first.receipt['repositories'].items():
-            legacy = first.fingerprint(repo['configuration'], repo, legacy_plugin=first.receipt['pin']['plugin_sha256'])
-            self.assertNotEqual(legacy, ledger['repositories'][rid]['fingerprint'])
-            ledger['repositories'][rid]['fingerprint'] = legacy
-        CYCLE.write_json(first.ledger_path, ledger)
-        (self.plugin / 'skills' / PERSONA / 'SKILL.md').write_text('Upgraded instructions')
-        upgraded = self.start()
-        self.assertFalse(any(repo['selected'] for repo in upgraded.receipt['repositories'].values()))
-        self.complete_clean(upgraded)
-        # Untouched entries keep matching on later runs; a real change still selects.
-        self.assertFalse(any(repo['selected'] for repo in self.start().receipt['repositories'].values()))
-        self.provider.add_issue()
-        self.assertTrue(all(repo['selected'] for repo in self.start().receipt['repositories'].values()))
-
-    def test_old_fingerprint_bound_to_another_plugin_revision_or_changed_source_reselects(self):
-        first = self.start()
-        self.complete_clean(first)
-        ledger = json.loads(first.ledger_path.read_text())
-        repo = first.receipt['repositories']['a']
-        ledger['repositories']['a']['fingerprint'] = first.fingerprint(repo['configuration'], repo, legacy_plugin='0' * 64)
-        changed = {**repo, 'head': 'c' * 40}
-        ledger['repositories']['b']['fingerprint'] = first.fingerprint(first.receipt['repositories']['b']['configuration'], changed,
-                                                                      legacy_plugin=first.receipt['pin']['plugin_sha256'])
-        CYCLE.write_json(first.ledger_path, ledger)
-        self.assertTrue(all(repo['selected'] for repo in self.start().receipt['repositories'].values()))
-
     def probe(self, body):
         script = self.root / f'probe-{len(list(self.root.glob("probe-*")))}.py'
         script.write_text(body)

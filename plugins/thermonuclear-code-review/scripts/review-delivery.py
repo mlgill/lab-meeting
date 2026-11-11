@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Export/validate delivery evidence from resident receipts. No provider writes."""
+"""Export/validate delivery evidence from review-cycle receipts. No provider writes."""
 
 import argparse
 import hashlib

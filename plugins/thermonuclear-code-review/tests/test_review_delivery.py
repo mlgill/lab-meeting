@@ -119,7 +119,7 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'same-repository delivery label collision'):
             DELIVERY.export([first, second], [path])
 
-    def test_resident_rejects_recurrent_label_before_save_and_finish(self):
+    def test_launcher_rejects_recurrent_label_before_save_and_finish(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
         case.provider.identities = {'a': ORIGIN, 'b': TARGET}
@@ -225,7 +225,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertFalse(result['deliveries'])
         self.assertEqual(json.loads(path.read_text()), raw)
 
-    def test_resident_declaration_persists_missing_companion_and_forbids_rebind(self):
+    def test_declaration_persists_missing_companion_and_forbids_rebind(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
         case.provider.identities = {'a': ORIGIN, 'b': TARGET}
@@ -259,7 +259,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(provider.repository_identity('https://github.com/example/source.git'), ORIGIN)
             self.assertEqual(command.call_args.args[0], ['gh', 'api', '--hostname', 'github.com', 'repos/example/source'])
 
-    def test_real_resident_missing_companion_then_continuation_then_settled_noop(self):
+    def test_real_launcher_missing_companion_then_continuation_then_settled_noop(self):
         case = CYCLE_TESTS.CycleTests('runTest')
         case.setUp()
         case.provider.identities = {'a': ORIGIN, 'b': TARGET}

@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Actual local dependency preparation/import through runner and resident boundaries."""
+"""Actual local dependency preparation/import through runner and launcher boundaries."""
 
 import copy
 import importlib.util
@@ -131,7 +131,7 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
         with self.assertRaisesRegex(ValueError, 'stale'):
             CHECK.validate(path, self.repo, check)
 
-    def test_real_runner_result_is_required_consumed_and_revalidated_by_resident(self):
+    def test_real_runner_result_is_required_consumed_and_revalidated_by_launcher(self):
         case = CYCLES.CycleTests('runTest')
         case.setUp()
         self.addCleanup(case.doCleanups)
@@ -147,7 +147,7 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
         record = cycle.receipt['records']['a']
         self.assertEqual(record['check_results']['import'], result['evidence'])
         self.assertEqual(cycle.summary()['repositories'][0]['checks'][0]['test'], 'passed')
-        other = self.root / 'resident-other'
+        other = self.root / 'cycle-other'
         subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '--detach', str(other)], check=True, capture_output=True)
         cycle.receipt['repositories']['a']['worktree'] = str(other)
         with self.assertRaisesRegex(ValueError, 'stale'):
@@ -166,7 +166,7 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
         self.assertTrue(cycle.finish()['status'].startswith('completed'))
         self.assertFalse(json.loads(cycle.ledger_path.read_text())['repositories']['a']['retry_required'])
 
-    def test_resident_stores_setup_failure_and_forbidden_coverage_without_running_test(self):
+    def test_launcher_stores_setup_failure_and_forbidden_coverage_without_running_test(self):
         for expected in ('setup-failed', 'test-failed', 'forbidden'):
             with self.subTest(expected=expected):
                 case = CYCLES.CycleTests('runTest')

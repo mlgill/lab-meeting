@@ -77,17 +77,10 @@ or overrides the new-finding issue ceiling. The helper previews these limits; th
 agent enforces them when selecting work. For a job selecting several repositories,
 `scope`, `delivery`, `max_issues`, `max_prs`, and `final_review` apply once to the
 whole run. A five-issue allowance permits at most five newly discovered underlying fixes
-across all selected repositories, not five in each. Verified external backlog
-issues present in each repository's startup snapshot are tracked separately and
-excluded from `max_issues`. Retain provider issue numbers and origin evidence
-through semantic deduplication; do not infer provenance from IDs, titles or
-authorship. A mixed-origin duplicate of the same startup issue is one existing
-repair; unrelated new causes remain separate and count against the ceiling.
-Post-start arrivals, including this run's filings, are new until a later run
-starts. Legacy candidates without explicit verified references count as new.
-There is no separate total-issue work bound; state this explicitly when reporting
-existing and new repair counts. `max_prs`, when supplied, still limits all PRs
-worked on. `max_issues = 0` disables all implementation, including backlog repairs. There is no quota to fill. Repository entries
+across all selected repositories, not five in each. Verified startup backlog
+repairs are excluded from `max_issues`, as
+[Repository Improvement](../skills/repository-improvement/SKILL.md) describes.
+`max_issues = 0` disables all implementation, including backlog repairs. There is no quota to fill. Repository entries
 cannot define separate budgets or stopping points.
 
 `final_review` is an optional boolean for an independent review of the resulting
@@ -130,7 +123,7 @@ downloads and task-local destinations while preserving exclusions and user-only
 gates. No global installs, upgrades, live service operations or new timeouts are
 authorized by opting in.
 
-Use the resident's `run-check` operation for these declarations; see
+Use the cycle's `run-check` operation for these declarations; see
 [test preparation](test-preparation.md#execute-and-retain-declared-checks).
 Repositories without `checks` retain their existing behavior. An older package
 rejects the new key, so release the reviewed producer and its private configuration
@@ -413,7 +406,7 @@ that alternating host applications do not reselect unchanged repositories.
 
 Resolved single-repository output and each lifecycle repository contain
 `model_assignments.roles` and `.personas`; each assignment has `values` and
-per-field `sources`. Resident compact packets preserve these assignments and
+per-field `sources`. Cycle packets preserve these assignments and
 provenance. The launcher does not dispatch agents or enforce model choices.
 Before dispatch, the executing agent must verify host support for the resolved
 pair, use that pair, and record the actual dispatched model and effort in each
@@ -425,7 +418,7 @@ An optional job/run `max_filed_issues` is a nonnegative integer filing ceiling,
 separate from the `max_issues` implementation allowance. `--max-filed-issues`
 overrides it for a preview. It has no default. The executing agent enforces the
 filing ceiling before publication and verifies authored issue content and exact
-provider readback. The resident launcher reads issue snapshots and verifies
+provider readback. The launcher reads issue snapshots and verifies
 reported new issue numbers against refreshed provider state and the shared filing
 ceiling; it does not write issues or judge semantic duplicates or content safety. For an
 issue-first review, explicitly select `delivery = "review"`, `max_issues = 0`
@@ -458,26 +451,15 @@ refresh = "remote-default"
 enabled = false
 ```
 
-Intake is report-only regardless of stale repair-enabled configuration. It rejects
-repair ownership, implementation selection and repair/PR outcome recording even
-with `delivery = "pr"` and positive `max_issues`. The summary explicitly reports
-`repair_allowed: false`; resolved settings retain their original provenance.
-Investigation, deduplication, issue filing/readback and completion remain available
-within the explicit filing ceiling. Missing `max_filed_issues` or investigator
-assignment remains a configuration gap. Leave repair plans for the dedicated
-repository review/repair workflow or explicitly requested manual repairs, whose
-configured repair permissions remain available outside intake mode.
+Intake is report-only regardless of stale repair-enabled configuration; see the
+[intake skill](../skills/operational-issue-intake/SKILL.md). Missing
+`max_filed_issues` or investigator assignment is a configuration gap.
 
 An embedded intake job keeps `schedule.enabled = false` because the existing
 source scheduler invokes it within an authorized turn; this activates no second
-schedule. Preliminary routing uses `review-run.py resolve`, followed by
-`review-cycle.py intake --repository OWNER_ID`. The chosen repository must belong
-to the job. Start at most one intake cycle per source invocation and preserve the
-source operation's leases and outcome. Intake never authorizes source repairs,
-commits, repair PRs, provider issue closure, merges, deployments, live replay or
-releases.
+schedule.
 
-Resident cycles support explicit `delivery = "merge"` with `final_review = true`;
+Review cycles support explicit `delivery = "merge"` with `final_review = true`;
 see the [merge delivery protocol](review-cycle.md#explicit-merge-delivery) for
 agent-owned guarded merging and read-only runtime verification. This setting
 authorizes no deployment or live configuration change.

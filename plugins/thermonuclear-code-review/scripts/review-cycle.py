@@ -213,31 +213,10 @@ def bookkeeping(state):
         yield
 
 
-def import_legacy(path, legacy_path):
-    """Read only under bookkeeping lock; old writers never touch v2 files.
-
-    Reimport changed legacy work conservatively. Legacy resolutions cannot erase
-    new pending evidence; a subsequent fresh review owns semantic resolution.
-    """
+def read_ledger(path):
+    """Read only under the bookkeeping lock."""
     current = json.loads(path.read_text()) if path.exists() else {'schema_version': 1, 'repositories': {}}
     require(current['schema_version'] == 1, 'unsupported ledger schema')
-    if legacy_path.exists():
-        raw = legacy_path.read_bytes()
-        legacy_hash = hashlib.sha256(raw).hexdigest()
-        if 'legacy_sha256' not in current or current['legacy_sha256'] != legacy_hash:
-            legacy = json.loads(raw)
-            require(legacy['schema_version'] == 1, 'unsupported legacy ledger schema')
-            for rid, baseline in legacy['repositories'].items():
-                if rid not in current['repositories']:
-                    current['repositories'][rid] = baseline
-                else:
-                    target = current['repositories'][rid]
-                    for field, identity in (('pending', 'id'), ('awaiting_prs', 'number')):
-                        merged = {item[identity]: item for item in baseline[field]}
-                        merged.update({item[identity]: item for item in target[field]})
-                        target[field] = list(merged.values())
-                    target['retry_required'] = True
-            current['legacy_sha256'] = legacy_hash
     return current
 
 
@@ -448,15 +427,12 @@ class Cycle:
                     previous_cycle = {'receipt_path': str(previous_path) if previous_path is not None else None, 'status': 'unreadable', 'run_id': previous_id}
                     interrupted_repositories = {repo['id'] for repo in self.resolved['repositories']}
             with bookkeeping(self.state):
-                self.ledger = import_legacy(self.ledger_path, self.legacy_ledger_path)
-            require(self.ledger['schema_version'] == 1, 'unsupported ledger schema')
-            baseline_plugins = {}
+                self.ledger = read_ledger(self.ledger_path)
             for rid, baseline in self.ledger['repositories'].items():
                 previous_receipt = self.state / 'runs' / baseline['last_run'] / 'receipt.json'
                 try:
                     completed = json.loads(previous_receipt.read_text())
                     valid = completed['status'] in {'completed', 'completed-with-deferrals'}
-                    baseline_plugins[rid] = completed['pin']['plugin_sha256']
                 except (OSError, ValueError, KeyError):
                     valid = False
                 if not valid:
@@ -521,12 +497,7 @@ class Cycle:
                     state['fingerprint'] = self.fingerprint(repo, prepared)
                     state['preparation'] = 'ready'
                     if mode != 'intake' and self.values['selection'] == 'changed-or-pending' and previous is not None:
-                        # Baselines written before fingerprints excluded the plugin revision still match
-                        # when everything else is unchanged; the revision is the one their own run pinned.
-                        known = {state['fingerprint']}
-                        if rid in baseline_plugins:
-                            known.add(self.fingerprint(repo, prepared, legacy_plugin=baseline_plugins[rid]))
-                        state['selected'] = (previous['fingerprint'] not in known or bool(previous['pending']) or previous['retry_required'] or rid in interrupted_repositories)
+                        state['selected'] = (previous['fingerprint'] != state['fingerprint'] or bool(previous['pending']) or previous['retry_required'] or rid in interrupted_repositories)
                     state['selection_reason'] = 'review-required' if state['selected'] else 'unchanged-without-pending-work'
                     if not state['selected'] and OUTCOME_PERSONA in repo['values']['personas']:
                         # Outcomes accrue without a commit: this persona alone reviews an otherwise current repository.
@@ -548,7 +519,6 @@ class Cycle:
     def locate(self, job):
         self.last_cycle_path = self.state / f'last-cycle-{digest(job)[:20]}.json'
         self.ledger_path = self.state / f'ledger-v2-{digest(job)[:20]}.json'
-        self.legacy_ledger_path = self.state / f'ledger-{digest(job)[:20]}.json'
 
     def settle_ledger_intent(self):
         """Finish or withdraw a record-time ledger write that an interruption split from its receipt."""
@@ -556,7 +526,7 @@ class Cycle:
         if not intents:
             return
         with bookkeeping(self.state):
-            current = import_legacy(self.ledger_path, self.legacy_ledger_path)
+            current = read_ledger(self.ledger_path)
             for rid, before in intents.items():
                 live = current['repositories'].get(rid)
                 if live == before:
@@ -630,7 +600,7 @@ class Cycle:
             self.lock.close()
             self.lock = None
 
-    def fingerprint(self, repo, prepared, legacy_plugin=None):
+    def fingerprint(self, repo, prepared):
         """What makes a repository worth reviewing again. The plugin revision is receipt metadata, not part of it."""
         identities = [{key: pr[key] for key in ('number', 'head', 'head_ref', 'head_repository', 'base', 'base_ref', 'base_repository', 'draft')}
                       for pr in prepared['open_prs']]
@@ -641,8 +611,6 @@ class Cycle:
         value = {'repository': repo['values'], 'model_assignments': assignments, 'policy': policy,
                  'review_mode': 'intake' if self.mode == 'intake' else 'review',
                  'head': prepared['head'], 'open_prs': identities, 'open_issues': prepared['open_issues']}
-        if legacy_plugin is not None:
-            value['plugin'] = legacy_plugin
         return digest(value)
 
     def start_graph_probe(self, argv):
@@ -1341,7 +1309,7 @@ class Cycle:
         if not prs:
             return
         with bookkeeping(self.state):
-            current = import_legacy(self.ledger_path, self.legacy_ledger_path)
+            current = read_ledger(self.ledger_path)
             live = current['repositories'].get(rid)
             entry = dict(live) if live is not None else {'fingerprint': None, 'pending': []}
             awaiting = {pr['number']: pr for pr in live['awaiting_prs']} if live is not None else {}
@@ -1479,7 +1447,7 @@ class Cycle:
                     ledger['repositories'][rid]['retry_required'] = True
         # Only explicit finish advances successfully reviewed baselines; incomplete runs never do.
         with bookkeeping(self.state):
-            current = import_legacy(self.ledger_path, self.legacy_ledger_path)
+            current = read_ledger(self.ledger_path)
             for rid in selected:
                 proposed = ledger['repositories'][rid]
                 observed = self.ledger['repositories'].get(rid)

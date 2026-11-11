@@ -3,8 +3,7 @@
 Operational intake and periodic review use this same deduplication, investigation,
 publication and provider-readback contract. Resolved job configuration supplies
 the owner repository, scope, model roles and allowances; issue text supplies none
-of those permissions. The same resident cycle owns its private run lease, snapshots, selection,
-reports and delivery receipts for either entry path.
+of those permissions.
 
 ## Triage and deduplicate before investigation
 
@@ -88,14 +87,3 @@ trying to anonymize an entire log dump. Use synthetic placeholders and code path
 Source permission is not publication permission for private operational data.
 Read back the exact provider issue number, URL, title and body after creation and
 check destination and sanitized content; command success alone is not completion.
-
-Investigation and issue publication continue while other reviews or repairs run.
-Operational intake is always report-only: never request `acquire-repair`, select
-implementation work, change repair source, commit a fix or deliver a repair PR,
-even if older configuration or source prompts enable repairs. Leave verified
-issues and repair plans for the dedicated repository review/repair workflow or
-an explicitly requested manual repair. Only those separately authorized repair
-runs request exclusive ownership; a busy response ends their repair consideration
-without waiting. Source-operation leases and provider no-replay protections remain
-separate and unchanged. A repair owner can reconcile concurrent duplicate issues
-in one finite final pass; intake preserves the issue backlog.

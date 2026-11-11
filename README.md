@@ -57,14 +57,14 @@ The graph supports caller, impact and near-duplicate investigation; indexing wri
 
 ## Development and verification
 
-The [versioned delivery contract](plugins/thermonuclear-code-review/references/delivery-contract.md) exports hash-bound resident evidence and required companion relationships for downstream release consumers. Source merge, installed verification and active-runtime verification remain separate.
+The [versioned delivery contract](plugins/thermonuclear-code-review/references/delivery-contract.md) exports hash-bound review-cycle evidence and required companion relationships for downstream release consumers. Source merge, installed verification and active-runtime verification remain separate.
 
 Version 0.11.3 rejects reuse of finalized delivery labels for a different PR before
 recording and finish. An explicit hash-bound label correction can recover an
 already finalized recurrence collision while preserving both original receipts,
 PR identities, approval evidence and separate downstream obligations.
 
-Version 0.11.4 adds opt-in declared setup/check execution. The resident runs the
+Version 0.11.4 adds opt-in declared setup/check execution. The launcher runs the
 authorized repository commands in its isolated checkout and retains structured,
 hash-bound outcomes. Recording and finish reject missing or stale check evidence;
 the summary distinguishes failed setup, failed tests and evidenced prohibitions.
@@ -110,7 +110,7 @@ is the generic version-1 consumer test interface. A packet explicitly supplies
 `interface_version: 1` and `handoffs`, each with `entrypoint`, `job`, `repository`,
 `remote` and actual instruction `policy`. Consumer tests own extraction and negative
 controls for their real instruction/configuration bindings. The fixture runs the
-selected package's real resolver, provider parser and resident report-only lifecycle
+selected package's real resolver, provider parser and report-only cycle lifecycle
 using temporary Git repositories. Only outbound Git transport and GitHub responses
 are substituted. It checks known-issue disposition, independent closeout and
 repair/schema/remote/route rejection; it does not establish agent adherence or

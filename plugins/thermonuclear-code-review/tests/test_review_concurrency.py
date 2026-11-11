@@ -250,39 +250,19 @@ class ConcurrencyTests(unittest.TestCase):
         with self.assertRaisesRegex(CYCLE.CycleError, 'positive'):
             zero.acquire_repair(['a', 'b'])
 
-    def test_changed_legacy_ledger_cannot_overwrite_new_pending(self):
-        current = self.f.start()
-        self.f.select(current)
-        self.f.record(current, 'a', status='deferred', reason='New evidence', deferred_findings=[{'id': 'new', 'summary': 'New pending work'}])
-        self.f.record(current, 'b')
-        current.finish()
-        baseline = copy.deepcopy(json.loads(current.ledger_path.read_text()))
-        legacy = copy.deepcopy(baseline)
-        legacy['repositories']['a']['pending'] = [{'id': 'old', 'summary': 'Late legacy finding'}]
-        CYCLE.write_json(current.legacy_ledger_path, legacy)
-        resumed = self.f.start()
-        self.assertEqual({item['id'] for item in resumed.receipt['repositories']['a']['prior_pending']}, {'new', 'old'})
-        self.assertTrue(resumed.receipt['repositories']['a']['selected'])
-        self.assertEqual(json.loads(current.ledger_path.read_text()), baseline)
-
-    def test_late_legacy_write_merged_at_finish_and_unended_receipt_not_crashed(self):
+    def test_unended_receipt_is_not_reported_as_an_incomplete_previous_cycle(self):
         current = self.f.start()
         self.f.select(current)
         for rid in ('a', 'b'):
             self.f.record(current, rid)
-        legacy_run = current.state / 'runs' / ('f' * 32)
-        legacy_run.mkdir()
+        unended_run = current.state / 'runs' / ('f' * 32)
+        unended_run.mkdir()
         receipt = copy.deepcopy(current.receipt)
         receipt['run_id'] = 'f' * 32
-        CYCLE.write_json(legacy_run / 'receipt.json', receipt)
+        CYCLE.write_json(unended_run / 'receipt.json', receipt)
         CYCLE.write_json(current.last_cycle_path, {'run_id': 'f' * 32})
         another = self.f.start()
         self.assertIsNone(another.summary()['previous_incomplete_cycle'])
-        legacy = {'schema_version': 1, 'repositories': {'a': {'fingerprint': None, 'pending': [{'id': 'legacy', 'summary': 'Late report'}],
-            'awaiting_prs': [], 'retry_required': True, 'last_run': 'f' * 32}}}
-        CYCLE.write_json(current.legacy_ledger_path, legacy)
-        current.finish()
-        self.assertEqual([item['id'] for item in json.loads(current.ledger_path.read_text())['repositories']['a']['pending']], ['legacy'])
 
     def test_repair_acquisition_refreshes_new_source_and_prs_before_selection(self):
         current = self.f.start()

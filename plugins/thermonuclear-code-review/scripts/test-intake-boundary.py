@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Consumer-owned handoffs into the real resolver, provider adapter and resident.
+"""Consumer-owned handoffs into the real resolver, provider adapter and review-cycle launcher.
 
 Only outbound Git transport and GitHub responses are replaced. Local Git,
 configuration resolution, provider parsing, pinning and durable closeout are real.
@@ -96,7 +96,7 @@ reasoning_effort = "medium"
                     ref = argv[-1].split(':', 1)[1]
                     return real_command(['git', '-C', str(repo), 'update-ref', ref, head])
                 return real_command(argv)
-            # The resident's graph probe would reach the real per-user graph runtime; substitute its report.
+            # The launcher's graph probe would reach the real per-user graph runtime; substitute its report.
             probe = [sys.executable, '-c', 'print(\'{"state": "available"}\')']
             with patch.object(cycle_module, 'command', side_effect=transport), \
                     patch.object(cycle_module, 'graph_probe_argv', create=True, side_effect=lambda root: probe):

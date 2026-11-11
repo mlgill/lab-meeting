@@ -49,13 +49,13 @@ repeating the same unsuccessful attempt absent new evidence.
 
 For a repository opting into configured
 [executable checks](review-configuration.md#opt-in-executable-checks), use the
-resident command after its isolated checkout is prepared:
+cycle's `run-check` operation after its isolated checkout is prepared:
 
 ```json
 {"op":"run-check","repository":"example","check":"declared-tests"}
 ```
 
-The resident reads the exact declaration from its resolved configuration, runs
+The launcher reads the exact declaration from its resolved configuration, runs
 the existing setup argv from the declared directory, then runs the test argv
 only after successful setup with unchanged source/lock identity. It adds no
 timeout, scheduler, environment manager, package selection or global installation.
@@ -82,7 +82,7 @@ with a free-text missing-dependency deferral. A repository whose checkout
 preparation itself failed remains explicitly unavailable; no check result or
 test claim is fabricated for its absent source.
 
-The resident summary derives the preparation/check portion from stored results:
+The cycle summary derives the preparation/check portion from stored results:
 each check has `id`, `state`, `setup` and `test`. Pending execution is `not-run`;
 changed or invalid evidence is `stale`. A setup failure or evidenced prohibition
 can justify limited coverage without inventing an application failure. These
@@ -98,7 +98,7 @@ An unchanged repository remains selected on the next ordinary pass. No immediate
 retry loop or repeated prompt is introduced; a configured prohibition remains
 explicitly unattempted until its authority changes.
 
-For direct local use outside a resident, the same runner accepts an explicit JSON
+For direct local use outside a review cycle, the same runner accepts an explicit JSON
 check declaration and an existing evidence directory:
 
 ```sh
@@ -107,6 +107,6 @@ uv run ABS_PLUGIN/scripts/review-check.py --worktree ABS_TASK_CHECKOUT --check A
 
 It returns a structured outcome and its result path, including failed setup/test
 outcomes. Exit zero means execution was recorded; read `state` to assess the
-outcome. A direct CLI result does not populate or satisfy another resident's
-record. The resident runs and stores its own evidence. Retain private logs locally;
+outcome. A direct CLI result does not populate or satisfy a cycle's
+record. The cycle runs and stores its own evidence. Retain private logs locally;
 do not copy arbitrary tool output into provider issues or public reports.
