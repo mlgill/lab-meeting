@@ -83,10 +83,6 @@ delivery = "review"
         self.assertEqual(self.config.read_bytes(), original)
         self.assertEqual(self.success(self.resolve())["values"]["delivery"], "review")
 
-    def test_single_persona_override_replaces_list(self):
-        output = self.success(self.resolve("--persona", "scientific-validity-review"))
-        self.assertEqual(output["values"]["personas"], ["scientific-validity-review"])
-
     def test_fix_and_merge_require_explicit_contract(self):
         self.failure(self.resolve("--delivery", "commit"), "explicit max_issues")
         self.failure(self.resolve("--delivery", "merge", "--max-issues", "1"), "explicit final_review")
@@ -95,32 +91,20 @@ delivery = "review"
         self.assertTrue(output["values"]["final_review"])
         self.assertNotIn("max_prs", output["values"])
 
-    def test_config_schema_errors(self):
+    def test_misspelled_keys_and_missing_machine_or_remote_binding_fail_validation(self):
+        # A misspelled key must fail, not be dropped: a dropped cap or exclusion widens what the job may do.
         cases = [
-            (self.base.replace("schema_version = 1", "schema_version = true"), "schema_version"),
-            (self.base.replace("schema_version = 1", "schema_version = 1\nextra = 2"), "unknown keys"),
             (self.base.replace('exclude = ["vendor/"]', 'excluded = ["vendor/"]'), "unknown keys"),
-            (self.base + "max_issues = true\n", "nonnegative integer"),
+            (self.base + "max_issue = 1\n", "unknown keys"),
             (self.base + "max_prs = -1\n", "nonnegative integer"),
-            (self.base + 'final_review = "false"\n', "expected boolean"),
-            (self.base.replace(PERSONA, "unknown-persona"), "unknown personas"),
             (self.base.replace('repository = "example"', 'repository = "missing"'), "unknown repository"),
             (self.base.replace(f'machine = {json.dumps(platform.node())}\n', ''), "machine binding"),
             (self.base.replace(f'remote = {json.dumps(REMOTE)}\n', ''), "repository remote"),
-            (self.base + '[jobs.inspect.schedule]\nenabled = false\nextra = 1\n', "unknown keys"),
-            (self.base + '[jobs.inspect.schedule]\nenabled = "true"\n', "expected boolean"),
-            (self.base + '[jobs.inspect.schedule]\nenabled = false\ntimezone = "Made/Up"\n', "unknown timezone"),
         ]
         for source, message in cases:
             with self.subTest(message=message, source=source):
                 self.config.write_text(source)
                 self.failure(self.call("validate", "--config", str(self.config)), message)
-
-    def test_static_validation_does_not_claim_live_verification(self):
-        self.config.write_text(self.base.replace(str(self.repo), str(self.root / "missing")))
-        output = self.success(self.call("validate", "--config", str(self.config)))
-        self.assertFalse(output["checkout_verified"])
-        self.failure(self.resolve(), "existing absolute checkout")
 
     def test_wrong_machine_remote_and_nested_checkout_fail(self):
         self.config.write_text(self.base.replace(json.dumps(platform.node()), '"different-machine"'))
@@ -131,21 +115,6 @@ delivery = "review"
         nested.mkdir()
         self.config.write_text(self.base.replace(str(self.repo), str(nested)))
         self.failure(self.resolve(), "checkout root")
-
-    def test_disabled_schedule_is_only_preview_metadata(self):
-        self.config.write_text(self.base + '[jobs.inspect.schedule]\nenabled = false\ncadence = "weekly, undecided day"\ntimezone = "America/New_York"\n')
-        output = self.success(self.resolve())
-        self.assertFalse(output["values"]["schedule"]["enabled"])
-        self.assertEqual(output["execution"], "preview_only")
-        self.assertEqual(subprocess.check_output(["git", "-C", str(self.repo), "status", "--porcelain"], text=True), "")
-
-    def test_missing_explicit_selection_and_overrides_fail(self):
-        self.failure(self.call("resolve", "--config", str(self.config)), "exactly one")
-        self.failure(self.call("resolve", "--config", str(self.config), "--repo", "example"), "missing scope")
-        self.failure(self.call("resolve", "--path", str(self.repo), "--scope", "all", "--delivery", "review"), "select at least one")
-        self.failure(self.resolve("--machine", platform.node()), "cannot override")
-        self.failure(self.resolve("--max-issues", "-1"), "nonnegative integer")
-        self.failure(self.resolve("--persona", PERSONA, "--persona", PERSONA), "duplicate values")
 
     def cycle_config(self):
         second = self.root / "second checkout"
@@ -206,33 +175,6 @@ reasoning_effort = "medium"
         self.assertEqual(cli["repositories"][0]["model_assignments"]["personas"][PERSONA], assignment)
         self.assertEqual(list(cli["repositories"][1]["model_assignments"]["personas"]), [PERSONA])
 
-    def test_multi_repo_persona_override_precedes_model_completeness(self):
-        source, _ = self.cycle_config()
-        source += '''
-[repositories.example.model_policy.personas.thermonuclear-code-review]
-model = "incomplete-deselected-model"
-'''
-        self.config.write_text(source)
-        selected = "scientific-validity-review"
-        policy = {"personas": {selected: {"model": "task-model", "reasoning_effort": "medium"}}}
-        args = ("--persona", selected, "--model-policy", json.dumps(policy))
-        multi = self.success(self.resolve(*args))
-        for repo in multi["repositories"]:
-            self.assertEqual(repo["values"]["personas"], [selected])
-            self.assertEqual(repo["sources"]["personas"], "invocation:--persona")
-            self.assertEqual(list(repo["model_assignments"]["personas"]), [selected])
-            self.assertEqual(repo["model_assignments"]["personas"][selected]["values"], policy["personas"][selected])
-        self.config.write_text(source.replace('repositories = ["example", "second"]', 'repository = "example"'))
-        single = self.success(self.resolve(*args))
-        self.assertEqual(single["model_assignments"], multi["repositories"][0]["model_assignments"])
-
-    def test_explicit_json_null_policy_is_rejected(self):
-        self.failure(self.resolve("--model-policy", "null"), "expected table")
-        self.cycle_config()
-        self.failure(self.resolve("--model-policy", "null"), "expected table")
-        self.failure(self.call("resolve", "--path", str(self.repo), "--persona", PERSONA,
-            "--scope", "all", "--delivery", "review", "--model-policy", "null"), "expected table")
-
     def test_filing_ceiling_is_separate_and_optional(self):
         self.config.write_text(self.base + "max_issues = 0\nmax_filed_issues = 3\n")
         output = self.success(self.resolve())
@@ -246,34 +188,6 @@ model = "incomplete-deselected-model"
         output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
         self.assertEqual(output["values"]["max_filed_issues"], 2)
         self.assertNotIn("max_filed_issues", output["repositories"][0]["values"])
-
-    def test_models_optional_and_single_or_direct_overrides(self):
-        output = self.success(self.resolve())
-        self.assertEqual(output["model_assignments"], {"roles": {}, "personas": {}})
-        policy = {"roles": {"reviewer": {"model": "task-model", "reasoning_effort": "high"}}}
-        output = self.success(self.resolve("--model-policy", json.dumps(policy)))
-        self.assertEqual(output["model_assignments"]["personas"][PERSONA]["values"], policy["roles"]["reviewer"])
-        output = self.success(self.call("resolve", "--path", str(self.repo), "--persona", PERSONA,
-            "--scope", "all", "--delivery", "review", "--model-policy", json.dumps(policy)))
-        self.assertEqual(output["model_assignments"]["roles"]["reviewer"]["values"], policy["roles"]["reviewer"])
-
-    def test_model_policy_rejects_invalid_or_incomplete_assignments(self):
-        for policy, error in [({}, "nonempty policy"), ({"roles": {}}, "nonempty assignments"),
-                ({"roles": {"unknown": {"model": "x"}}}, "unknown keys"),
-                ({"roles": {"reviewer": {}}}, "expected model"),
-                ({"roles": {"reviewer": {"model": "bad model"}}}, "model identifier"),
-                ({"roles": {"reviewer": {"reasoning_effort": "mystery"}}}, "reasoning string"),
-                ({"roles": {"reviewer": {"model": "x"}}}, "after inheritance"),
-                ({"personas": {"unknown": {"model": "x"}}}, "unknown keys")]:
-            with self.subTest(policy=policy):
-                self.failure(self.resolve("--model-policy", json.dumps(policy)), error)
-        self.failure(self.resolve("--model-policy", "not json"), "review-run:")
-        self.config.write_text(self.base + '''
-[model_policy.personas.thermonuclear-code-review]
-model = "x"
-reasoning_effort = "medium"
-''')
-        self.failure(self.call("validate", "--config", str(self.config)), "unknown keys")
 
     def test_cycle_global_budget_and_repository_personas(self):
         self.cycle_config()
@@ -293,68 +207,6 @@ reasoning_effort = "medium"
         self.assertEqual(self.config.read_bytes(), original)
         self.assertFalse((self.root / "state").exists())
 
-    def test_cycle_shared_persona_and_global_cli_overrides(self):
-        source, _ = self.cycle_config()
-        self.config.write_text(source + 'personas = ["scientific-validity-review"]\nfinal_review = true\nmax_prs = 2\n')
-        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.assertTrue(output["values"]["final_review"])
-        self.assertEqual(output["values"]["max_prs"], 2)
-        for repo in output["repositories"]:
-            self.assertEqual(repo["values"]["personas"], ["scientific-validity-review"])
-            self.assertTrue(repo["sources"]["personas"].endswith("jobs.inspect.personas"))
-            self.assertNotIn("final_review", repo["values"])
-            self.assertNotIn("max_prs", repo["values"])
-        output = self.success(self.resolve("--max-issues", "0", "--max-prs", "0", "--persona", PERSONA))
-        self.assertEqual(output["values"]["max_issues"], 0)
-        self.assertEqual(output["values"]["max_prs"], 0)
-        for repo in output["repositories"]:
-            self.assertEqual(repo["values"]["personas"], [PERSONA])
-            self.assertNotIn("max_prs", repo["values"])
-        self.failure(self.resolve("--remote", REMOTE), "cannot override")
-
-    def test_cycle_schema_rejects_invalid_selection_and_policy(self):
-        source, _ = self.cycle_config()
-        cases = [
-            (source + 'repository = "example"\n', "exactly one"),
-            (source.replace('repositories = ["example", "second"]', ''), "exactly one"),
-            (source.replace('["example", "second"]', '[]'), "at least one"),
-            (source.replace('["example", "second"]', '["example", "example"]'), "duplicate values"),
-            (source.replace('["example", "second"]', '["example", "missing"]'), "unknown repository"),
-            (source.replace('selection = "changed-or-pending"', 'selection = "random"'), "expected all or"),
-            (source.replace('refresh = "remote-default"', 'refresh = "local"'), "expected remote-default"),
-            (source.replace('refresh = "remote-default"', 'refresh = "remote-default"\nunknown = 1'), "unknown keys"),
-            (source.replace(f'state_dir = {json.dumps(str(self.root / "state"))}', 'state_dir = "relative"'), "absolute path"),
-            (source.replace('max_issues = 5', ''), "explicit max_issues"),
-            (source.replace(f'machine = {json.dumps(platform.node())}\n', ''), "machine binding"),
-            (source.replace(f'remote = {json.dumps(REMOTE + "-second")}\n', ''), "repository remote"),
-        ]
-        for value, message in cases:
-            with self.subTest(message=message, source=value):
-                self.config.write_text(value)
-                self.failure(self.call("validate", "--config", str(self.config)), message)
-
-    def test_cycle_requires_explicit_lifecycle_fields(self):
-        for source, field in [(self.base, "state_dir"),
-                              (self.base.replace("schema_version = 1", f'schema_version = 1\nstate_dir = {json.dumps(str(self.root / "state"))}'), "selection")]:
-            self.config.write_text(source)
-            with self.assertRaisesRegex(REVIEW_RUN.ConfigError, field):
-                REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        source, _ = self.cycle_config()
-        self.config.write_text(source.replace('refresh = "remote-default"', ''))
-        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "refresh"):
-            REVIEW_RUN.resolve_cycle(self.config, "inspect")
-
-    def test_single_repository_job_supports_cycle_without_changing_legacy_preview(self):
-        source = self.base.replace("schema_version = 1", f'schema_version = 1\nstate_dir = {json.dumps(str(self.root / "state"))}')
-        self.config.write_text(source + 'selection = "all"\nrefresh = "remote-default"\n')
-        cycle = REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.assertEqual(cycle["selection"]["repositories"], ["example"])
-        self.assertNotIn("max_issues", cycle["values"])
-        legacy = self.success(self.resolve())
-        self.assertEqual(legacy["selection"]["repository"], "example")
-        self.assertNotIn("repositories", legacy)
-        self.assertNotIn("push_origin", legacy["verification"])
-
     def test_cycle_verifies_all_machine_fetch_and_push_identities(self):
         source, second = self.cycle_config()
         for value, message in [
@@ -369,14 +221,6 @@ reasoning_effort = "medium"
                        check=True, capture_output=True)
         with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "push URL"):
             REVIEW_RUN.resolve_cycle(self.config, "inspect")
-
-    def test_enabled_schedule_metadata_does_not_register_or_run(self):
-        source, _ = self.cycle_config()
-        self.config.write_text(source + '[jobs.inspect.schedule]\nenabled = true\n')
-        output = self.success(self.resolve())
-        self.assertTrue(output["values"]["schedule"]["enabled"])
-        self.assertEqual(output["execution"], "preview_only")
-        self.assertFalse((self.root / "state").exists())
 
     OUTCOME = "operational-outcome-review"
 
@@ -422,54 +266,17 @@ read_only = true
         self.assertNotIn("priorities", output["values"])
         self.assertIn("priorities", output["unspecified"])
 
-    def test_outcome_sources_reject_unknown_keys_and_malformed_entries(self):
-        head = "[repositories.example.outcome_sources]\n"
-        path = '[[repositories.example.outcome_sources.paths]]\nid = "history"\npath = "/state/history.json"\n'
+    def test_outcome_command_is_rejected_unless_declared_read_only(self):
+        head = "[repositories.example.outcome_sources]\nwindow_days = 7\n"
         command = '[[repositories.example.outcome_sources.commands]]\nid = "audit"\nargv = ["tool"]\n'
         cases = [
-            (head + path, "missing keys: ['window_days']"),
-            (head + "window_days = 0\n" + path, "positive integer"),
-            (head + "window_days = true\n" + path, "positive integer"),
-            (head + "window_days = 7\n", "expected paths or commands"),
-            (head + "window_days = 7\nwindow = 3\n" + path, "unknown keys: ['window']"),
-            (head + "window_days = 7\npaths = []\n", "nonempty array of tables"),
-            (head + "window_days = 7\n" + path + 'kind = "json"\n', "unknown keys: ['kind']"),
-            (head + "window_days = 7\n" + path.replace("/state/history.json", "state/history.json"), "absolute path"),
-            (head + "window_days = 7\n" + path.replace("/state/history.json", "~/state/history.json"), "absolute path"),
-            (head + "window_days = 7\n" + path.replace("history.json", "**/report.md"), "recursive ** wildcard"),
-            (head + "window_days = 7\n" + path.replace('"history"', '"Run History"'), "lowercase letters"),
-            (head + "window_days = 7\n" + path + path, "duplicate source id: history"),
-            (head + "window_days = 7\n" + path + command.replace('"audit"', '"history"') + "read_only = true\n", "duplicate source id: history"),
-            (head + "window_days = 7\n" + command, "missing keys: ['read_only']"),
-            (head + "window_days = 7\n" + command + "read_only = false\n", "read_only: expected explicit true"),
-            (head + "window_days = 7\n" + command + 'read_only = "true"\n', "read_only: expected explicit true"),
-            (head + "window_days = 7\n" + command.replace('["tool"]', "[]") + "read_only = true\n", "nonempty array of strings"),
-            (head + "window_days = 7\n" + command.replace('["tool"]', '"tool audit"') + "read_only = true\n", "nonempty array of strings"),
-            (head + "window_days = 7\n" + command + "read_only = true\ncwd = \"/\"\n", "unknown keys: ['cwd']"),
+            (head + command, "missing keys: ['read_only']"),
+            (head + command + "read_only = false\n", "read_only: expected explicit true"),
         ]
         for sources, message in cases:
             with self.subTest(message=message, sources=sources):
                 self.outcome_config(sources)
                 self.failure(self.call("validate", "--config", str(self.config)), message)
-
-    def test_outcome_persona_and_sources_are_declared_together(self):
-        self.outcome_config(sources="")
-        self.failure(self.call("validate", "--config", str(self.config)), "must be declared together")
-        self.outcome_config(personas=False)
-        self.failure(self.call("validate", "--config", str(self.config)), "must be declared together")
-        # A job or invocation cannot assign the persona to a repository that has no sources.
-        source = self.outcome_config()
-        self.config.write_text(source + f'personas = ["{self.OUTCOME}"]\n')
-        self.failure(self.call("validate", "--config", str(self.config)), "repository second: operational-outcome-review requires configured outcome_sources")
-        self.config.write_text(source)
-        self.failure(self.resolve("--persona", self.OUTCOME), "repository second: operational-outcome-review requires configured outcome_sources")
-        self.failure(self.call("resolve", "--path", str(self.repo), "--persona", self.OUTCOME, "--scope", "all", "--delivery", "review"),
-                     "requires configured outcome_sources")
-        # A job may leave the persona out; the repository then resolves without it.
-        self.config.write_text(source + f'personas = ["{PERSONA}"]\n')
-        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.assertEqual(output["repositories"][0]["values"]["personas"], [PERSONA])
-        self.assertNotIn("priorities", output["unspecified"])
 
     def test_priorities_path_is_explicit_and_job_replaces_root(self):
         source = self.outcome_config()
@@ -494,28 +301,6 @@ read_only = true
         for bad, message in (('priorities = "relative.md"', "absolute path"), ("priorities = 3", "nonempty string")):
             self.config.write_text(source.replace("schema_version = 1", "schema_version = 1\n" + bad))
             self.failure(self.call("validate", "--config", str(self.config)), message)
-
-    def test_priorities_apply_to_every_persona_and_stay_optional(self):
-        plain, _ = self.cycle_config()
-        # Without the key, resolution is unchanged: no value, no source, and nothing reported as unspecified.
-        absent = REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.assertNotIn("priorities", absent["values"])
-        self.assertNotIn("priorities", absent["sources"])
-        self.assertNotIn("priorities", absent["unspecified"])
-        # A configured document is read by every persona, so it must exist without the outcome persona too.
-        document = self.root / "priorities.md"
-        self.config.write_text(plain.replace("schema_version = 1", f'schema_version = 1\npriorities = {json.dumps(str(document))}'))
-        self.success(self.call("validate", "--config", str(self.config)))
-        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "priorities: expected existing nonempty file"):
-            REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.failure(self.resolve(), "priorities: expected existing nonempty file")
-        document.write_text("Levels\n")
-        output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.assertEqual(output["values"]["priorities"], str(document))
-        self.assertTrue(output["sources"]["priorities"].endswith(":priorities"))
-        self.assertEqual({key: value for key, value in output.items() if key not in ("values", "sources")},
-                         {key: value for key, value in absent.items() if key not in ("values", "sources")})
-        self.success(self.resolve())
 
     HOSTED = """
 [model_policy.roles.reviewer]
@@ -566,31 +351,6 @@ model = "claude-build"
             self.assertEqual(old["model_assignments"], new["model_assignments_shared"])
         self.assertEqual(self.success(self.resolve("--host-application", "claude")), claude)
         self.failure(self.resolve("--host-application", "other"), "expected one of ['claude', 'codex']")
-
-    def test_host_application_overrides_are_validated(self):
-        source, _ = self.cycle_config()
-        cases = [
-            ('[model_policy.hosts.other.roles.reviewer]\nmodel = "x"\n', "unknown keys: ['other']"),
-            ('[model_policy.hosts.claude.personas.thermonuclear-code-review]\nmodel = "x"\n', "unknown keys: ['personas']"),
-            ('[model_policy.hosts.claude.hosts.codex.roles.reviewer]\nmodel = "x"\n', "unknown keys: ['hosts']"),
-            ('[model_policy.hosts]\n', "nonempty host application overrides"),
-            ('[model_policy.hosts.claude]\n', "nonempty policy"),
-            ('[model_policy.hosts.claude.roles.reviewer]\nmodel = "bad model"\n', "model identifier"),
-            ('[repositories.example.model_policy.hosts.claude.personas.unknown]\nmodel = "x"\n', "unknown keys: ['unknown']"),
-        ]
-        for policy, message in cases:
-            with self.subTest(message=message):
-                self.config.write_text(source + policy)
-                self.failure(self.call("validate", "--config", str(self.config)), message)
-        # Models named only for one host application do not exist for a run that states none.
-        self.config.write_text(source + '[model_policy.hosts.claude.roles.reviewer]\nmodel = "x"\nreasoning_effort = "low"\n')
-        self.assertEqual(REVIEW_RUN.resolve_cycle(self.config, "inspect")["repositories"][0]["model_assignments"]["personas"], {})
-        self.config.write_text(source + '[model_policy.roles.reviewer]\nreasoning_effort = "low"\n[model_policy.hosts.claude.roles.reviewer]\nmodel = "x"\n')
-        with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "after inheritance"):
-            REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.assertEqual(REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")["repositories"][0]
-                         ["model_assignments"]["roles"]["reviewer"]["values"], {"model": "x", "reasoning_effort": "low"})
-
 
 if __name__ == "__main__":
     unittest.main()

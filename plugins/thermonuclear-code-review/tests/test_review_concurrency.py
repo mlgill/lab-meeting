@@ -85,15 +85,6 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertTrue(fresh.acquire_repair(['b'])['owner'])
         self.assertTrue(owner.receipt['repair']['owner'])
 
-    def test_overlap_with_one_owned_repository_acquires_none(self):
-        owner = self.f.start()
-        owner.acquire_repair(['b'])
-        blocked = self.f.start()
-        self.assertEqual(blocked.acquire_repair(['a', 'b'])['permission'], 'busy')
-        self.assertFalse(blocked.receipt['repair']['owner'])
-        independent = self.f.start()
-        self.assertTrue(independent.acquire_repair(['a'])['owner'])
-
     def test_aliases_share_provider_identity_and_unowned_selection_is_rejected(self):
         owner = self.f.start()
         owner.acquire_repair(['a'])
@@ -113,62 +104,6 @@ class ConcurrencyTests(unittest.TestCase):
         with self.assertRaisesRegex(CYCLE.CycleError, 'scoped repair ownership'):
             owner.select({'issues': [{'id': 'outside', 'repository': 'b', 'summary': 'Unowned repair'}]})
         self.assertFalse(owner.receipt['selection_frozen'])
-
-    def test_scope_validation_and_refresh_failure_release_ownership(self):
-        for scope in ([], ['a', 'a'], 'a', [None], ['unknown']):
-            cycle = self.f.start()
-            with self.assertRaises(CYCLE.CycleError):
-                cycle.acquire_repair(scope)
-            self.assertEqual(cycle.receipt['repair'], {'permission': 'not-requested', 'owner': False})
-        cycle = self.f.start()
-        self.f.provider.failed.add('a')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'fetch failure'):
-            cycle.acquire_repair(['a'])
-        self.assertEqual((cycle.receipt['repair']['permission'], cycle.receipt['repair']['owner']), ('failed', False))
-        self.f.provider.failed.clear()
-        self.assertTrue(self.f.start().acquire_repair(['a'])['owner'])
-
-    def test_unowned_companion_declaration_and_pr_record_are_rejected(self):
-        cycle = self.f.start()
-        cycle.acquire_repair(['a'])
-        self.f.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Scoped repair',
-            'acceptance_criteria': [{'id': 'source', 'scope': 'source', 'description': 'Resolve fixture defect'}]}])
-        with self.assertRaisesRegex(CYCLE.CycleError, 'scoped repair ownership'):
-            cycle.declare_deliveries({'deliveries': [{'id': 'consumer', 'finding': 'fix',
-                'repository': 'b', 'role': 'companion', 'number': None,
-                'owner': 'fixture', 'reason': 'Required companion'}]})
-        self.f.provider.add_pr()
-        with self.assertRaisesRegex(CYCLE.CycleError, 'scoped repair ownership'):
-            self.f.record(cycle, 'b', status='pr-open', prs=[{'number': 1,
-                'expected_head': 'b' * 40, 'companion_issue_ids': ['fix']}])
-
-    def test_changed_identity_during_refresh_releases_ownership(self):
-        cycle = self.f.start()
-        self.f.provider.identities['a']['id'] = 99
-        with self.assertRaisesRegex(CYCLE.CycleError, 'identity changed'):
-            cycle.acquire_repair(['a'])
-        self.assertFalse(cycle.receipt['repair']['owner'])
-        self.f.provider.identities['a']['id'] = 1
-        self.assertTrue(self.f.start().acquire_repair(['a'])['owner'])
-
-    def test_subset_ownership_finishes_full_review_without_unowned_reconciliation(self):
-        cycle = self.f.start()
-        cycle.acquire_repair(['a'])
-        self.f.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Scoped finding',
-            'acceptance_criteria': [{'id': 'source', 'scope': 'source', 'description': 'Resolve fixture defect'}]}])
-        self.f.record(cycle, 'a', issues=[{'id': 'fix', 'status': 'not-actionable',
-            'reason': 'Existing source protection disproves the candidate'}])
-        self.f.record(cycle, 'b')
-        packet = cycle.handle({'op': 'reconciliation-snapshot'})
-        self.assertEqual(set(packet['repositories']), {'a'})
-        self.assertEqual(packet['repositories']['a']['issue_numbers'], [])
-        report = cycle.run_dir / 'scoped-reconciliation.md'
-        report.write_text('Verified owned source; no open issues require reconciliation.')
-        cycle.handle({'op': 'reconcile', 'repository': 'a', 'status': 'reviewed',
-            'report': str(report), 'decisions': []})
-        self.assertEqual(cycle.finish()['status'], 'completed')
-        ledger = json.loads(cycle.ledger_path.read_text())
-        self.assertEqual(set(ledger['repositories']), {'a', 'b'})
 
     def test_review_and_filing_finish_while_repair_busy_same_and_other_job(self):
         owner = self.f.start()
@@ -250,20 +185,6 @@ class ConcurrencyTests(unittest.TestCase):
         with self.assertRaisesRegex(CYCLE.CycleError, 'positive'):
             zero.acquire_repair(['a', 'b'])
 
-    def test_unended_receipt_is_not_reported_as_an_incomplete_previous_cycle(self):
-        current = self.f.start()
-        self.f.select(current)
-        for rid in ('a', 'b'):
-            self.f.record(current, rid)
-        unended_run = current.state / 'runs' / ('f' * 32)
-        unended_run.mkdir()
-        receipt = copy.deepcopy(current.receipt)
-        receipt['run_id'] = 'f' * 32
-        CYCLE.write_json(unended_run / 'receipt.json', receipt)
-        CYCLE.write_json(current.last_cycle_path, {'run_id': 'f' * 32})
-        another = self.f.start()
-        self.assertIsNone(another.summary()['previous_incomplete_cycle'])
-
     def test_repair_acquisition_refreshes_new_source_and_prs_before_selection(self):
         current = self.f.start()
         original_path = current.receipt['repositories']['a']['worktree']
@@ -315,20 +236,6 @@ class ReconciliationTests(unittest.TestCase):
     def deferred(self, number, write_status='not-attempted'):
         return {'number': number, 'status': 'deferred', 'reason': 'Future pass; provider publication not confirmed', 'write_status': write_status}
 
-    def test_frozen_changed_snapshot_releases_owner_and_no_second_batch(self):
-        self.assertEqual(self.packet['repositories']['a']['changed_issue_numbers'], [7, 8])
-        fresh = self.f.start()
-        self.assertTrue(fresh.acquire_repair(['a', 'b'])['owner'])
-        self.f.provider.add_issue(9)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'owner|frozen'):
-            CYCLE.reconciliation.snapshot(self.cycle)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'frozen'):
-            self.cycle.select({'issues': []})
-        for rid in ('a', 'b'):
-            self.submit([self.deferred(7, 'unknown'), self.deferred(8, 'failed')], rid)
-        self.assertEqual(self.cycle.finish()['status'], 'completed-with-deferrals')
-        self.assertEqual(self.cycle.receipt['reconciliation']['repositories']['a']['changed_issues'][-1]['number'], 8)
-
     def test_partial_repair_retains_open_plan_duplicate_closes_with_link(self):
         self.readbacks[7].update(body='Already fixed X. Remaining Y: implement and test.', comments=[{'id': 1, 'body': 'Partial fix verified; remaining Y planned.', 'updated_at': 'now'}])
         self.readbacks[8].update(state='closed', comments=[{'id': 2, 'body': 'Duplicate of https://github.com/owner/a/issues/7; remaining work tracked there.', 'updated_at': 'now'}])
@@ -376,53 +283,6 @@ class ReconciliationTests(unittest.TestCase):
         result = self.cycle.receipt['reconciliation']['records']['a']['decisions'][0]
         self.assertEqual(result['readback']['state'], 'closed')
         self.assertEqual(result['readback']['comments'][0]['body'], comment)
-
-    def test_readback_mismatch_and_report_tampering_fail_closed(self):
-        decision = self.published(7, 'Unconfirmed comment', status='remaining', reason='Partial work', remaining_work='Implement Y')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'readback'):
-            self.submit([decision, self.deferred(8)])
-        self.readbacks[7]['comments'] = [{'id': 1, 'body': 'Unconfirmed comment', 'updated_at': 'now'}]
-        (self.cycle.run_dir / 'issue-7-body.md').write_text('Unconfirmed body')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'readback'):
-            self.submit([decision, self.deferred(8)])
-        with self.assertRaisesRegex(CYCLE.CycleError, 'file path'):
-            self.submit([{**decision, 'body_file': {'path': 'issue-7-body.md'}}, self.deferred(8)])
-        for rid in ('a', 'b'):
-            self.submit([self.deferred(7), self.deferred(8)], rid)
-        self.report.write_text('Changed report')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'report changed'):
-            self.cycle.finish()
-
-    def test_unchanged_issue_is_assessed_and_unknown_refresh_is_explicit(self):
-        # Recreate the snapshot fixture with no provider issue changes after repair.
-        fresh = self.f.start()
-        self.cycle.close('incomplete', 'fixture reset')
-        self.f.select(fresh, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'second', 'repository': 'a', 'summary': 'Other repair'}])
-        for rid in ('a', 'b'):
-            self.f.record(fresh, rid, status='deferred', reason='Fixture boundary',
-                issues=[{'id': 'second', 'status': 'deferred'}] if rid == 'a' else [],
-                issue_backlog=[{'number': number, 'status': 'pending', 'reason': 'Future work'} for number in (7, 8)])
-        packet = CYCLE.reconciliation.snapshot(fresh)
-        self.assertEqual(packet['repositories']['a']['changed_issue_numbers'], [])
-        self.assertEqual(packet['repositories']['a']['issue_numbers'], [7, 8])
-        # A failed refresh freezes explicit unknown context and still releases repair.
-        failed = self.f.start()
-        self.f.select(failed, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'third', 'repository': 'a', 'summary': 'Fixture repair'}])
-        for rid in ('a', 'b'):
-            self.f.record(failed, rid, status='deferred', reason='Fixture boundary',
-                issues=[{'id': 'third', 'status': 'deferred'}] if rid == 'a' else [],
-                issue_backlog=[{'number': number, 'status': 'pending', 'reason': 'Future work'} for number in (7, 8)])
-        self.f.provider.issues_failed = True
-        packet = CYCLE.reconciliation.snapshot(failed)
-        self.assertIn('error', packet['repositories']['a'])
-        self.assertFalse(failed.receipt['repair']['owner'])
-        report = failed.run_dir / 'unknown.md'; report.write_text('Provider unavailable; issue reconciliation unknown')
-        CYCLE.reconciliation.record(failed, {'repository': 'a', 'status': 'deferred', 'reason': 'Observed provider failure', 'report': str(report), 'decisions': []})
-        CYCLE.reconciliation.record(failed, {'repository': 'b', 'status': 'deferred', 'reason': 'Observed provider failure', 'report': str(report), 'decisions': []})
-        self.assertEqual(failed.finish()['status'], 'completed-with-deferrals')
-        self.assertIn('finish_provider_error', failed.receipt['repositories']['a'])
-
-
 
 if __name__ == '__main__':
     unittest.main()

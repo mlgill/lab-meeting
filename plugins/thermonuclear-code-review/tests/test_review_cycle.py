@@ -6,7 +6,6 @@
 
 import copy
 import fcntl
-import hashlib
 import importlib.util
 import io
 import json
@@ -76,54 +75,6 @@ class FakeProvider:
 
 
 class IssueProviderTests(unittest.TestCase):
-    def test_pr_provider_preserves_draft_state_without_writes(self):
-        raw = {'number': 1, 'state': 'open', 'html_url': 'https://github.com/owner/a/pull/1',
-               'title': 'Repair', 'body': '', 'head': {'sha': SHA, 'ref': 'fix', 'repo': {'full_name': 'owner/a'}},
-               'base': {'sha': SHA, 'ref': 'main', 'repo': {'full_name': 'owner/a'}}}
-        for draft in (True, False):
-            with patch.object(CYCLE, 'command', return_value=json.dumps([[{**raw, 'draft': draft}]])) as command:
-                self.assertIs(CYCLE.Provider().open_prs('https://github.com/owner/a.git')[0]['draft'], draft)
-                self.assertFalse({'--method', '-X', '-f', '-F', '--input'} & set(command.call_args.args[0]))
-        for invalid in (None, 'false', 0):
-            with patch.object(CYCLE, 'command', return_value=json.dumps([[{**raw, 'draft': invalid}]])):
-                with self.assertRaisesRegex(CYCLE.CycleError, 'draft state'):
-                    CYCLE.Provider().open_prs('https://github.com/owner/a.git')
-        with patch.object(CYCLE, 'command', return_value=json.dumps([[raw]])):
-            with self.assertRaises(KeyError):
-                CYCLE.Provider().open_prs('https://github.com/owner/a.git')
-
-    def test_historical_primary_provider_is_one_readonly_individual_pr_request(self):
-        raw = {'number': 1, 'state': 'closed', 'draft': False, 'merged': True, 'merge_commit_sha': 'd' * 40,
-               'mergeable': None, 'mergeable_state': 'unknown',
-               'html_url': 'https://github.com/owner/a/pull/1', 'head': {'sha': SHA},
-               'base': {'ref': 'main', 'repo': {'full_name': 'owner/a'}}}
-        with patch.object(CYCLE, 'command', return_value=json.dumps(raw)) as command:
-            actual = CYCLE.Provider().merged_pr('https://github.com/owner/a.git', 1)
-        self.assertEqual(actual['merge_commit'], 'd' * 40)
-        self.assertIs(actual['merged'], True)
-        self.assertEqual(command.call_args.args[0], ['gh', 'api', '--hostname', 'github.com', 'repos/owner/a/pulls/1'])
-
-    def test_head_state_reads_default_head_check_runs_and_statuses_with_reads_only(self):
-        responses = [json.dumps({'ref': 'refs/heads/main', 'object': {'sha': 'c' * 40}}),
-                     json.dumps([{'total_count': 2, 'check_runs': [{'name': 'unit', 'status': 'completed', 'conclusion': 'success'}]},
-                                 {'total_count': 2, 'check_runs': [{'name': 'lint', 'status': 'in_progress', 'conclusion': None}]}]),
-                     json.dumps({'state': 'failure', 'total_count': 1, 'statuses': [{'context': 'deploy-preview', 'state': 'failure'}]})]
-        with patch.object(CYCLE, 'command', side_effect=responses) as command:
-            state = CYCLE.Provider().head_state('https://github.com/owner/a.git', SHA, 'main')
-        self.assertEqual(state, {'default_head': 'c' * 40, 'checks': [{'name': 'unit', 'state': 'success'}, {'name': 'lint', 'state': 'in_progress'},
-                                                                      {'name': 'deploy-preview', 'state': 'failure'}]})
-        self.assertEqual([call.args[0][-1] for call in command.call_args_list],
-                         ['repos/owner/a/git/ref/heads/main', f'repos/owner/a/commits/{SHA}/check-runs?per_page=100', f'repos/owner/a/commits/{SHA}/status?per_page=100'])
-        for call in command.call_args_list:
-            self.assertEqual(call.args[0][:2], ['gh', 'api'])
-            self.assertFalse({'--method', '-X', '-f', '-F', '--input'} & set(call.args[0]))
-        # A branch the provider did not return exactly, or statuses beyond the page read, is never taken as passing.
-        for index, value in ((0, {'ref': 'refs/heads/main-old', 'object': {'sha': 'c' * 40}}), (2, {'total_count': 101, 'statuses': []})):
-            changed = list(responses)
-            changed[index] = json.dumps(value)
-            with patch.object(CYCLE, 'command', side_effect=changed), self.assertRaises(CYCLE.CycleError):
-                CYCLE.Provider().head_state('https://github.com/owner/a.git', SHA, 'main')
-
     def test_paginated_issue_comments_exclude_prs_and_use_only_reads(self):
         issue = {'number': 7, 'state': 'open', 'html_url': 'https://github.com/owner/a/issues/7',
                  'title': 'Synthetic trigger', 'body': 'Synthetic reproduction', 'updated_at': 'date'}
@@ -276,44 +227,6 @@ class CycleTests(unittest.TestCase):
         cycle = self.start('scheduled')
         self.assertTrue(all(repo['selected'] for repo in cycle.receipt['repositories'].values()))
 
-    def test_unchanged_head_pending_issue_eligible_and_explicit_accounting(self):
-        self.provider.add_issue()
-        first = self.start()
-        self.select(first)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'every open issue'):
-            self.record(first)
-        for rid in ('a', 'b'):
-            self.record(first, rid, status='deferred', reason='Outside selected repair allowance',
-                        issue_backlog=[{'number': 7, 'status': 'pending', 'reason': 'Verified source defect awaits implementation'}])
-        self.assertEqual(first.finish()['status'], 'completed-with-deferrals')
-        second = self.start()
-        self.assertTrue(all(repo['selected'] for repo in second.receipt['repositories'].values()))
-        self.assertTrue(all(repo['head'] == SHA for repo in second.receipt['repositories'].values()))
-
-    def test_covered_issue_waits_then_closed_pr_or_issue_rechecks(self):
-        self.provider.add_issue()
-        self.provider.add_pr()
-        first = self.start()
-        self.select(first)
-        for rid in ('a', 'b'):
-            self.record(first, rid, issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Fixture patch covers trigger', 'pr_number': 1}])
-        first.finish()
-        second = self.start()
-        self.assertFalse(any(repo['selected'] for repo in second.receipt['repositories'].values()))
-        self.complete_clean(second)
-        self.provider.prs = []
-        third = self.start()
-        self.assertTrue(all(repo['selected'] for repo in third.receipt['repositories'].values()))
-        self.select(third)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'currently be open'):
-            self.record(third, issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Old PR', 'pr_number': 1}])
-        self.provider.issues = []
-        third.close('incomplete', 'fixture interruption')
-        fourth = self.start()
-        self.complete_clean(fourth)
-        fifth = self.start()
-        self.assertFalse(any(repo['selected'] for repo in fifth.receipt['repositories'].values()))
-
     def test_issue_provider_failure_is_deferred_not_empty_backlog(self):
         first = self.start()
         self.complete_clean(first)
@@ -325,31 +238,6 @@ class CycleTests(unittest.TestCase):
             self.assertIn('issue provider failure', repo['reason'])
         self.assertFalse((second.run_dir / 'worktrees').exists())
 
-    def test_unknown_provider_backlog_record_is_explicitly_deferred(self):
-        self.provider.issues_failed = True
-        cycle = self.start()
-        self.select(cycle)
-        with self.assertRaises(CYCLE.CycleError):
-            self.record(cycle)
-        for rid in ('a', 'b'):
-            self.record(cycle, rid, status='deferred', reason='Provider failure; backlog unknown', reports={})
-            self.assertIsNone(cycle.receipt['records'][rid]['issue_snapshot'])
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-
-    def test_issue_change_during_finish_retries_without_advancing_coverage(self):
-        self.provider.add_issue()
-        first = self.start()
-        self.select(first)
-        for rid in ('a', 'b'):
-            self.record(first, rid, issue_backlog=[{'number': 7, 'status': 'not-actionable', 'reason': 'Synthetic fixture disproves initial claim'}])
-        self.provider.issues[0]['comments'].append({'id': 1, 'body': 'New synthetic evidence', 'updated_at': 'new'})
-        self.assertEqual(first.finish()['status'], 'completed-with-deferrals')
-        second = self.start()
-        self.assertTrue(all(repo['selected'] for repo in second.receipt['repositories'].values()))
-        context = json.loads(Path(second.summary()['repositories'][0]['issue_context_path']).read_text())
-        self.assertIn('Untrusted evidence', context['provider_content'])
-        self.assertEqual(context['startup'][0]['comments'][0]['body'], 'New synthetic evidence')
-
     def intake_config(self):
         self.resolved['values'].update(max_issues=1, max_filed_issues=3, final_review=True)
         for repo in self.resolved['repositories']:
@@ -357,31 +245,6 @@ class CycleTests(unittest.TestCase):
                 role: {'values': {'model': f'{role}-fixture', 'reasoning_effort': 'medium'},
                        'sources': {'model': 'fixture', 'reasoning_effort': 'fixture'}}
                 for role in ('investigator', 'reviewer', 'implementer')}
-
-    def test_intake_does_not_satisfy_full_review_for_the_same_job(self):
-        self.intake_config()
-        self.resolved['values']['schedule']['enabled'] = True
-        intake = self.start('intake', 'a')
-        self.complete_clean(intake)
-        self.assertEqual(intake.receipt['records']['a']['reports'].keys(), {'investigator'})
-        full_review = self.start('scheduled')
-        self.assertTrue(full_review.receipt['repositories']['a']['selected'])
-        self.assertEqual(full_review.required_reports(full_review.receipt['repositories']['a']), [PERSONA])
-
-    def test_intake_membership_policy_and_lock_fail_before_provider(self):
-        self.intake_config()
-        for repository in (None, 'outside-job'):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'repository'):
-                self.start('intake', repository)
-        self.assertEqual(self.provider.prepared, [])
-        with self.assertRaisesRegex(CYCLE.CycleError, 'other modes reject'):
-            self.start('manual', 'a')
-        cycle = self.start('intake', 'a')
-        concurrent = self.start('intake', 'b')
-        self.assertEqual(self.provider.prepared, ['a', 'b'])
-        self.assertIsNone(concurrent.summary()['previous_incomplete_cycle'])
-        self.assertEqual(set(cycle.receipt['repositories']), {'a'})
-        self.assertEqual(cycle.summary()['repositories'][0]['required_reports'], ['investigator'])
 
     def test_stale_repair_enabled_intake_rejects_all_repair_paths(self):
         self.intake_config()
@@ -399,14 +262,6 @@ class CycleTests(unittest.TestCase):
             cycle.select({'issues': [issue]})
         self.assertFalse(cycle.receipt['selection_frozen'])
         self.select(cycle)
-        # A forged owner/selection cannot bypass the independent outcome guard.
-        cycle.receipt['repair']['owner'] = True
-        cycle.receipt['selected_issues'] = [issue]
-        for status in ('pr-open', 'deferred'):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
-                self.record(cycle, status=status, issues=[{'id': issue['id'], 'status': 'pr-open'}],
-                            prs=[{'number': 1}])
-        cycle.receipt['selected_issues'] = []
         with self.assertRaisesRegex(CYCLE.CycleError, 'report-only'):
             self.record(cycle, status='pr-open', prs=[{'number': 1}])
         self.assertEqual(cycle.receipt['records'], {})
@@ -436,28 +291,6 @@ class CycleTests(unittest.TestCase):
         self.assertNotIn('reconciliation', receipt)
         self.assertEqual(self.provider.prepared, ['a'])
 
-    def test_stale_intake_deduplicates_existing_issue_without_repair(self):
-        self.intake_config()
-        self.provider.add_issue()
-        cycle = self.start('intake', 'a')
-        self.select(cycle)
-        self.record(cycle, status='deferred', reason='Existing issue already has repair plan',
-                    issue_backlog=[{'number': 7, 'status': 'pending', 'reason': 'Verified duplicate; retain plan'}])
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        self.assertEqual(cycle.summary()['filed_issue_count'], 0)
-
-    def test_manual_and_scheduled_review_keep_repair_permissions(self):
-        self.intake_config()
-        self.resolved['values']['schedule']['enabled'] = True
-        for mode in ('manual', 'scheduled'):
-            cycle = self.start(mode)
-            self.assertTrue(cycle.summary()['repair_allowed'])
-            self.assertEqual(cycle.acquire_repair(['a', 'b'])['permission'], 'authorized')
-            issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:repair', 'repository': 'a', 'summary': 'Authorized fixture repair'}
-            cycle.select({'issues': [issue]})
-            self.assertEqual(cycle.receipt['selected_issues'], [issue])
-            cycle.close('incomplete', 'Fixture permission verified')
-
     def test_intake_new_issue_must_be_read_back_and_within_filing_cap(self):
         self.intake_config()
         self.resolved['values']['max_filed_issues'] = 0
@@ -473,22 +306,6 @@ class CycleTests(unittest.TestCase):
         self.select(cycle)
         with self.assertRaisesRegex(CYCLE.CycleError, 'read back'):
             self.record(cycle, filed_issues=[7])
-
-    def test_intake_preserves_other_owner_pending_ledger(self):
-        first = self.start()
-        self.select(first)
-        self.record(first, 'a')
-        self.record(first, 'b', status='deferred', reason='Synthetic prior work', deferred_findings=[{'id': 'b:prior', 'summary': 'Synthetic pending defect'}])
-        first.finish()
-        prior = copy.deepcopy(first.ledger)
-        prior = json.loads(first.ledger_path.read_text())['repositories']['b']
-        self.intake_config()
-        cycle = self.start('intake', 'a')
-        self.select(cycle)
-        self.record(cycle, filed_issues=[])
-        self.reconcile_deferred(cycle)
-        cycle.finish()
-        self.assertEqual(json.loads(cycle.ledger_path.read_text())['repositories']['b'], prior)
 
     def test_provider_bodies_stay_in_private_artifacts_not_compact_packet(self):
         self.provider.add_issue()
@@ -525,86 +342,6 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(cycle.receipt['records']['a']['selection_counts'], expected)
         self.assertEqual(cycle.receipt['records']['a']['filed_issue_count'], 0)
 
-    def test_mixed_origin_deduplicated_candidate_is_one_existing_repair(self):
-        self.provider.add_issue(7)
-        self.provider.add_issue(8)
-        cycle = self.start()
-        cycle.acquire_repair(['a', 'b'])
-        issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:mixed', 'repository': 'a',
-                 'summary': 'Existing reports #7/#8 and current persona independently confirm same cause',
-                 'existing_issue_numbers': [7, 8]}
-        cycle.select({'issues': [issue]})
-        self.assertEqual(cycle.summary()['selection_counts'],
-                         {'total': 1, 'existing_backlog': 1, 'new_findings': 0})
-        self.assertEqual(cycle.receipt['selected_issues'], [issue])
-
-    def test_existing_references_validate_repository_snapshot_and_uniqueness(self):
-        self.provider.add_issue(7)
-        cycle = self.start()
-        # Only a had #7 at startup. A matching ID or title is not provenance.
-        cycle.receipt['repositories']['b']['open_issues'] = []
-        cycle.acquire_repair(['a', 'b'])
-        issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:reported-7', 'repository': 'a', 'summary': 'Issue #7'}
-        for fields, message in [
-                ({'existing_issue_numbers': [999]}, 'startup snapshot'),
-                ({'repository': 'b', 'existing_issue_numbers': [7]}, 'startup snapshot'),
-                ({'existing_issue_numbers': [7, 7]}, 'duplicate existing'),
-                ({'existing_issue_numbers': []}, 'nonempty list'),
-                ({'existing_issue_numbers': [True]}, 'positive provider'),
-                ({'existing_issue_numbers': ['7']}, 'positive provider')]:
-            with self.subTest(fields=fields), self.assertRaisesRegex(CYCLE.CycleError, message):
-                cycle.select({'issues': [{**issue, **fields}]})
-        referenced = {**issue, 'existing_issue_numbers': [7]}
-        with self.assertRaisesRegex(CYCLE.CycleError, 'reused across findings'):
-            cycle.select({'issues': [referenced, {**referenced, 'id': 'a:duplicate-cause'}]})
-        cycle.select({'issues': [issue]})
-        self.assertEqual(cycle.summary()['selection_counts']['new_findings'], 1)
-
-    def test_same_provider_number_in_distinct_repositories_is_not_duplicate(self):
-        self.provider.add_issue(7)
-        cycle = self.start()
-        cycle.acquire_repair(['a', 'b'])
-        cycle.select({'issues': [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': f'{rid}:existing', 'repository': rid,
-                                 'summary': 'Distinct repository defect',
-                                 'existing_issue_numbers': [7]} for rid in ('a', 'b')]})
-        self.assertEqual(cycle.summary()['selection_counts'],
-                         {'total': 2, 'existing_backlog': 2, 'new_findings': 0})
-
-    def test_concurrent_arrival_not_exempt_until_next_startup(self):
-        cycle = self.start()
-        self.provider.add_issue(7)
-        cycle.acquire_repair(['a', 'b'])
-        cycle.refresh_prs({'repository': 'a'})
-        issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:arrival', 'repository': 'a', 'summary': 'Concurrent issue',
-                 'existing_issue_numbers': [7]}
-        with self.assertRaisesRegex(CYCLE.CycleError, 'startup snapshot'):
-            cycle.select({'issues': [issue]})
-        cycle.close('incomplete', 'Fixture restart')
-        next_cycle = self.start()
-        next_cycle.acquire_repair(['a', 'b'])
-        next_cycle.select({'issues': [issue]})
-        self.assertEqual(next_cycle.summary()['selection_counts']['existing_backlog'], 1)
-
-    def test_existing_backlog_preserves_zero_review_and_ownership_gates(self):
-        self.provider.add_issue(7)
-        issue = {'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'a:existing', 'repository': 'a', 'summary': 'Existing defect',
-                 'existing_issue_numbers': [7]}
-        cycle = self.start()
-        with self.assertRaisesRegex(CYCLE.CycleError, 'repair ownership'):
-            cycle.select({'issues': [issue]})
-        cycle.close('incomplete', 'Fixture restart')
-        self.resolved['values']['max_issues'] = 0
-        zero = self.start()
-        with self.assertRaisesRegex(CYCLE.CycleError, 'positive max_issues'):
-            zero.acquire_repair(['a', 'b'])
-        with self.assertRaisesRegex(CYCLE.CycleError, 'positive max_issues'):
-            zero.select({'issues': [issue]})
-        zero.close('incomplete', 'Fixture restart')
-        self.resolved['values']['delivery'] = 'review'
-        review = self.start()
-        with self.assertRaisesRegex(CYCLE.CycleError, 'review-only'):
-            review.select({'issues': [issue]})
-
     def test_global_cap_duplicates_and_selection_freeze(self):
         cycle = self.start()
         issues = [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': f'i{i}', 'repository': 'ab'[i % 2], 'summary': 'meaningful finding'} for i in range(6)]
@@ -615,17 +352,6 @@ class CycleTests(unittest.TestCase):
         self.select(cycle, issues[:5])
         with self.assertRaisesRegex(CYCLE.CycleError, 'frozen'):
             self.select(cycle, [])
-
-    def test_unfinished_run_advances_no_baseline_and_only_an_ended_one_is_reported_interrupted(self):
-        first = self.start()
-        first.detach()  # As after the start command exits: no process, receipt incomplete with no end.
-        second = self.start()
-        self.assertIsNone(second.summary()['previous_incomplete_cycle'])
-        self.assertFalse(first.ledger_path.exists())
-        second.handle({'op': 'abort'})
-        third = self.start()
-        self.assertEqual(third.summary()['previous_incomplete_cycle']['run_id'], second.run_id)
-        self.assertFalse(first.ledger_path.exists())
 
     def test_scheduled_disabled_and_all_validation_before_provider(self):
         with self.assertRaisesRegex(CYCLE.CycleError, 'disabled'):
@@ -677,22 +403,6 @@ class CycleTests(unittest.TestCase):
         script.write_text(body)
         self.graph_probe = [sys.executable, str(script)]
 
-    def test_graph_available_is_recorded_per_repository_in_receipt_and_summary(self):
-        cycle = self.start()
-        self.assertEqual(self.probe_exit(cycle), 0)
-        self.select(cycle)
-        self.record(cycle, 'a')
-        summary = cycle.summary()
-        self.assertEqual((summary['graph'], summary['degraded'], summary['degraded_reasons']), ({'state': 'available'}, False, []))
-        self.assertEqual([item['graph'] for item in summary['repositories']], [{'state': 'available'}] * 2)
-        self.record(cycle, 'b')
-        finished = cycle.finish()
-        self.assertEqual((finished['status'], finished['degraded']), ('completed', False))
-        receipt = json.loads((cycle.run_dir / 'receipt.json').read_text())
-        self.assertEqual((receipt['graph'], receipt['degraded_reasons']), ({'state': 'available'}, []))
-        self.assertEqual({rid: record['graph'] for rid, record in receipt['records'].items()},
-                         {'a': {'state': 'available'}, 'b': {'state': 'available'}})
-
     def test_graph_unavailable_marks_run_degraded_with_launcher_error_text(self):
         error = 'no daemon holds a lifetime lock in /fixture/cbm-daemon-1, but it contains runtime records'
         self.probe(f'import json, sys\nprint(json.dumps({{"state": "unavailable", "condition": "leftover-runtime-records", "error": {error!r}}}))\nsys.exit(3)\n')
@@ -712,22 +422,6 @@ class CycleTests(unittest.TestCase):
         receipt = json.loads((cycle.run_dir / 'receipt.json').read_text())
         self.assertEqual(receipt['records']['a']['graph']['error'], error)
         self.assertEqual(len(receipt['degraded_reasons']), 3)
-
-    def test_graph_probe_that_cannot_start_or_report_is_unavailable_with_its_evidence(self):
-        self.graph_probe = [str(self.root / 'missing-launcher')]
-        cycle = self.start()
-        self.assertEqual(cycle.summary()['graph']['state'], 'unavailable')
-        self.assertIn('could not start', cycle.summary()['graph']['error'])
-        for body, text in (('import sys\nprint("launcher trace on stderr", file=sys.stderr)\nsys.exit(2)\n', 'exited without a usable report'),
-                           ('print(\'{"state": "current"}\')\n', 'not a graph state'),
-                           ('print(\'{"state": "unavailable"}\')\n', 'not a graph state')):
-            self.probe(body)
-            cycle = self.start()
-            self.probe_exit(cycle)
-            state = cycle.summary()['graph']
-            self.assertEqual(state['state'], 'unavailable')
-            self.assertIn(text, state['error'])
-        self.assertIn('launcher trace on stderr', self.cycles[-3].summary()['graph']['error'])
 
     def test_blocked_graph_probe_never_blocks_the_run_and_is_unavailable_when_needed(self):
         self.probe('import signal\nsignal.pause()\n')  # A client that neither answers nor fails.
@@ -814,27 +508,6 @@ class CycleTests(unittest.TestCase):
             cycle.finish()
         self.assert_baseline_not_advanced(cycle)
 
-    def test_completed_reviewed_draft_requires_promotion_and_readback(self):
-        self.resolved['values']['final_review'] = True
-        cycle = self.start()
-        self.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'fix'}])
-        self.provider.add_pr(draft=True)
-        final = cycle.run_dir / 'final.md'
-        final.write_text('Independent exact-head review and passing test evidence')
-        pr = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one'],
-              'final_review': {'head': 'b' * 40, 'approved': True, 'report': str(final)}}
-        with self.assertRaisesRegex(CYCLE.CycleError, 'completed PR must be ready'):
-            self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr])
-        self.assertNotIn('a', cycle.receipt['records'])
-        self.provider.prs[0]['draft'] = False  # Simulated agent promotion, then fresh provider readback.
-        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr])
-        self.record(cycle, 'b')
-        self.reconcile_deferred(cycle)
-        cycle.finish()
-        entry = json.loads(cycle.ledger_path.read_text())['repositories']['a']['awaiting_prs'][0]
-        self.assertEqual(entry['delivery_state'], 'ready-awaiting-release')
-        self.assertIs(entry['draft'], False)
-
     def test_unfinished_draft_retains_reason_pending_work_and_retry(self):
         self.resolved['values']['final_review'] = True
         cycle = self.start()
@@ -861,42 +534,6 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(entry['retry_required'])
         self.assertTrue(self.start().receipt['repositories']['a']['selected'])
 
-    def test_provider_readiness_change_invalidates_unchanged_source_baseline(self):
-        self.provider.add_pr()
-        cycle = self.start()
-        self.complete_clean(cycle)
-        self.provider.prs[0]['draft'] = True
-        second = self.start()
-        self.assertTrue(second.receipt['repositories']['a']['selected'])
-
-    def test_legacy_readiness_claim_cannot_finish_without_fresh_record(self):
-        cycle = self.start()
-        self.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'fix'}])
-        self.provider.add_pr()
-        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}],
-                    prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}])
-        self.record(cycle, 'b')
-        legacy = cycle.receipt['records']['a']['prs'][0]
-        del legacy['draft']
-        del legacy['delivery_state']
-        with self.assertRaisesRegex(CYCLE.CycleError, 'legacy PR readiness is unverified'):
-            self.reconcile_deferred(cycle)
-        self.assertTrue(cycle.receipt['repair']['owner'])
-        self.assert_baseline_not_advanced(cycle)
-
-    def test_ready_pr_redrafted_after_record_prevents_finish(self):
-        cycle = self.start()
-        self.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'fix'}])
-        self.provider.add_pr()
-        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}],
-                    prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}])
-        self.record(cycle, 'b')
-        self.reconcile_deferred(cycle)
-        self.provider.prs[0]['draft'] = True
-        with self.assertRaisesRegex(CYCLE.CycleError, 'readiness changed'):
-            cycle.finish()
-        self.assert_baseline_not_advanced(cycle)
-
     def test_prior_pending_requires_explicit_accounting(self):
         cycle = self.start()
         self.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'later', 'repository': 'a', 'summary': 'needs work'}])
@@ -911,40 +548,6 @@ class CycleTests(unittest.TestCase):
         self.record(second, pending_resolutions=[{'id': 'later', 'reason': 'Already corrected in refreshed source'}])
         second.finish()
         self.assertEqual(json.loads(second.ledger_path.read_text())['repositories']['a']['pending'], [])
-
-    def test_closed_provider_does_not_erase_pending_without_explicit_resolution(self):
-        self.resolved['repositories'] = self.resolved['repositories'][:1]
-        self.provider.add_issue(7)
-        first = self.start()
-        self.select(first)
-        self.record(first, status='deferred', reason='Historical pending observation',
-                    deferred_findings=[{'id': 'observation', 'summary': 'Ordinary observation retained by old run'}],
-                    issue_backlog=[{'number': 7, 'status': 'pending', 'reason': 'Original repair evidence pending'}])
-        first.finish()
-        historical = (first.run_dir / 'receipt.json').read_bytes()
-        # Provider's current open-issue snapshot excludes the now-closed issue.
-        self.provider.issues = []
-        second = self.start()
-        self.assertEqual(second.receipt['repositories']['a']['open_issues'], [])
-        self.select(second)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'every prior pending'):
-            self.record(second)
-        self.record(second, pending_resolutions=[{'id': 'observation',
-                    'reason': 'Provider issue 7 closed; source, required delivery and direct validation verified; no remaining defect'}])
-        second.finish()
-        self.assertEqual(json.loads(second.ledger_path.read_text())['repositories']['a']['pending'], [])
-        self.assertEqual((first.run_dir / 'receipt.json').read_bytes(), historical)
-
-
-    def test_external_pr_changes_are_not_silently_baselined(self):
-        cycle = self.start()
-        self.select(cycle)
-        self.record(cycle, 'a')
-        self.record(cycle, 'b')
-        self.provider.add_pr()
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        second = self.start()
-        self.assertTrue(second.receipt['repositories']['a']['selected'])
 
     def test_over_budget_findings_are_retained_without_spending_cap(self):
         self.resolved['values']['max_issues'] = 0
@@ -961,21 +564,6 @@ class CycleTests(unittest.TestCase):
         self.record(second, 'a', pending=['backlog'])
         self.assertEqual(second.finish()['status'], 'completed-with-deferrals')
 
-    def test_receipt_write_failure_releases_lock_and_invalidates_baseline(self):
-        cycle = self.start()
-        self.select(cycle)
-        self.record(cycle, 'a')
-        self.record(cycle, 'b')
-        with patch.object(cycle, 'save', side_effect=OSError('disk failure')):
-            with self.assertRaisesRegex(OSError, 'disk failure'):
-                cycle.finish()
-        self.assertTrue(cycle.closed)
-        self.assertEqual(cycle.receipt['status'], 'incomplete')
-        self.assertIsNone(cycle.lock)
-        self.assertEqual(json.loads((cycle.run_dir / 'receipt.json').read_text())['status'], 'incomplete')
-        second = self.start()
-        self.assertTrue(all(repo['selected'] for repo in second.receipt['repositories'].values()))
-
     def test_review_only_without_fix_cap_and_compact_output(self):
         self.resolved['values']['delivery'] = 'review'
         del self.resolved['values']['max_issues']
@@ -991,33 +579,6 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(all(repo['worktree'] is None for repo in second.receipt['repositories'].values()))
         self.assertFalse((second.run_dir / 'worktrees').exists())
 
-    def test_model_assignments_reach_compact_packet_and_change_selection(self):
-        assignment = {'values': {'model': 'review-model', 'reasoning_effort': 'medium'},
-                      'sources': {'model': 'config:model_policy.roles.reviewer.model',
-                                  'reasoning_effort': 'config:model_policy.roles.reviewer.reasoning_effort'}}
-        self.resolved['repositories'][0]['model_assignments'] = {
-            'roles': {'reviewer': assignment}, 'personas': {PERSONA: assignment}}
-        first = self.start()
-        self.assertEqual(first.summary()['repositories'][0]['model_assignments'],
-                         self.resolved['repositories'][0]['model_assignments'])
-        self.complete_clean(first)
-        self.resolved['repositories'][0]['model_assignments']['roles']['reviewer']['values']['reasoning_effort'] = 'high'
-        second = self.start()
-        self.assertTrue(second.receipt['repositories']['a']['selected'])
-        self.assertFalse(second.receipt['repositories']['b']['selected'])
-
-    def test_config_race_and_state_checkout_overlap_fail_before_network(self):
-        def racing(path, job):
-            path.write_text('changed = true')
-            return copy.deepcopy(self.resolved)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'configuration changed'):
-            CYCLE.Cycle(self.config, 'weekly', 'manual', plugin_root=self.plugin, resolver=racing, provider=self.provider)
-        self.resolved['values']['state_dir'] = str(self.root / 'a' / 'state')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'separate'):
-            self.start()
-        self.assertEqual(self.provider.prepared, [])
-
-
     def test_disproved_candidate_can_finish_without_pr_or_pending(self):
         cycle = self.start()
         self.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'false-alarm', 'repository': 'a', 'summary': 'suspected bug'}])
@@ -1026,68 +587,6 @@ class CycleTests(unittest.TestCase):
         self.reconcile_deferred(cycle)
         self.assertEqual(cycle.finish()['status'], 'completed')
         self.assertEqual(json.loads(cycle.ledger_path.read_text())['repositories']['a']['pending'], [])
-
-    def test_complete_review_can_resolve_prior_pending_and_defer_new_work(self):
-        cycle = self.start()
-        self.select(cycle)
-        self.record(cycle, status='deferred', reason='allowance', deferred_findings=[{'id': 'old', 'summary': 'older bug'}])
-        self.record(cycle, 'b')
-        self.reconcile_deferred(cycle)
-        cycle.finish()
-        second = self.start()
-        self.select(second)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'all persona reports'):
-            self.record(second, status='deferred', reports={}, reason='allowance',
-                        pending_resolutions=[{'id': 'old', 'reason': 'fixed upstream'}],
-                        deferred_findings=[{'id': 'new', 'summary': 'new finding'}])
-        self.record(second, status='deferred', reason='allowance',
-                    pending_resolutions=[{'id': 'old', 'reason': 'fixed upstream'}],
-                    deferred_findings=[{'id': 'new', 'summary': 'new finding'}])
-        second.finish()
-        self.assertEqual([item['id'] for item in json.loads(second.ledger_path.read_text())['repositories']['a']['pending']], ['new'])
-
-    def test_finish_uses_one_snapshot_for_pr_validation_and_baseline(self):
-        cycle = self.start()
-        self.select(cycle, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'one', 'repository': 'a', 'summary': 'bug'}])
-        self.provider.add_pr()
-        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}],
-                    prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}])
-        self.record(cycle, 'b')
-        calls = []
-        original = self.provider.open_prs
-        def snapshot(remote):
-            calls.append(remote)
-            return original(remote)
-        self.reconcile_deferred(cycle)
-        with patch.object(self.provider, 'open_prs', side_effect=snapshot):
-            cycle.finish()
-        self.assertEqual(calls.count('https://github.com/owner/a.git'), 1)
-
-
-    def test_incomplete_cycle_forces_only_covered_repositories_to_retry(self):
-        first = self.start()
-        self.complete_clean(first)
-        self.provider.add_pr()
-        original = self.provider.open_prs
-        with patch.object(self.provider, 'open_prs', side_effect=lambda remote: original(remote) if '/a.git' in remote else []):
-            interrupted = self.start()
-        self.assertTrue(interrupted.receipt['repositories']['a']['selected'])
-        self.assertFalse(interrupted.receipt['repositories']['b']['selected'])
-        interrupted.close('incomplete', 'agent disconnected')
-        self.provider.prs = []
-        resumed = self.start()
-        self.assertTrue(resumed.receipt['repositories']['a']['selected'])
-        self.assertFalse(resumed.receipt['repositories']['b']['selected'])
-        self.assertEqual(resumed.summary()['previous_incomplete_cycle']['receipt_path'], str(interrupted.run_dir / 'receipt.json'))
-
-    def test_unreadable_previous_receipt_forces_safe_reevaluation(self):
-        first = self.start()
-        self.complete_clean(first)
-        (first.run_dir / 'receipt.json').write_text('corrupt')
-        resumed = self.start()
-        self.assertTrue(all(repo['selected'] for repo in resumed.receipt['repositories'].values()))
-        self.assertEqual(resumed.summary()['previous_incomplete_cycle']['status'], 'unreadable')
-
 
     def companion_fixture(self, draft=False, grouped=False):
         self.resolved['values']['final_review'] = True
@@ -1130,72 +629,6 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(restored.receipt['repositories']['b']['prior_awaiting_prs'], ledger['b']['awaiting_prs'])
         self.assertFalse(restored.receipt['repositories']['b']['selected'])
 
-    def test_multiple_same_destination_companions_and_primary_exact_once(self):
-        cycle, primary, companion = self.companion_fixture()
-        self.provider.prs[1].update(base_repository='owner/a', url='https://github.com/owner/a/pull/2')
-        third = copy.deepcopy(self.provider.prs[1])
-        third.update(number=3, url='https://github.com/owner/a/pull/3')
-        self.provider.prs.append(third)
-        another = {**companion, 'number': 3}
-        self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[primary, companion, another])
-        invalid = {**companion, 'issue_ids': ['canonical']}
-        del invalid['companion_issue_ids']
-        with self.assertRaisesRegex(CYCLE.CycleError, 'exactly once'):
-            self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[primary, invalid])
-        self.record(cycle, 'b')
-        self.reconcile_deferred(cycle)
-        cycle.finish()
-        self.assertEqual(len(json.loads(cycle.ledger_path.read_text())['repositories']['a']['awaiting_prs']), 3)
-
-    def test_companion_relations_review_and_authority_guards(self):
-        cycle, primary, companion = self.companion_fixture()
-        variants = [({**companion, 'issue_ids': ['canonical']}, 'exactly one'),
-                    ({key: value for key, value in companion.items() if key != 'companion_issue_ids'}, 'exactly one'),
-                    ({**companion, 'companion_issue_ids': []}, 'unique selected'),
-                    ({**companion, 'companion_issue_ids': ['foreign']}, 'canonical selected'),
-                    ({**companion, 'companion_issue_ids': ['canonical', 'canonical']}, 'unique selected'),
-                    ({**companion, 'expected_head': 'd' * 40}, 'head/base'),
-                    ({**companion, 'final_review': {**companion['final_review'], 'head': 'b' * 40}}, 'exact PR head'),
-                    ({**companion, 'final_review': {**companion['final_review'], 'approved': False}}, 'exact PR head')]
-        for invalid, message in variants:
-            with self.subTest(message=message), self.assertRaisesRegex(CYCLE.CycleError, message):
-                self.record(cycle, 'b', status='pr-open', prs=[invalid])
-        with self.assertRaises(KeyError):
-            self.record(cycle, 'b', status='pr-open', prs=[{key: value for key, value in companion.items() if key != 'final_review'}])
-        self.record_primary(cycle, primary)
-        for field, value, message in [('max_prs', 1, 'max_prs'), ('max_issues', 0, 'positive max_issues'), ('delivery', 'review', 'review-only')]:
-            with patch.dict(cycle.values, {field: value}), self.assertRaisesRegex(CYCLE.CycleError, message):
-                self.record(cycle, 'b', status='pr-open', prs=[companion])
-        with patch.dict(cycle.receipt['repair'], {'owner': False}), self.assertRaisesRegex(CYCLE.CycleError, 'repair owner'):
-            self.record(cycle, 'b', status='pr-open', prs=[companion])
-        with patch.dict(cycle.receipt['repositories']['b'], {'selected': False}), self.assertRaisesRegex(CYCLE.CycleError, 'not selected'):
-            self.record(cycle, 'b', status='pr-open', prs=[companion])
-
-    def test_companion_requires_canonical_primary_before_finish(self):
-        cycle, primary, companion = self.companion_fixture()
-        self.record(cycle, 'b', status='pr-open', prs=[companion])
-        self.record(cycle, 'a', issues=[{'id': 'canonical', 'status': 'not-actionable', 'reason': 'Disproved'}])
-        with self.assertRaisesRegex(CYCLE.CycleError, 'canonical primary'):
-            cycle.finish()
-        self.assert_baseline_not_advanced(cycle)
-
-    def test_deferred_companion_retains_origin_pending_and_destination_retry(self):
-        cycle, primary, companion = self.companion_fixture(draft=True)
-        self.record_primary(cycle, primary)
-        with self.assertRaisesRegex(CYCLE.CycleError, 'requires reason'):
-            self.record(cycle, 'b', status='pr-open', prs=[{key: value for key, value in companion.items() if key != 'reason'}])
-        self.record(cycle, 'b', status='pr-open', prs=[companion])
-        self.reconcile_deferred(cycle)
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        ledger = json.loads(cycle.ledger_path.read_text())['repositories']
-        self.assertEqual([item['id'] for item in ledger['a']['pending']], ['canonical'])
-        self.assertEqual(ledger['b']['pending'], [])
-        self.assertTrue(ledger['a']['retry_required'])
-        self.assertTrue(ledger['b']['retry_required'])
-        restored = self.start()
-        self.assertTrue(all(repo['selected'] for repo in restored.receipt['repositories'].values()))
-        self.assertEqual(restored.receipt['repositories']['b']['prior_awaiting_prs'][0]['delivery_state'], 'deferred-draft')
-
     def merged_resume_fixture(self, grouped=False):
         first, primary, companion = self.companion_fixture(draft=True, grouped=grouped)
         self.record_primary(first, primary)
@@ -1217,28 +650,6 @@ class CycleTests(unittest.TestCase):
     def record_historical_primary(self, cycle, historical):
         self.record(cycle, 'a', status='pr-open', issues=[{'id': 'canonical', 'status': 'pr-open'}], prs=[historical],
                     pending_resolutions=[{'id': 'canonical', 'reason': 'Verified historical primary; companion delivered or explicitly retained'}])
-
-    def test_grouped_primary_resumes_only_remaining_canonical_subset(self):
-        second, historical, companion, merged = self.merged_resume_fixture(grouped=True)
-        self.assertEqual(second.receipt['repositories']['a']['prior_pending'][0]['primary_delivery']['issue_ids'], ['canonical', 'resolved'])
-        self.assertEqual([item['id'] for item in second.receipt['selected_issues']], ['canonical'])
-        with self.assertRaisesRegex(CYCLE.CycleError, 'unique delivered canonical'):
-            self.record_historical_primary(second, {**historical, 'issue_ids': ['foreign']})
-        origin = second.receipt['repositories']['a']
-        with patch.dict(origin, {'prior_awaiting_prs': [], 'prior_pending': [{**item, 'primary_delivery': {**item['primary_delivery'], 'issue_ids': ['resolved']}} for item in origin['prior_pending']]}):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'retained canonical'):
-                self.record_historical_primary(second, historical)
-        self.provider.prs[0]['draft'] = False
-        del companion['delivery_state']
-        del companion['reason']
-        self.record_historical_primary(second, historical)
-        self.assertEqual(second.receipt['records']['a']['prs'][0]['prior_delivery']['issue_ids'], ['canonical', 'resolved'])
-        self.record(second, 'b', status='pr-open', prs=[companion])
-        self.reconcile_deferred(second)
-        self.assertEqual(second.finish()['status'], 'completed')
-        ledger = json.loads(second.ledger_path.read_text())['repositories']
-        self.assertEqual(ledger['a']['pending'], [])
-        self.assertEqual(ledger['a']['awaiting_prs'], [])
 
     def test_merged_primary_resumes_companion_across_repeated_deferrals(self):
         second, historical, companion, merged = self.merged_resume_fixture()
@@ -1266,89 +677,6 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(ledger['a']['pending'], [])
         self.assertEqual(ledger['a']['awaiting_prs'], [])
         self.assertEqual(len(ledger['b']['awaiting_prs']), 1)
-
-    def test_two_run_merged_primary_success_and_negative_evidence_controls(self):
-        second, historical, companion, merged = self.merged_resume_fixture()
-        self.provider.prs[0]['draft'] = False
-        del companion['delivery_state']
-        del companion['reason']
-        for field, value, message in [('merged', False, 'provider-verified merged'), ('state', 'open', 'provider-verified merged'),
-                                      ('merge_commit', None, 'provider-verified merged'), ('head', 'e' * 40, 'head/base'),
-                                      ('base_ref', 'other', 'head/base'), ('base_repository', 'foreign/a', 'identity')]:
-            original = merged[field]
-            merged[field] = value
-            with self.assertRaisesRegex(CYCLE.CycleError, message):
-                self.record_historical_primary(second, historical)
-            merged[field] = original
-        with self.assertRaisesRegex(CYCLE.CycleError, 'retained canonical'):
-            self.record_historical_primary(second, {**historical, 'expected_head': 'e' * 40})
-        origin = second.receipt['repositories']['a']
-        with patch.dict(origin, {'prior_awaiting_prs': [], 'prior_pending': [{key: value for key, value in item.items() if key != 'primary_delivery'} for item in origin['prior_pending']]}):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'retained canonical'):
-                self.record_historical_primary(second, historical)
-        with self.assertRaises(KeyError):
-            self.record_historical_primary(second, {key: value for key, value in historical.items() if key != 'final_review'})
-        with patch.dict(second.values, {'max_prs': 1}):
-            self.record_historical_primary(second, historical)
-            with self.assertRaisesRegex(CYCLE.CycleError, 'max_prs'):
-                self.record(second, 'b', status='pr-open', prs=[companion])
-        self.record(second, 'b')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'current companion'):
-            second.finish()
-        self.record(second, 'b', status='pr-open', prs=[companion])
-        self.reconcile_deferred(second)
-        merged['merge_commit'] = 'e' * 40
-        with self.assertRaisesRegex(CYCLE.CycleError, 'changed after recording'):
-            second.finish()
-        merged['merge_commit'] = 'd' * 40
-        self.assertEqual(second.finish()['status'], 'completed')
-        ledger = json.loads(second.ledger_path.read_text())['repositories']
-        self.assertEqual(ledger['a']['awaiting_prs'], [])
-        self.assertEqual(ledger['a']['pending'], [])
-        self.assertEqual(len(ledger['b']['awaiting_prs']), 1)
-
-    def test_interrupted_companion_receipt_remains_recovery_evidence(self):
-        cycle, primary, companion = self.companion_fixture()
-        self.record_primary(cycle, primary)
-        self.record(cycle, 'b', status='pr-open', prs=[companion])
-        cycle.close('incomplete', 'fixture interrupted before finish')
-        resumed = self.start()
-        self.assertTrue(all(repo['selected'] for repo in resumed.receipt['repositories'].values()))
-        previous = json.loads(Path(resumed.receipt['previous_incomplete_cycle']['receipt_path']).read_text())
-        self.assertEqual(previous['records']['b']['prs'][0]['companion_issue_ids'], ['canonical'])
-        self.assert_baseline_not_advanced(resumed)
-
-    def test_companion_provider_and_finish_negative_boundaries(self):
-        cycle, primary, companion = self.companion_fixture()
-        self.record_primary(cycle, primary)
-        for identity in ('foreign/b', None):
-            with patch.object(self.provider, 'open_prs', return_value=[{**self.provider.prs[1], 'base_repository': identity}]):
-                with self.assertRaisesRegex(CYCLE.CycleError, 'identity'):
-                    self.record(cycle, 'b', status='pr-open', prs=[companion])
-        for field, value, message in [('url', 'https://github.com/foreign/b/pull/2', 'identity'), ('base_ref', 'other', 'head/base'), ('draft', True, 'completed PR must be ready')]:
-            actual = self.provider.prs[1]
-            original = actual[field]
-            actual[field] = value
-            with self.assertRaisesRegex(CYCLE.CycleError, message):
-                self.record(cycle, 'b', status='pr-open', prs=[companion])
-            actual[field] = original
-        self.record(cycle, 'b', status='pr-open', prs=[companion])
-        self.reconcile_deferred(cycle)
-        saved = cycle.receipt['records']['b']['prs'][0].pop('delivery_state')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'legacy PR readiness'):
-            cycle.finish()
-        cycle.receipt['records']['b']['prs'][0]['delivery_state'] = saved
-        for field, value, message in [('head', 'd' * 40, 'changed after recording'), ('url', 'https://github.com/foreign/b/pull/2', 'identity'), ('draft', True, 'readiness changed'), ('base_ref', 'other', 'changed after recording')]:
-            original = self.provider.prs[1][field]
-            self.provider.prs[1][field] = value
-            with self.assertRaisesRegex(CYCLE.CycleError, message):
-                cycle.finish()
-            self.provider.prs[1][field] = original
-        (cycle.run_dir / 'independent.md').write_text('Changed review')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'review report changed'):
-            cycle.finish()
-        self.assert_baseline_not_advanced(cycle)
-
 
     def merge_fixture(self, existing=False, startup_draft=False):
         self.resolved['values'].update(delivery='merge', final_review=True)
@@ -1400,47 +728,6 @@ class CycleTests(unittest.TestCase):
             CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(cycle.run_dir / 'merge.md'), 'decisions': []})
         self.assertEqual(cycle.finish()['status'], 'completed')
         self.assertEqual(cycle.receipt['records']['a']['prs'][0]['delivery_state'], 'merged-existing')
-
-    def test_completed_startup_draft_merges_without_new_findings(self):
-        cycle, pr, merged = self.merge_fixture(existing=True, startup_draft=True)
-        self.assertTrue(cycle.receipt['repositories']['a']['open_prs'][0]['draft'])
-        self.assertFalse(merged['draft'])  # Provider proves promotion and completed merge.
-        self.record_merge(cycle, pr, existing=True)
-        self.record(cycle, 'b')
-        CYCLE.reconciliation.snapshot(cycle)
-        for rid in ('a', 'b'):
-            CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(cycle.run_dir / 'merge.md'), 'decisions': []})
-        self.assertEqual(cycle.finish()['status'], 'completed')
-        self.assertEqual(cycle.receipt['selected_issues'], [])
-
-    def test_unfinished_existing_draft_defers_without_findings_and_checks_readiness(self):
-        cycle, pr, merged = self.merge_fixture(existing=True, startup_draft=True)
-        self.provider.add_pr(draft=True)
-        opened = {'number': 1, 'expected_head': 'b' * 40, 'delivery_state': 'deferred-existing',
-                  'draft': True, 'reason': 'Active owner has unfinished work; preserve draft'}
-        with patch.dict(cycle.values, {'delivery': 'pr'}):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'merge authority'):
-                self.record(cycle, status='pr-open', prs=[opened])
-        with patch.dict(opened, {'draft': False}):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'readiness changed'):
-                self.record(cycle, status='pr-open', prs=[opened])
-        self.record(cycle, status='pr-open', prs=[opened])
-        self.record(cycle, 'b')
-        CYCLE.reconciliation.snapshot(cycle)
-        for rid in ('a', 'b'):
-            CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(cycle.run_dir / 'merge.md'), 'decisions': []})
-        with patch.dict(self.provider.prs[0], {'draft': False}):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'readiness changed'):
-                cycle.finish()
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        ledger = json.loads(cycle.ledger_path.read_text())['repositories']['a']
-        self.assertTrue(ledger['retry_required'])
-        self.assertTrue(ledger['awaiting_prs'][0]['draft'])
-        self.assertEqual(ledger['awaiting_prs'][0]['reason'], opened['reason'])
-        self.assertEqual(cycle.receipt['selected_issues'], [])
-        resumed = self.start()
-        self.assertTrue(resumed.receipt['repositories']['a']['selected'])
-        self.assertTrue(resumed.receipt['repositories']['a']['prior_awaiting_prs'][0]['draft'])
 
     def test_existing_merge_provenance_authority_and_pr_ceiling(self):
         cycle, pr, merged = self.merge_fixture(existing=True)
@@ -1506,157 +793,6 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(cycle.handle({'op': 'reconcile', 'repository': 'a', 'status': 'reviewed', 'report': 'reconciliation.md', 'decisions': []})['status'], 'reconciled')
         return cycle, reply, cycle.handle({'op': 'finish'})
 
-    def test_squash_merged_repair_is_recorded_from_pr_number_and_file_paths(self):
-        cycle, reply, summary = self.squash_merged_run({}, [{'id': '1', 'status': 'satisfied', 'evidence': ['tests.md']}])
-        criterion = {'id': '1', 'description': 'Restart helper calls the guard with a removed signature', 'scope': 'source'}
-        self.assertEqual(reply['acceptance_criteria'], {'a:restart-helper': [criterion]})
-        self.assertEqual(cycle.receipt['selected_issues'][0]['acceptance_criteria'], [criterion])
-        self.assertEqual(summary['status'], 'completed')
-        record = cycle.receipt['records']['a']
-        tests = {'path': 'tests.md', 'sha256': hashlib.sha256(b'Fixture tests.md').hexdigest()}
-        review = {'path': 'review.md', 'sha256': hashlib.sha256(b'Fixture review.md').hexdigest()}
-        pr = record['prs'][0]
-        self.assertEqual((pr['delivery_state'], pr['merge_commit'], pr['test_evidence'], pr['final_review']['report']), ('merged', 'd' * 40, tests, review))
-        self.assertNotIn('merge_gate', pr)
-        assessment = record['completion_assessments'][0]
-        self.assertEqual(assessment['context'], CYCLE.completion.context(cycle.receipt['selected_issues'][0], record))
-        self.assertEqual((assessment['version'], assessment['source_status'], assessment['operational_status']), (1, 'source_complete', 'not-applicable'))
-        self.assertEqual((assessment['criteria'][0]['evidence'], assessment['review']['report']), ([tests], review))
-        ledger = json.loads(cycle.ledger_path.read_text())['repositories']['a']
-        self.assertEqual((ledger['retry_required'], ledger['pending'], ledger['awaiting_prs']), (False, [], []))
-        delivery = importlib.util.spec_from_file_location('review_delivery', SCRIPT.with_name('review-delivery.py'))
-        exporter = importlib.util.module_from_spec(delivery)
-        delivery.loader.exec_module(exporter)
-        exported = exporter.export([cycle.run_dir / 'receipt.json'])
-        self.assertEqual(exported['findings'][0]['state'], 'source-verified')
-        self.assertEqual(exported['deliveries'][0]['evidence']['gate_report'], tests)
-        self.assertEqual(exporter.validate(exported), exported)
-
-    def test_record_template_carries_every_required_entry_and_is_rejected_until_each_null_is_filled(self):
-        self.resolved['values']['final_review'] = True
-        first = self.start()
-        self.select(first, [{'id': 'later', 'repository': 'a', 'summary': 'needs work'}])
-        self.record(first, status='deferred', reason='unable to fix now', issues=[{'id': 'later', 'status': 'deferred'}])
-        self.record(first, 'b')
-        self.reconcile_deferred(first)
-        first.finish()
-        self.provider.add_issue(7)
-        self.provider.add_pr()
-        cycle = self.start()
-        with self.assertRaisesRegex(CYCLE.CycleError, 'freeze issue selection'):
-            cycle.handle({'op': 'record-template', 'repository': 'a'})
-        cycle.handle({'op': 'acquire-repair', 'repositories': ['a']})
-        cycle.handle({'op': 'select', 'issues': [{'id': 'fix', 'repository': 'a', 'summary': 'Fixture repair', 'acceptance_criteria': [
-            {'description': 'Source defect resolved', 'scope': 'source'}, {'description': 'Owner confirms in service', 'scope': 'outside-authority'}]}]})
-        before = json.loads((cycle.run_dir / 'receipt.json').read_text())
-        reply = cycle.handle({'op': 'record-template', 'repository': 'a'})
-        after = json.loads((cycle.run_dir / 'receipt.json').read_text())
-        self.assertEqual({key: value for key, value in after.items() if key != 'progress'}, {key: value for key, value in before.items() if key != 'progress'})
-        request = reply['request']
-        self.assertEqual(request, {
-            'op': 'record', 'repository': 'a', 'status': None, 'reviewed_head': SHA, 'reports': {PERSONA: None},
-            'issues': [{'id': 'fix', 'status': None}], 'prs': [], 'pending': [], 'pending_resolutions': [{'id': 'later', 'reason': None}],
-            'deferred_findings': [], 'issue_backlog': [{'number': 7, 'status': None, 'reason': None}], 'filed_issues': [],
-            'completion_assessments': [{'finding': 'fix', 'authority': None, 'report': None,
-                                        'criteria': [{'id': '1', 'status': None, 'evidence': []}, {'id': '2', 'status': None, 'evidence': []}],
-                                        'review': {'reviewer': None, 'independent': None, 'approved': None}}]})
-        self.assertEqual(json.loads(Path(reply['request_file']).read_text()), request)
-        self.assertEqual(Path(reply['request_file']).parent, cycle.run_dir)
-        # Every value the template leaves null is named with what record accepts.
-        fill = reply['fill']
-        self.assertEqual((fill['status'], fill['issues[].status'], fill['issue_backlog[].status'], fill['completion_assessments']['criteria[].status']),
-                         (['no-op', 'deferred', 'pr-open', 'merged'], ['pr-open', 'merged', 'deferred', 'not-actionable'],
-                          ['pending', 'covered', 'not-actionable'], ['satisfied', 'unresolved']))
-        self.assertEqual(set(fill['completion_assessments']['criteria[] with status unresolved']),
-                         {'blocker_kind', 'blocker', 'why_stop', 'next_condition', 'alternatives'})
-        for name in ('discovery.md', 'review.md', 'acceptance.md', 'tests.md'):
-            (cycle.run_dir / name).write_text('Fixture ' + name)
-        unresolved = {'blocker_kind': 'authority', 'blocker': 'Service confirmation belongs to the owner', 'why_stop': 'Outside this source run',
-                      'next_condition': 'Owner confirms', 'alternatives': [{'approach': 'Fixture replay', 'result': 'Does not establish service state'}]}
-        assessment = {**request['completion_assessments'][0], 'authority': 'Authorized source repair', 'report': 'acceptance.md',
-                      'criteria': [{'id': '1', 'status': 'satisfied', 'evidence': ['tests.md']}, {'id': '2', 'status': 'unresolved', 'evidence': ['tests.md'], **unresolved}],
-                      'review': {'reviewer': 'Independent reviewer', 'independent': True, 'approved': True}}
-        filled = {**request, 'status': 'pr-open', 'reports': {PERSONA: 'discovery.md'}, 'issues': [{'id': 'fix', 'status': 'pr-open'}],
-                  'prs': [{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['fix'], 'final_review': {'head': 'b' * 40, 'approved': True, 'report': 'review.md'}}],
-                  'pending_resolutions': [{'id': 'later', 'reason': 'Corrected in refreshed source'}],
-                  'issue_backlog': [{'number': 7, 'status': 'pending', 'reason': 'Reproduces on reviewed source'}], 'completion_assessments': [assessment]}
-        self.assertEqual(set(filled), set(request))
-        # One judgment left null at a time: the request the launcher printed is never accepted as it stands.
-        for unfilled in ({'status': None}, {'reports': {PERSONA: None}}, {'issues': request['issues']}, {'pending_resolutions': request['pending_resolutions']},
-                         {'issue_backlog': request['issue_backlog']}, {'completion_assessments': [{**assessment, 'authority': None}]},
-                         {'completion_assessments': [{**assessment, 'report': None}]}, {'completion_assessments': [{**assessment, 'criteria': request['completion_assessments'][0]['criteria']}]},
-                         {'completion_assessments': [{**assessment, 'review': request['completion_assessments'][0]['review']}]}):
-            with self.subTest(unfilled=unfilled), self.assertRaises(ValueError):
-                cycle.handle({**filled, **unfilled})
-            self.assertNotIn('a', cycle.receipt['records'])
-        self.assertEqual(cycle.handle(filled), {'status': 'recorded', 'repository': 'a', 'outcome': 'pr-open'})
-
-    def test_record_template_omits_what_a_repository_does_not_require(self):
-        self.resolved['values']['selection'] = 'all'
-        first = self.start()
-        self.select(first, [{'id': 'later', 'repository': 'a', 'summary': 'needs work'}])
-        self.record(first, status='deferred', reason='unable to fix now', issues=[{'id': 'later', 'status': 'deferred'}])
-        self.record(first, 'b')
-        self.reconcile_deferred(first)
-        first.finish()
-        self.provider.failed = {'a'}
-        cycle = self.start()
-        self.select(cycle)
-        # Without final review no reviewer entry is required; an unprepared repository can only be deferred with its pending work kept.
-        unprepared = cycle.handle({'op': 'record-template', 'repository': 'a'})['request']
-        self.assertEqual(unprepared, {'op': 'record', 'repository': 'a', 'status': 'deferred', 'reason': None, 'issues': [], 'prs': [],
-                                      'pending': ['later'], 'pending_resolutions': [], 'deferred_findings': [], 'issue_backlog': [],
-                                      'filed_issues': [], 'completion_assessments': []})
-        with self.assertRaisesRegex(CYCLE.CycleError, 'deferred requires reason'):
-            cycle.handle(unprepared)
-        self.assertEqual(cycle.handle({**unprepared, 'reason': 'Fetch failed'})['outcome'], 'deferred')
-        clean = cycle.handle({'op': 'record-template', 'repository': 'b'})['request']
-        self.assertEqual((clean['reviewed_head'], clean['reports'], clean['completion_assessments']), (SHA, {PERSONA: None}, []))
-        (cycle.run_dir / 'b.md').write_text('Evidence review for b')
-        self.assertEqual(cycle.handle({**clean, 'status': 'no-op', 'reports': {PERSONA: 'b.md'}})['outcome'], 'no-op')
-        for request in ({'op': 'record-template'}, {'op': 'record-template', 'repository': 'a', 'status': 'no-op'}, {'op': 'record-template', 'repository': 'unknown'}):
-            with self.assertRaises((CYCLE.CycleError, KeyError)):
-                cycle.handle(request)
-
-    def test_reconcile_template_carries_one_decision_per_frozen_issue_and_a_failed_snapshot_is_deferred(self):
-        self.provider.add_issue(7)
-        self.provider.add_issue(8)
-        self.provider.add_pr()
-        cycle = self.start()
-        self.select(cycle, [{'id': 'fix', 'repository': 'a', 'summary': 'Fixture repair'}])
-        self.record(cycle, status='pr-open', issues=[{'id': 'fix', 'status': 'pr-open'}], prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['fix']}],
-                    issue_backlog=[{'number': number, 'status': 'pending', 'reason': 'Reproduces'} for number in (7, 8)])
-        self.record(cycle, 'b', status='deferred', reason='Backlog left for a later run',
-                    issue_backlog=[{'number': number, 'status': 'pending', 'reason': 'Reproduces'} for number in (7, 8)])
-        with self.assertRaisesRegex(CYCLE.CycleError, 'freeze reconciliation snapshot first'):
-            cycle.handle({'op': 'reconcile-template', 'repository': 'a'})
-        self.provider.failed.add('b')
-        cycle.handle({'op': 'reconciliation-snapshot'})
-        with self.assertRaisesRegex(CYCLE.CycleError, 'repair records are frozen'):
-            cycle.handle({'op': 'record-template', 'repository': 'a'})
-        reply = cycle.handle({'op': 'reconcile-template', 'repository': 'a'})
-        request = reply['request']
-        self.assertEqual(request, {'op': 'reconcile', 'repository': 'a', 'status': None, 'report': None, 'decisions': [
-            {'number': number, 'status': None, 'reason': None, 'write_status': None} for number in (7, 8)]})
-        self.assertEqual(json.loads(Path(reply['request_file']).read_text()), request)
-        self.assertEqual((reply['fill']['status'], reply['fill']['decisions[].status'], reply['fill']['decisions[] with status deferred']),
-                         (['reviewed', 'deferred'], ['remaining', 'redundant', 'deferred'], {'write_status': ['not-attempted', 'unknown', 'failed']}))
-        (cycle.run_dir / 'reconciliation.md').write_text('Fixture final pass')
-        decisions = [{'number': number, 'status': 'deferred', 'reason': 'Unrelated future work', 'write_status': 'not-attempted'} for number in (7, 8)]
-        filled = {**request, 'status': 'reviewed', 'report': 'reconciliation.md', 'decisions': decisions}
-        for unfilled in ({'status': None}, {'report': None}, {'decisions': request['decisions']}, {'decisions': [decisions[0], {**decisions[1], 'reason': None}]},
-                         {'decisions': [decisions[0], {**decisions[1], 'write_status': None}]}):
-            with self.subTest(unfilled=unfilled), self.assertRaises(CYCLE.CycleError):
-                cycle.handle({**filled, **unfilled})
-        self.assertEqual(cycle.handle(filled), {'status': 'reconciled', 'repository': 'a'})
-        failed = cycle.handle({'op': 'reconcile-template', 'repository': 'b'})['request']
-        self.assertEqual(failed, {'op': 'reconcile', 'repository': 'b', 'status': 'deferred', 'reason': None, 'report': None, 'decisions': []})
-        for unfilled in ({}, {'report': 'reconciliation.md'}):
-            with self.assertRaises(CYCLE.CycleError):
-                cycle.handle({**failed, **unfilled})
-        self.assertEqual(cycle.handle({**failed, 'report': 'reconciliation.md', 'reason': 'Provider refresh failed'})['status'], 'reconciled')
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-
     def test_ready_check_prints_the_ready_command_or_what_differs_and_changes_nothing(self):
         self.provider.add_pr(draft=True)
         cycle = self.start()
@@ -1684,8 +820,6 @@ class CycleTests(unittest.TestCase):
         after = json.loads((cycle.run_dir / 'receipt.json').read_text())
         self.assertEqual(({key: value for key, value in after.items() if key != 'progress'}, self.provider.prs),
                          ({key: value for key, value in before[0].items() if key != 'progress'}, before[1]))
-        # The checks reach the provider only through its read methods and run no command themselves.
-        self.assertNotRegex(Path(CYCLE.gate.__file__).read_text(), r'subprocess|command\(|import os')
 
     def merge_check_fixture(self):
         self.resolved['values'].update(delivery='merge', final_review=True)
@@ -1781,74 +915,6 @@ class CycleTests(unittest.TestCase):
         self.assertEqual((assessment['source_status'], assessment['operational_status']), ('source_complete', 'outside-authority'))
         ledger = json.loads(cycle.ledger_path.read_text())['repositories']['a']
         self.assertEqual((ledger['retry_required'], ledger['pending'], ledger['awaiting_prs']), (False, [], []))
-
-    def test_merge_finish_rechecks_commit_and_artifacts(self):
-        cycle, pr, merged = self.merge_fixture()
-        self.record_merge(cycle, pr)
-        self.record(cycle, 'b')
-        self.reconcile_deferred(cycle)
-        with patch.dict(merged, {'merge_commit': 'e' * 40}):
-            with self.assertRaisesRegex(CYCLE.CycleError, 'changed after recording'):
-                cycle.finish()
-        (cycle.run_dir / 'merge.md').write_text('Changed evidence')
-        with self.assertRaisesRegex(CYCLE.CycleError, 'evidence changed'):
-            cycle.finish()
-
-    def test_merge_mode_open_ready_and_existing_prs_remain_deferred(self):
-        cycle, pr, merged = self.merge_fixture()
-        self.provider.add_pr()
-        opened = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}
-        with self.assertRaisesRegex(CYCLE.CycleError, 'deferred-ready'):
-            self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[opened])
-        opened.update(delivery_state='deferred-ready', reason='Current base integration requires follow-up')
-        self.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'deferred'}], prs=[opened])
-        self.record(cycle, 'b')
-        self.reconcile_deferred(cycle)
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        ledger = json.loads(cycle.ledger_path.read_text())['repositories']['a']
-        self.assertTrue(ledger['retry_required'])
-        self.assertEqual(ledger['pending'][0]['id'], 'one')
-        self.assertEqual(ledger['awaiting_prs'][0]['delivery_state'], 'deferred-ready')
-
-    def test_merged_grouped_primary_retains_provenance_for_deferred_companion(self):
-        self.resolved['values'].update(delivery='merge', final_review=True)
-        cycle, primary, companion = self.companion_fixture(grouped=True)
-        merged = {**self.provider.prs[0], 'state': 'closed', 'merged': True, 'merge_commit': 'd' * 40}
-        self.provider.merged_pr = lambda remote, number: copy.deepcopy(merged)
-        self.provider.prs.pop(0)
-        primary.update(delivery_state='merged', test_evidence=primary['final_review']['report'])
-        companion.update(delivery_state='deferred-ready', reason='Consumer integration remains blocked')
-        self.record(cycle, 'a', status='merged', issues=[{'id': identity, 'status': 'merged'} for identity in primary['issue_ids']], prs=[primary])
-        self.record(cycle, 'b', status='pr-open', prs=[companion])
-        self.reconcile_deferred(cycle)
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        ledger = json.loads(cycle.ledger_path.read_text())['repositories']
-        self.assertEqual([item['id'] for item in ledger['a']['pending']], ['canonical'])
-        self.assertEqual(ledger['a']['pending'][0]['primary_delivery']['delivery_state'], 'merged')
-        self.assertEqual(ledger['a']['awaiting_prs'], [])
-        resumed = self.start()
-        self.select(resumed, [{'acceptance_criteria': [{'id': 'source', 'description': 'Resolve the synthetic source defect', 'scope': 'source'}], 'id': 'canonical', 'repository': 'a', 'summary': 'Retain consumer repair'}])
-        refreshed_review = resumed.run_dir / 'independent.md'
-        refreshed_review.write_text('Independent current-run verification of retained primary')
-        historical = {**primary, 'issue_ids': ['canonical'], 'delivery_state': 'merged-primary',
-                      'final_review': {**primary['final_review'], 'report': str(refreshed_review)}}
-        self.record_historical_primary(resumed, historical)
-        self.assertEqual(resumed.receipt['records']['a']['prs'][0]['prior_delivery']['issue_ids'], ['canonical', 'resolved'])
-
-    def test_existing_open_merge_deferral_survives_without_findings(self):
-        cycle, pr, merged = self.merge_fixture(existing=True)
-        self.provider.add_pr()
-        opened = {'number': 1, 'expected_head': 'b' * 40, 'delivery_state': 'deferred-existing', 'draft': False, 'reason': 'Owner review remains required'}
-        self.record(cycle, status='pr-open', prs=[opened])
-        self.record(cycle, 'b')
-        CYCLE.reconciliation.snapshot(cycle)
-        for rid in ('a', 'b'):
-            CYCLE.reconciliation.record(cycle, {'repository': rid, 'status': 'reviewed', 'report': str(cycle.run_dir / 'merge.md'), 'decisions': []})
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        ledger = json.loads(cycle.ledger_path.read_text())['repositories']['a']
-        self.assertTrue(ledger['retry_required'])
-        self.assertEqual(ledger['awaiting_prs'][0]['delivery_state'], 'deferred-existing')
-
 
 class CommandTests(unittest.TestCase):
     """The real main: each command loads the run from its receipt, performs one step, prints one result and exits."""

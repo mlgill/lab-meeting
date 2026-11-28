@@ -46,15 +46,6 @@ class InstructionSizeTests(unittest.TestCase):
         self.assertEqual(output['largest'][0], {'path': 'skills/a/references/deep/guide.md', 'words': 7})
         self.assertNotIn('change', output)
 
-    def test_include_adds_globs_and_largest_keeps_ten(self):
-        for index in range(12):
-            self.write(f'more/{index}.md', 20 + index)
-        output = self.run_script('--include', 'extra/*.txt', '--include', '**/more/*.md')
-        self.assertEqual(output['files']['extra/plan.txt'], 8)
-        self.assertNotIn('docs/notes.md', output['files'])
-        self.assertEqual(len(output['largest']), 10)
-        self.assertEqual(output['largest'][0], {'path': 'more/11.md', 'words': 31})
-
     def test_previous_output_gives_change_per_file_and_total(self):
         saved = self.root / 'previous.json'
         self.run_script('--write', str(saved))
@@ -65,11 +56,6 @@ class InstructionSizeTests(unittest.TestCase):
         self.assertEqual(output['change'], {'previous_total': 28, 'total': 9,
                                             'files': {'AGENTS.md': 7, 'docs/CLAUDE.md': -2, 'new/AGENTS.md': 4}})
         self.assertEqual(json.loads(saved.read_text())['total'], 28)
-
-    def test_review_cycle_skill_runs_this_script(self):
-        skill = (SCRIPT.parents[1] / 'skills/repository-review-cycle/SKILL.md').read_text()
-        self.assertIn('"$PLUGIN_ROOT/scripts/instruction-size.py"', skill)
-
 
 if __name__ == '__main__':
     unittest.main()

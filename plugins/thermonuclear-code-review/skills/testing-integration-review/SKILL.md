@@ -64,6 +64,12 @@ change.
 
 Try to disprove each candidate with existing guards, clean controls, supported usage, caller guarantees and tests. Reproduce safely when feasible; label source-derived findings and unavailable environments honestly. Where removing or simplifying something does not fix the cause, recommend the smallest failing-before/passing-after fixture at the owning boundary and identify what its mocks still leave unverified. Do not demand live integration runs when a contract fixture proves the relevant property.
 
+## Excess tests
+
+Too many tests is a finding, the same as a missing one. A test earns its place by catching a real way the software could break for its user. Report, as `follow-up`, tests that pin internals (record shapes, hashes, key order, exact wording, mock call counts), validate the project's own data formats against forged input, repeat one path with a different constant, assert the wording of instruction files, or encode an assumption about an outside system in a mock. Name the tests and say what deleting them would lose. When repair is requested, delete them.
+
+When reviewing a repair, a fix normally adds no test or one test at the level the bug was seen. If a change adds several tests, or more test than code, ask what breakage each one catches and reject those with no answer. Never request a test for a hypothetical failure that would do no serious harm.
+
 ## Report
 
 Lead with findings ordered by consequence. For each, give the smallest location, triggering path, failure the current checks miss, evidence/disproof, and the focused repair/check. Use `blocker` for a demonstrated critical break or unsafe result; `major` for a consequential failure on a supported path that runs in normal use or has occurred; `follow-up` for bounded non-blocking concerns. A hypothetical edge case is `major` or `blocker` only under the proportion reference's serious-and-irreversible test; otherwise it is not reported.

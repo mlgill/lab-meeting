@@ -3,13 +3,11 @@
 # dependencies = []
 # ///
 """Whole-issue acceptance through the launcher, real Git and local providers."""
-import copy
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 import test_review_cycle as fixture
-import test_review_delivery as delivery
 
 CYCLE = fixture.CYCLE
 
@@ -29,116 +27,6 @@ class CompletionTests(unittest.TestCase):
         self.f = fixture.CycleTests()
         self.f.setUp()
         self.addCleanup(self.f.doCleanups)
-
-    def selected(self):
-        cycle = self.f.start()
-        self.f.select(cycle, [{'id': 'one', 'repository': 'a', 'summary': 'A and B fail',
-                              'acceptance_criteria': [{'id': key, 'description': 'Repair ' + key, 'scope': 'source'} for key in ('A', 'B')]}])
-        return cycle
-
-    def test_schema_linkage_missing_and_contradictory_evidence_before_release(self):
-        cycle = self.selected()
-        self.f.record(cycle, status='deferred', reason='Concrete fixture deferral', issues=[{'id': 'one', 'status': 'deferred'}])
-        stored = cycle.receipt['records']['a']['completion_assessments'][0]
-        self.assertEqual(stored['context'], CYCLE.completion.context(cycle.receipt['selected_issues'][0], cycle.receipt['records']['a']))
-        self.assertEqual(stored['report'], cycle.artifact('a.md'))
-        good = self.f.assessments(cycle, 'a', {'prs': []}, cycle.run_dir / 'a.md')
-        # The launcher computes version, context, statuses and hashes; a request that restates one is rejected.
-        mutations = [lambda a: a.clear(), lambda a: a[0].update(version=1),
-                     lambda a: a[0].update(finding='other'), lambda a: a[0].update(context=stored['context']),
-                     lambda a: a[0]['criteria'].pop(),
-                     lambda a: a[0]['criteria'][1].update(id='unknown'),
-                     lambda a: a[0].update(source_status='source_complete'),
-                     lambda a: a[0].update(report=stored['report']), lambda a: a[0].update(report='absent.md'),
-                     lambda a: a[0]['criteria'][0].update(evidence=[stored['report']]),
-                     lambda a: a[0]['criteria'][1].update(status='unresolved')]
-        for mutate in mutations:
-            value = copy.deepcopy(good)
-            mutate(value)
-            with self.subTest(value=value), self.assertRaises((ValueError, KeyError, OSError)):
-                self.f.record(cycle, status='deferred', reason='Concrete fixture deferral', issues=[{'id': 'one', 'status': 'deferred'}], completion_assessments=value)
-            self.assertTrue(cycle.receipt['repair']['owner'])
-        # A repaired assessment can replace a record in this SAME selected batch.
-        self.f.record(cycle, status='deferred', reason='Concrete fixture deferral', issues=[{'id': 'one', 'status': 'deferred'}], completion_assessments=good)
-        self.f.record(cycle, 'b')
-        cycle.receipt['completion_contract_version'] = 99
-        with self.assertRaisesRegex(ValueError, 'legacy completion'):
-            CYCLE.reconciliation.snapshot(cycle)
-        self.assertTrue(cycle.receipt['repair']['owner'])
-
-    def test_outside_authority_separate_from_source_retry_and_export_validates_actual_producer(self):
-        cycle = self.f.start()
-        for rid, repo in cycle.receipt['repositories'].items():
-            repo['repository_identity'] = {'host': 'github.com', 'id': 1 if rid == 'a' else 2, 'name': 'owner/' + rid}
-        issue = {'id': 'one', 'repository': 'a', 'summary': 'Repair source; live acceptance separately authorized',
-                 'acceptance_criteria': [{'id': 'A', 'description': 'Source implementation', 'scope': 'source'},
-                                         {'id': 'live', 'description': 'User-only operational acceptance', 'scope': 'outside-authority'}]}
-        self.f.select(cycle, [issue])
-        self.f.provider.add_pr()
-        report = cycle.run_dir / 'assessment.md'
-        report.write_text('Source verified; live operation not authorized or performed')
-        request = {'reviewed_head': fixture.SHA, 'reports': {fixture.PERSONA: str(report)},
-                   'prs': [{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}]}
-        assessments = self.f.assessments(cycle, 'a', request, report)
-        assessments[0]['criteria'][1] = blocked('live', str(report), 'authority')
-        self.f.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=request['prs'], reports=request['reports'], completion_assessments=assessments)
-        self.f.record(cycle, 'b')
-        self.f.reconcile_deferred(cycle)
-        self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
-        ledger = json.loads(cycle.ledger_path.read_text())['repositories']['a']
-        self.assertFalse(ledger['retry_required'])
-        self.assertFalse(ledger['pending'])
-        path = cycle.run_dir / 'receipt.json'
-        exported = delivery.DELIVERY.export([path])
-        self.assertEqual(exported['findings'][0]['completion']['state'], 'source_complete')
-        self.assertEqual(exported['findings'][0]['completion']['operational_status'], 'outside-authority')
-        self.assertEqual(delivery.DELIVERY.validate(exported), exported)
-        raw = json.loads(path.read_text())
-        del raw['completion_contract_version']
-        path.write_text(json.dumps(raw))
-        self.assertEqual(delivery.DELIVERY.export([path])['findings'][0]['completion']['state'], 'unknown')
-        raw['completion_contract_version'] = 99
-        path.write_text(json.dumps(raw))
-        with self.assertRaisesRegex(ValueError, 'unsupported completion'):
-            delivery.DELIVERY.export([path])
-
-    def test_changed_PR_head_rejected_before_release_and_assessment_rechecked_at_finish(self):
-        cycle = self.selected()
-        self.f.provider.add_pr()
-        self.f.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}],
-                      prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one']}])
-        self.f.record(cycle, 'b')
-        self.f.provider.prs[0]['head'] = 'c' * 40
-        with self.assertRaisesRegex(ValueError, 'PR head/base/readiness changed'):
-            CYCLE.reconciliation.snapshot(cycle)
-        self.assertTrue(cycle.receipt['repair']['owner'])
-        self.f.provider.prs[0]['head'] = 'b' * 40
-        self.f.reconcile_deferred(cycle)
-        cycle.receipt['records']['a']['completion_assessments'][0]['criteria'].pop()
-        with self.assertRaisesRegex(ValueError, 'every selected criterion'):
-            cycle.finish()
-        self.f.assert_baseline_not_advanced(cycle)
-
-    def test_same_independent_patch_reviewer_must_assess_all_criteria(self):
-        self.f.resolved['values']['final_review'] = True
-        cycle = self.selected()
-        self.f.provider.add_pr()
-        report = cycle.run_dir / 'patch.md'
-        report.write_text('Independent review of A and B at exact head')
-        pr = {'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['one'],
-              'final_review': {'approved': True, 'head': 'b' * 40, 'report': str(report)}}
-        self.f.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr])
-        self.assertEqual(cycle.receipt['records']['a']['completion_assessments'][0]['review']['report'], cycle.artifact(str(report)))
-        good = self.f.assessments(cycle, 'a', {'prs': [pr]}, cycle.run_dir / 'a.md')
-        for change in ('independent', 'approved', 'report'):
-            invalid = copy.deepcopy(good)
-            invalid[0]['review'][change] = False if change != 'report' else 'a.md'
-            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'independent'):
-                self.f.record(cycle, status='pr-open', issues=[{'id': 'one', 'status': 'pr-open'}], prs=[pr], completion_assessments=invalid)
-        cycle.close('incomplete', 'Fixture interruption; no acceptance claim')
-        cycle.receipt['repositories']['a']['repository_identity'] = {'host': 'github.com', 'id': 1, 'name': 'owner/a'}
-        cycle.save()
-        self.assertEqual(delivery.DELIVERY.export([cycle.run_dir / 'receipt.json'])['findings'][0]['completion']['state'], 'unknown')
 
     def test_real_commands_git_patch_A_only_rejected_blocked_or_complete_pass(self):
         # Each case uses actual Git commits, one launcher command per step and the

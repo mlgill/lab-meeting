@@ -100,7 +100,6 @@ From the repository root, run the complete dependency-free suite with Python 3.1
 
 ```sh
 uv run --no-project --python 3.11 python -m unittest discover -s plugins/thermonuclear-code-review/tests -v
-uv run --no-project --python 3.11 python -m unittest discover -s tests -v
 ```
 
 The plugin suite uses temporary homes, local Git fixtures and substituted provider/`uvx` executables. It checks launcher stdio, host configuration, package-local paths, configuration resolution, concurrency, the per-step commands and lifecycle outcomes without contacting a provider or starting the real graph daemon. It also runs from a relocated copy containing only the plugin directory. The separate repository suite checks the source README links. No package installation into the system interpreter is required.

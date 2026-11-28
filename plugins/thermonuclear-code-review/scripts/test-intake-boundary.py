@@ -109,7 +109,7 @@ reasoning_effort = "medium"
                     assert summary['repositories'][0]['configuration']['remote'] == remote
                     assert cycle.resolved['selection']['job'] == job
                     assert cycle.receipt['repositories'][alias]['preparation'] == 'ready'
-                    for operation in ({'op': 'acquire-repair'}, {'op': 'select', 'issues': [{'id': 'forbidden', 'repository': alias, 'summary': 'forbidden'}]}):
+                    for operation in ({'op': 'acquire-repair', 'repositories': [alias]}, {'op': 'select', 'issues': [{'id': 'forbidden', 'repository': alias, 'summary': 'forbidden'}]}):
                         try:
                             cycle.handle(operation)
                         except cycle_module.CycleError as error:

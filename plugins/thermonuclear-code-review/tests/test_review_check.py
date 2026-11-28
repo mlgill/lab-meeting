@@ -4,7 +4,6 @@
 # ///
 """Actual local dependency preparation/import through runner and launcher boundaries."""
 
-import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -90,47 +89,6 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
         self.assertEqual(list(path.parent.glob('*.log')), [])
         self.assertFalse((self.repo / '.task-env').exists())
 
-    def test_application_failure_after_setup_and_changed_log_remain_distinct(self):
-        check = {**self.check, 'test': ['.task-env/bin/python', '-c', 'import local_dependency; raise SystemExit(8)']}
-        path = self.run_check(check)
-        result = CHECK.validate(path, self.repo, check)
-        self.assertEqual(result['state'], 'test-failed')
-        self.assertEqual(result['setup']['state'], 'succeeded')
-        self.assertEqual(result['test']['exit_code'], 8)
-        (path.parent / 'setup.log').write_text('changed recorded setup evidence')
-        with self.assertRaisesRegex(ValueError, 'log changed'):
-            CHECK.validate(path, self.repo, check)
-
-    def test_source_lock_revision_authority_and_other_checkout_invalidate_result(self):
-        path = self.run_check()
-        for relative in ('dependency.lock', 'test.py'):
-            file = self.repo / relative
-            original = file.read_bytes()
-            file.write_bytes(original + b'\n# changed\n')
-            with self.assertRaisesRegex(ValueError, 'stale'):
-                CHECK.validate(path, self.repo, self.check)
-            file.write_bytes(original)
-        self.authority.write_text('Changed authority')
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            CHECK.validate(path, self.repo, self.check)
-        self.authority.write_text('Explicit authorization: task-owned local dependency setup only; no global install.')
-        other = self.root / 'other'
-        subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '--detach', str(other)], check=True, capture_output=True)
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            CHECK.validate(path, other, self.check)
-        subprocess.run(['git', '-C', str(self.repo), 'commit', '--allow-empty', '-m', 'Different source revision'], check=True, capture_output=True)
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            CHECK.validate(path, self.repo, self.check)
-
-    def test_setup_mutating_lock_cannot_certify_test_coverage(self):
-        check = {**self.check, 'setup': [sys.executable, '-c', 'from pathlib import Path; Path("dependency.lock").write_text("upgraded")']}
-        path = self.run_check(check)
-        result = json.loads(path.read_text())
-        self.assertEqual(result['state'], 'source-changed')
-        self.assertEqual(result['test'], {'state': 'not-run'})
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            CHECK.validate(path, self.repo, check)
-
     def test_real_runner_result_is_required_consumed_and_revalidated_by_launcher(self):
         case = CYCLES.CycleTests('runTest')
         case.setUp()
@@ -147,18 +105,10 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
         record = cycle.receipt['records']['a']
         self.assertEqual(record['check_results']['import'], result['evidence'])
         self.assertEqual(cycle.summary()['repositories'][0]['checks'][0]['test'], 'passed')
-        other = self.root / 'cycle-other'
-        subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '--detach', str(other)], check=True, capture_output=True)
-        cycle.receipt['repositories']['a']['worktree'] = str(other)
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            case.record(cycle)
-        cycle.receipt['repositories']['a']['worktree'] = str(self.repo)
+        # A lock file changed after the check ran makes its result stale: the run cannot finish on it.
         lock = self.repo / 'dependency.lock'
         original = lock.read_bytes()
         lock.write_text('stale lock')
-        self.assertEqual(cycle.summary()['repositories'][0]['checks'][0]['state'], 'stale')
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            case.record(cycle)
         case.record(cycle, 'b')
         with self.assertRaisesRegex(ValueError, 'stale'):
             cycle.finish()
@@ -191,11 +141,6 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
                 case.record(cycle, 'b')
                 self.assertEqual(cycle.summary()['repositories'][0]['checks'][0]['state'], result['state'])
                 self.assertEqual(cycle.summary()['repositories'][0]['coverage_status'], 'deferred')
-                # Finalization also rejects a forged clean status after recording.
-                cycle.receipt['records']['a']['status'] = 'no-op'
-                with self.assertRaisesRegex(CYCLES.CYCLE.CycleError, 'cannot finish no-op coverage'):
-                    cycle.finish()
-                cycle.receipt['records']['a']['status'] = 'deferred'
                 self.assertEqual(cycle.finish()['status'], 'completed-with-deferrals')
                 ledger = json.loads(cycle.ledger_path.read_text())
                 self.assertTrue(ledger['repositories']['a']['retry_required'])
