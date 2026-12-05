@@ -164,7 +164,8 @@ read_only = true
 - `window_days`: required positive integer; the period of records the review considers.
 - `paths`: nonempty array. Each entry has exactly `id` and absolute `path`. A
   path names a file, a directory (its direct files are read), or a `*` wildcard
-  pattern. The recursive `**` wildcard is rejected. `~` is not expanded.
+  pattern. The recursive `**` wildcard is rejected. `~` is not expanded. A log
+  of operator corrections or of messages sent to the operator is an ordinary path.
 - `commands`: nonempty array. Each entry has exactly `id`, nonempty string array
   `argv`, and `read_only = true`. Any other `read_only` value, or its absence, is
   an error: the declaration is the configuration owner's statement, made after
