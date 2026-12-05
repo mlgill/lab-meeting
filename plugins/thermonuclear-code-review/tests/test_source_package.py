@@ -23,7 +23,7 @@ class SourcePackageTests(unittest.TestCase):
             self.assertEqual(codex[field], claude[field], field)
         # The release script rewrites this line when it bumps the version.
         for manifest in (codex, claude):
-            self.assertEqual(manifest["version"], "0.13.7")
+            self.assertEqual(manifest["version"], "0.13.8")
         self.assertTrue((PLUGIN / codex["skills"]).is_dir())
         self.assertTrue((PLUGIN / codex["mcpServers"]).is_file())
 
