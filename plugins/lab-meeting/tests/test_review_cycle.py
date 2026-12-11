@@ -891,7 +891,7 @@ class CycleTests(unittest.TestCase):
         (cycle.run_dir / 'empty.md').write_text('')
         for invalid, message in (({**request, 'review': 'missing.md'}, None), ({**request, 'test_evidence': 'empty.md'}, 'must not be empty'),
                                  ({**request, 'repository': 'b'}, 'repair ownership'),
-                                 ({key: value for key, value in request.items() if key != 'review'}, 'takes repository'),
+                                 ({key: value for key, value in request.items() if key != 'review'}, 'missing: review'),
                                  ({**request, 'extra': 1}, 'takes repository'),
                                  ({**request, 'expected_head': 'b' * 12}, 'full commit SHA')):
             with self.subTest(invalid=invalid), self.assertRaisesRegex((CYCLE.CycleError, OSError), message or ''):
@@ -951,12 +951,13 @@ class CommandTests(unittest.TestCase):
         for rid in ('a', 'b'):
             request = self.record_request(packet, rid, reason=reason)
             if rid == 'a':
-                missing = dict(request)
-                del missing['completion_assessments']
+                absent = ('status', 'reports', 'completion_assessments')
+                missing = {key: value for key, value in request.items() if key not in absent}
                 before = receipt_path.read_bytes()
                 code, rejected = self.fixture.command('op', '--run-id', run_id, json.dumps(missing))
                 self.assertEqual(code, 2)
-                self.assertIn('explicit completion_assessments', rejected['error'])
+                for field in absent:
+                    self.assertIn(field, rejected['error'])
                 self.assertEqual(receipt_path.read_bytes(), before)
             request_file.write_text(json.dumps(request, ensure_ascii=rid == 'a'))
             self.assertEqual(self.fixture.command('op', '--run-id', run_id, '--request-file', str(request_file)),

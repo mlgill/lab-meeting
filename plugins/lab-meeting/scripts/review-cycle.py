@@ -1565,7 +1565,7 @@ class Cycle:
             self.closed = True
 
     def handle(self, request, take_over=False):
-        require(type(request) is dict, 'request must be a JSON object')
+        check_request(request)
         op = request['op']
         if op == 'summary':
             return self.summary()
@@ -1601,6 +1601,47 @@ class Cycle:
         raise CycleError('unknown operation')
 
 
+# The fields each operation's handler reads on every path, with the JSON type it needs (None: any type).
+# A request lacking one, or holding one of another type, is refused before the handler acts.
+REQUEST_FIELDS = {
+    'summary': {},
+    'acquire-repair': {'repositories': list},
+    'reconciliation-snapshot': {},
+    'reconcile': {'repository': str, 'status': str, 'report': str, 'decisions': list},
+    'select': {'issues': list},
+    'record': {'repository': str, 'status': None, 'reviewed_head': None, 'reports': dict, 'issues': list, 'prs': list,
+               'pending': list, 'pending_resolutions': list, 'deferred_findings': list, 'issue_backlog': list,
+               'filed_issues': list, 'completion_assessments': list},
+    'record-template': {'repository': str},
+    'reconcile-template': {'repository': str},
+    'run-check': {'repository': str, 'check': None},
+    'declare-deliveries': {'deliveries': list},
+    'refresh-prs': {'repository': str},
+    'ready-check': {'repository': str, 'number': int, 'expected_head': str},
+    'merge-check': {'repository': str, 'number': int, 'expected_head': str, 'test_evidence': str, 'review': str},
+    'finish': {},
+    'abort': {},
+}
+# A deferred record may omit these: it reviewed no source. When present they still have their type.
+DEFERRED_RECORD_MAY_OMIT = ('reviewed_head', 'reports')
+JSON_TYPES = {str: 'a string', list: 'an array', dict: 'an object', int: 'an integer'}
+
+
+def check_request(request):
+    """Refuse a request without an operation's fields, naming all of them, before anything is loaded or written."""
+    require(type(request) is dict, 'request must be a JSON object')
+    require('op' in request, 'request is missing: op')
+    op = request['op']
+    require(type(op) is str and op in REQUEST_FIELDS, 'unknown operation')
+    fields = REQUEST_FIELDS[op]
+    optional = DEFERRED_RECORD_MAY_OMIT if op == 'record' and request.get('status') == 'deferred' else ()
+    missing = [field for field in fields if field not in request and field not in optional]
+    wrong = [f'{field} must be {JSON_TYPES[kind]}' for field, kind in fields.items()
+             if field in request and kind is not None and type(request[field]) is not kind]
+    problems = ([f'is missing: {", ".join(missing)}'] if missing else []) + ([f'has the wrong type: {", ".join(wrong)}'] if wrong else [])
+    require(not problems, f'{op} request ' + '; '.join(problems))
+
+
 def emit(value):
     print(json.dumps(value, sort_keys=True), flush=True)
 
@@ -1634,6 +1675,7 @@ def main():
             request = json.loads(args.request if args.request is not None else Path(args.request_file).read_text())
             require(not args.take_over or type(request) is dict and request.get('op') == 'acquire-repair',
                     '--take-over applies to an acquire-repair request only')
+            check_request(request)  # Loading a run can write its receipt and ledger; a malformed request writes nothing.
             cycle = Cycle.load(args.config, args.job, args.run_id)
             emit(cycle.handle(request, args.take_over))
         else:
@@ -1645,7 +1687,7 @@ def main():
     except Busy as error:
         emit({'status': 'busy', 'error': str(error)})
         return 75
-    except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
+    except (CycleError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         emit({'status': 'error', 'error': str(error)})
         return 2
     finally:
