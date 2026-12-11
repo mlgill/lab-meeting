@@ -351,5 +351,22 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(repo['prior_awaiting_prs'][0]['issue_ids'], ['fix'])
         self.assertEqual(later.summary()['previous_incomplete_cycle']['run_id'], interrupted.run_id)
 
+    def test_clean_run_after_aborted_run_with_recorded_pr_is_not_left_marked_for_retry(self):
+        self.f.complete_clean(self.f.start())
+        self.f.provider.add_issue()
+        interrupted = self.f.start()
+        for step in STEPS[:3]:
+            step(self.f, interrupted)
+        self.f.record(interrupted, 'a', status='pr-open', issues=[{'id': 'fix', 'status': 'pr-open'}],
+                      prs=[{'number': 1, 'expected_head': 'b' * 40, 'issue_ids': ['fix']}],
+                      issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Fixture patch covers trigger', 'pr_number': 1}])
+        interrupted.handle({'op': 'abort'})
+        later = self.f.start()
+        self.f.select(later)
+        self.f.record(later, 'a', issue_backlog=[{'number': 7, 'status': 'covered', 'reason': 'Fixture patch covers trigger', 'pr_number': 1}])
+        self.f.record(later, 'b', issue_backlog=[{'number': 7, 'status': 'not-actionable', 'reason': 'Fixture issue belongs to a'}])
+        self.assertEqual(later.handle({'op': 'finish'})['status'], 'completed')
+        self.assertFalse(self.ledger()['repositories']['a']['retry_required'])
+
 if __name__ == '__main__':
     unittest.main()
