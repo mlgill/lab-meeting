@@ -1556,6 +1556,17 @@ class CommandTests(unittest.TestCase):
         code, reply = self.fixture.command("op", "--run-id", run_id, '{"op":"summary"}')
         self.assertEqual((code, reply["error"]), (2, "cannot continue: run already finished"))
 
+    def test_status_on_a_job_with_no_state_directory_returns_an_empty_run_list(self):
+        # The skill runs status first; on a job's first run the launcher has not yet created state_dir.
+        state = self.fixture.root / "state"
+        self.assertFalse(os.path.lexists(state))
+        self.assertEqual(self.fixture.command("status"), (0, {"job": "weekly", "runs": []}))
+        # Only that listing changes: a named run still needs recorded runs, and a shared directory is refused.
+        self.assertEqual(self.fixture.command("status", "--run-id", "0" * 32)[0], 2)
+        state.mkdir(mode=0o755)
+        state.chmod(0o755)
+        self.assertEqual(self.fixture.command("status")[0], 2)
+
     def test_abort_ends_the_run_and_later_commands_are_refused(self):
         _, packet = self.fixture.command("manual")
         code, reply = self.fixture.command("op", "--run-id", packet["run_id"], '{"op":"abort"}')

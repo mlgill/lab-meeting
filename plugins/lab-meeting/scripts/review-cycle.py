@@ -152,11 +152,17 @@ def resume_blocker(receipt):
     return None
 
 
-def job_state(config, job, *, plugin_root=None, resolver=None):
-    """Locate an existing job state directory; the run's pinned receipt governs everything else."""
+def job_state(config, job, *, plugin_root=None, resolver=None, missing_ok=False):
+    """Locate an existing job state directory; the run's pinned receipt governs everything else.
+
+    With `missing_ok`, an absolute path where nothing exists yet gives None:
+    the job has never started a run.
+    """
     root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parents[1]
     resolve = resolver if resolver is not None else load_resolver(root)
     state = Path(resolve(Path(config).expanduser().resolve(), job)["values"]["state_dir"])
+    if missing_ok and state.is_absolute() and not os.path.lexists(state):
+        return None
     require(state.is_absolute() and not state.is_symlink() and state.is_dir(), "state_dir has no recorded runs")
     require(
         state.stat().st_uid == os.getuid() and state.stat().st_mode & 0o077 == 0,
@@ -212,7 +218,9 @@ def describe_run(state, receipt):
 
 def run_status(config, job, run_id=None, *, plugin_root=None, resolver=None):
     """Read-only: one named run, or every unfinished run of the job, oldest first."""
-    state = job_state(config, job, plugin_root=plugin_root, resolver=resolver)
+    state = job_state(config, job, plugin_root=plugin_root, resolver=resolver, missing_ok=run_id is None)
+    if state is None:
+        return {"job": job, "runs": []}
     if run_id is not None:
         return {"job": job, "runs": [describe_run(state, read_run(state, job, run_id))]}
     runs = []
