@@ -7,7 +7,6 @@
 import fcntl
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import stat
@@ -15,11 +14,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 LAUNCHER = PLUGIN / "scripts" / "code-graph.py"
-FAKE_UVX = r'''#!/usr/bin/env python3
+FAKE_UVX = r"""#!/usr/bin/env python3
 import json
 import os
 import signal
@@ -45,7 +44,7 @@ elif os.environ["CG_TEST_MODE"] == "refuse":
     sys.exit(1)
 else:
     raise ValueError("unknown test mode")
-'''
+"""
 
 
 class LauncherTests(unittest.TestCase):
@@ -65,14 +64,16 @@ class LauncherTests(unittest.TestCase):
         self.env = dict(os.environ)
         if "CBM_RUNTIME_DIR" in self.env:
             del self.env["CBM_RUNTIME_DIR"]
-        self.env.update({
-            "HOME": str(self.home),
-            "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
-            "CBM_CACHE_DIR": "unchanged graph cache",
-            "UV_CACHE_DIR": "unchanged uv cache",
-            "CG_TEST_MODE": "record",
-            "CG_TEST_EXIT": "0",
-        })
+        self.env.update(
+            {
+                "HOME": str(self.home),
+                "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
+                "CBM_CACHE_DIR": "unchanged graph cache",
+                "UV_CACHE_DIR": "unchanged uv cache",
+                "CG_TEST_MODE": "record",
+                "CG_TEST_EXIT": "0",
+            }
+        )
         self.runtime = self.home / ".local" / "state" / "cbm"
 
     def tearDown(self):
@@ -82,8 +83,12 @@ class LauncherTests(unittest.TestCase):
         if command is None:
             command = [sys.executable, str(LAUNCHER)]
         return subprocess.run(
-            [*command, *args], cwd=self.cwd, env=self.env,
-            input="stdin sentinel\n", capture_output=True, text=True,
+            [*command, *args],
+            cwd=self.cwd,
+            env=self.env,
+            input="stdin sentinel\n",
+            capture_output=True,
+            text=True,
         )
 
     def assert_failure(self, result, text):
@@ -127,8 +132,12 @@ class LauncherTests(unittest.TestCase):
         self.env["CG_TEST_MODE"] = "wait"
         with subprocess.Popen(
             [sys.executable, str(LAUNCHER), "--tool-profile=analysis"],
-            cwd=self.cwd, env=self.env, stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            cwd=self.cwd,
+            env=self.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         ) as process:
             try:
                 record = json.loads(process.stdout.readline())
@@ -159,14 +168,18 @@ class LauncherTests(unittest.TestCase):
         return cohort
 
     def snapshot(self, directory):
-        return {path.name: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns) for path in directory.iterdir()}
+        return {
+            path.name: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns) for path in directory.iterdir()
+        }
 
     def test_preflight_reports_available_from_one_real_client_request(self):
         self.assertEqual(self.preflight(), {"state": "available"})
         # The request used the same pin and runtime as any other launch; stdin is not forwarded.
         self.env["CG_TEST_EXIT"] = "0"
         record = json.loads(self.run_launcher("cli", "list_projects").stdout.split("\n", 1)[0])
-        self.assertEqual(record["argv"], ["--from", "codebase-memory-mcp==0.11.0", "codebase-memory-mcp", "cli", "list_projects"])
+        self.assertEqual(
+            record["argv"], ["--from", "codebase-memory-mcp==0.11.0", "codebase-memory-mcp", "cli", "list_projects"]
+        )
         # Only the exact single argument is the launcher's own verb.
         forwarded = self.run_launcher("launcher-preflight", "extra")
         self.assertEqual(json.loads(forwarded.stdout.split("\n", 1)[0])["argv"][-2:], ["launcher-preflight", "extra"])
@@ -188,14 +201,24 @@ class LauncherTests(unittest.TestCase):
 
     def test_preflight_names_leftover_records_of_dead_daemon_without_touching_them(self):
         key = "c888acc3ae367a1e"
-        cohort = self.cohort(f"cbm-{key}.lifetime.lock", f"cbm-{key}.lock", f"cbm-{key}.sock.identity", f"cbm-{key}.anc",
-                             "cbm-version-cohort-daemon-v1.lock")
+        cohort = self.cohort(
+            f"cbm-{key}.lifetime.lock",
+            f"cbm-{key}.lock",
+            f"cbm-{key}.sock.identity",
+            f"cbm-{key}.anc",
+            "cbm-version-cohort-daemon-v1.lock",
+        )
         before = self.snapshot(cohort)
         self.env["CG_TEST_MODE"] = "refuse"
         report = self.preflight()
         self.assertEqual((report["state"], report["condition"]), ("unavailable", "leftover-runtime-records"))
         # The report names the directory and the leftover files, and keeps the client's own refusal.
-        for text in (str(cohort), f"cbm-{key}.sock.identity", f"cbm-{key}.anc", "pre-coordination or unverified CBM generation is active"):
+        for text in (
+            str(cohort),
+            f"cbm-{key}.sock.identity",
+            f"cbm-{key}.anc",
+            "pre-coordination or unverified CBM generation is active",
+        ):
             self.assertIn(text, report["error"])
         self.assertEqual(self.snapshot(cohort), before)
         # A refusal while a daemon holds its lifetime lock is a live generation, not leftovers.
@@ -215,9 +238,11 @@ class LauncherTests(unittest.TestCase):
         cohort = self.cohort()
         for denied in (self.runtime, cohort):
             # Directory modes allow the write; the process is denied it, as inside a sandbox.
-            code = ("import os, runpy, sys; real = os.access; denied = sys.argv[2]; "
-                    "os.access = lambda path, mode, **kw: False if str(path) == denied else real(path, mode, **kw); "
-                    "sys.argv = [sys.argv[1], *sys.argv[3:]]; runpy.run_path(sys.argv[0], run_name='__main__')")
+            code = (
+                "import os, runpy, sys; real = os.access; denied = sys.argv[2]; "
+                "os.access = lambda path, mode, **kw: False if str(path) == denied else real(path, mode, **kw); "
+                "sys.argv = [sys.argv[1], *sys.argv[3:]]; runpy.run_path(sys.argv[0], run_name='__main__')"
+            )
             command = [sys.executable, "-c", code, str(LAUNCHER), str(denied)]
             with self.subTest(denied=denied.name):
                 result = self.run_launcher("cli", "list_projects", command=command)
@@ -237,12 +262,15 @@ class LauncherTests(unittest.TestCase):
             launch = json.loads((PLUGIN / filename).read_text())["mcpServers"]["codebase-memory-mcp"]
             args = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin)) for arg in launch["args"]]
             cwd = plugin / launch["cwd"] if "cwd" in launch else self.cwd
-            result = subprocess.run([launch["command"], *args], cwd=cwd, env=self.env, input="", capture_output=True, text=True)
+            result = subprocess.run(
+                [launch["command"], *args], cwd=cwd, env=self.env, input="", capture_output=True, text=True
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
             records.append(json.loads(result.stdout))
         self.assertEqual(records[0]["argv"], records[1]["argv"])
         self.assertEqual(records[0]["runtime"], records[1]["runtime"])
         self.assertEqual(records[0]["argv"][-1], "--tool-profile=analysis")
+
 
 if __name__ == "__main__":
     unittest.main()

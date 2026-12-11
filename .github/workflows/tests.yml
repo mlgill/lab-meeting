@@ -20,6 +20,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Lint and format check
+        if: runner.os == 'Linux'
+        run: |
+          uvx ruff@0.17.7 check .
+          uvx ruff@0.17.7 format --check .
       - name: Python tests
         run: uv run --no-project --python 3.11 python -m unittest discover -s plugins/lab-meeting/tests -v
       - name: Node tests

@@ -6,19 +6,19 @@
 
 import importlib.util
 import json
-from pathlib import Path
 import re
 import unittest
+from pathlib import Path
 from urllib.parse import unquote
-
 
 PLUGIN = Path(__file__).resolve().parents[1]
 
 
 class SourcePackageTests(unittest.TestCase):
     def test_both_host_manifests_name_one_release_and_point_at_shipped_skills_and_graph_config(self):
-        codex, claude = [json.loads((PLUGIN / host / "plugin.json").read_text())
-                         for host in (".codex-plugin", ".claude-plugin")]
+        codex, claude = [
+            json.loads((PLUGIN / host / "plugin.json").read_text()) for host in (".codex-plugin", ".claude-plugin")
+        ]
         for field in ("name", "version", "repository"):
             self.assertEqual(codex[field], claude[field], field)
         self.assertTrue((PLUGIN / codex["skills"]).is_dir())

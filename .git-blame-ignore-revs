@@ -1,0 +1,5 @@
+# Commits that only reformat code; git blame skips them.
+# Needs a merge commit (not squash) so this hash stays in main history.
+# Use: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# ruff format of every Python file
+347e983f13ca549a5d9290723e08e961fe87a3be
