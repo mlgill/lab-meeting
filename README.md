@@ -1,5 +1,7 @@
 # lab-meeting
 
+[![tests](https://github.com/mlgill/lab-meeting/actions/workflows/tests.yml/badge.svg)](https://github.com/mlgill/lab-meeting/actions/workflows/tests.yml)
+
 A plugin for Claude Code and Codex with five code review personas and a scripted review cycle. A persona is a skill that reviews a diff or a repository for one kind of problem and reports its findings in a fixed JSON shape. The review cycle runs the personas over the repositories named in one configuration file, by hand or on a schedule, files what they find as GitHub issues, and repairs a bounded number of those issues through pull requests.
 
 ## Why "lab-meeting"
