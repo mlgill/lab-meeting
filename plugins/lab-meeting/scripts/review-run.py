@@ -7,12 +7,12 @@
 import argparse
 import importlib.util
 import json
-from pathlib import Path
 import platform
 import re
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 _spec = importlib.util.spec_from_file_location("review_check", Path(__file__).with_name("review-check.py"))
@@ -256,7 +256,10 @@ def outcome_requirements(selected_personas, values, label):
 
 
 def priorities_document(values, sources, config, path, job_id, job):
-    """Record the configured priorities path. Every persona ranks by it, so a configured path must be a nonempty file."""
+    """Record the configured priorities path.
+
+    Every persona ranks by it, so a configured path must be a nonempty file.
+    """
     if job is not None and "priorities" in job:
         values["priorities"], sources["priorities"] = job["priorities"], f"{path}:jobs.{job_id}.priorities"
     elif "priorities" in config:

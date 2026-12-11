@@ -14,3 +14,8 @@ per-file-target-version = { "plugins/lab-meeting/scripts/code-graph.py" = "py39"
 
 [lint]
 select = ["E", "F", "I", "B", "UP"]
+
+# B023: the flagged closures are test doubles and callbacks that run inside the loop iteration that
+# defines them; binding the loop variable through default arguments would change their call signatures.
+# B905: zip(..., strict=True) would raise on unequal lengths, which changes behavior; strict=False adds noise.
+ignore = ["B023", "B905"]

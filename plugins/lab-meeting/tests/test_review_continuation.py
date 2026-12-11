@@ -2,16 +2,20 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Runs continued from their receipt: durable progress, each step in a new OS process, repair ownership in the receipt."""
+"""Runs continued from their receipt.
+
+Covers durable progress, each step in a new OS process, and repair ownership in the receipt.
+"""
 
 import copy
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
 import test_review_cycle as fixture
 
 CYCLE = fixture.CYCLE

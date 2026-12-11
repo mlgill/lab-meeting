@@ -5,11 +5,11 @@
 """Count the words of instruction files an agent reads in a checkout. Measures; never judges."""
 
 import argparse
-from fnmatch import fnmatch
 import json
 import os
-from pathlib import Path
 import sys
+from fnmatch import fnmatch
+from pathlib import Path
 
 NAMES = {"SKILL.md", "AGENTS.md", "CLAUDE.md"}
 SKIPPED = {"node_modules", ".git", "vendor", "vendored", "third_party", "fixtures", "__fixtures__", "testdata"}

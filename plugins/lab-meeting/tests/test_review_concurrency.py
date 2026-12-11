@@ -7,10 +7,11 @@
 import copy
 import json
 import os
-from pathlib import Path
 import signal
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
 import test_review_cycle as fixture
 
 CYCLE = fixture.CYCLE

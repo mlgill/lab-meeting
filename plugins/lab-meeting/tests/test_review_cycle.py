@@ -10,15 +10,15 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import isolated_git  # noqa: F401  (empty global Git configuration)
-from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/review-cycle.py"
 SPEC = importlib.util.spec_from_file_location("review_cycle", SCRIPT)
@@ -564,7 +564,10 @@ class CycleTests(unittest.TestCase):
     def test_graph_unavailable_marks_run_degraded_with_launcher_error_text(self):
         error = "no daemon holds a lifetime lock in /fixture/cbm-daemon-1, but it contains runtime records"
         self.probe(
-            f'import json, sys\nprint(json.dumps({{"state": "unavailable", "condition": "leftover-runtime-records", "error": {error!r}}}))\nsys.exit(3)\n'
+            "import json, sys\n"
+            'print(json.dumps({"state": "unavailable", "condition": "leftover-runtime-records", '
+            f'"error": {error!r}}}))\n'
+            "sys.exit(3)\n"
         )
         cycle = self.start()
         self.assertEqual(self.probe_exit(cycle), 3)
@@ -614,7 +617,8 @@ class CycleTests(unittest.TestCase):
             [sys.executable, "/pinned/plugin/scripts/code-graph.py", "launcher-preflight"],
         )
         (self.plugin / "scripts/code-graph.py").write_text(
-            'import sys\nassert sys.argv[1:] == ["launcher-preflight"]\nprint(__file__, file=sys.stderr)\nprint(\'{"state": "available"}\')\n'
+            'import sys\nassert sys.argv[1:] == ["launcher-preflight"]\n'
+            'print(__file__, file=sys.stderr)\nprint(\'{"state": "available"}\')\n'
         )
         self.graph_probe = None
         cycle = self.start()
@@ -1390,7 +1394,8 @@ class CycleTests(unittest.TestCase):
         ]:
             with self.subTest(field=field, value=value), patch.dict(live, {field: value}):
                 self.assertEqual(cycle.handle(request), {"status": "stop", "differs": [differs]})
-        # A required check that is failing or pending: the provider reports the PR blocked, and the reply names the checks.
+        # A required check that is failing or pending: the provider reports the PR blocked,
+        # and the reply names the checks.
         for state in ("failure", "in_progress"):
             required = [{"name": "unit", "state": "success"}, {"name": "integration", "state": state}]
             with (

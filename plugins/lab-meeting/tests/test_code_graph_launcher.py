@@ -7,7 +7,6 @@
 import fcntl
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import stat
@@ -15,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 LAUNCHER = PLUGIN / "scripts" / "code-graph.py"

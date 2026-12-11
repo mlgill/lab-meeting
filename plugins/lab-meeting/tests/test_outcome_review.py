@@ -7,6 +7,7 @@
 import copy
 import json
 import unittest
+
 import test_review_cycle as fixture
 
 CYCLE = fixture.CYCLE

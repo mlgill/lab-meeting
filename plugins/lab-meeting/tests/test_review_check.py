@@ -6,11 +6,11 @@
 
 import importlib.util
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import isolated_git  # noqa: F401  (empty global Git configuration)
 
@@ -48,13 +48,15 @@ class PreparationTests(unittest.TestCase):
             + """import pathlib, shutil, subprocess, sys, venv
 venv.EnvBuilder(with_pip=False).create('.task-env')
 python = pathlib.Path('.task-env/bin/python')
-site = subprocess.check_output([str(python), '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'], text=True).strip()
+code = 'import sysconfig; print(sysconfig.get_path("purelib"))'
+site = subprocess.check_output([str(python), '-c', code], text=True).strip()
 shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
 """
         )
         (self.repo / "test.py").write_text(
             header
-            + 'from local_dependency import VALUE\nassert VALUE == "prepared"\nprint("actual dependency import passed")\n'
+            + 'from local_dependency import VALUE\nassert VALUE == "prepared"\n'
+            + 'print("actual dependency import passed")\n'
         )
         for args in (
             ["init"],

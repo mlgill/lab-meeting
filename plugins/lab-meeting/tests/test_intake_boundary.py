@@ -5,8 +5,8 @@
 """Run the consumer intake handoff check that other repositories call."""
 
 import importlib.util
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 import isolated_git  # noqa: F401  (empty global Git configuration)
 

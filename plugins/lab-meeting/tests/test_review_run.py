@@ -4,17 +4,16 @@
 # ///
 """Black-box contract checks against isolated real Git checkouts."""
 
-import json
 import importlib.util
-from pathlib import Path
+import json
 import platform
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import isolated_git  # noqa: F401  (empty global Git configuration)
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review-run.py"
 PERSONA = "structural-review"

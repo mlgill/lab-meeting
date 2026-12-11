@@ -8,9 +8,9 @@ import argparse
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 COMPLETED = {"completed", "completed-with-deferrals"}
 _spec = importlib.util.spec_from_file_location("review_completion", Path(__file__).with_name("review-completion.py"))
@@ -139,7 +139,7 @@ def export(paths, correction_paths=()):
     requirements, observations, findings, legacy, existing, dispositions = {}, {}, {}, [], {}, {}
     for receipt, root, version in receipts:
         repositories = receipt["repositories"]
-        for rid, repo in repositories.items():
+        for repo in repositories.values():
             if "repository_identity" in repo:
                 identity(repo["repository_identity"])
         selected = {item["id"]: item for item in receipt["selected_issues"]}

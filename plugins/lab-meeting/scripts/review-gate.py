@@ -96,7 +96,8 @@ def merge(cycle, request):
             "mergeable": True,
         },
     )
-    # The provider reports blocked while a required check is failing or pending; a check it does not require never stops.
+    # The provider reports blocked while a required check is failing or pending;
+    # a check it does not require never stops.
     if pr["mergeable_state"] in UNMERGEABLE:
         differs.append(
             {

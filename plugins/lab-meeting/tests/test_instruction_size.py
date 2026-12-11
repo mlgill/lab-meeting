@@ -5,11 +5,11 @@
 """Instruction-size measurement: which files count, totals, and change against a prior output."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/instruction-size.py"
 

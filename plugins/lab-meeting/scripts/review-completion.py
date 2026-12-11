@@ -172,7 +172,8 @@ def validate(issue, record, assessment, read_artifact, independent_required):
                     and all(text(value) for value in item.values())
                     for item in alternatives
                 ),
-                "unresolved criterion needs bounded alternatives and results (including established authority boundaries)",
+                "unresolved criterion needs bounded alternatives and results "
+                "(including established authority boundaries)",
             )
         else:
             require(

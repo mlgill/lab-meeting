@@ -14,13 +14,12 @@ why the client refused. Every other argument list is forwarded unchanged.
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import struct
 import subprocess
 import sys
-
+from pathlib import Path
 
 # One pin for MCP frontends, indexing, and daemon administration.
 PACKAGE = "codebase-memory-mcp==0.11.0"
@@ -170,4 +169,4 @@ if __name__ == "__main__":
         main()
     except (OSError, ValueError) as error:
         print(f"code-graph: {error}", file=sys.stderr)
-        raise SystemExit(2)
+        raise SystemExit(2) from error

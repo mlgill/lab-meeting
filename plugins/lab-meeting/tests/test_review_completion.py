@@ -5,9 +5,10 @@
 """Whole-issue acceptance through the launcher, real Git and local providers."""
 
 import json
-from pathlib import Path
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
 import test_review_cycle as fixture
 
 CYCLE = fixture.CYCLE

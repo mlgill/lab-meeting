@@ -11,20 +11,20 @@ Every command prints one JSON object and exits; no process is held open.
 """
 
 import argparse
-from contextlib import contextmanager
 import fcntl
 import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
 import subprocess
 import sys
-from datetime import datetime, timezone
 import uuid
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
 
 
 class CycleError(ValueError):
@@ -49,7 +49,7 @@ def file_hash(path):
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def delivery_key(item):
@@ -187,7 +187,7 @@ def describe_run(state, receipt):
         "run_directory": str(directory),
         "receipt_path": str(directory / "receipt.json"),
         **position,
-        "updated_at": datetime.fromtimestamp((directory / "receipt.json").stat().st_mtime, timezone.utc).isoformat(),
+        "updated_at": datetime.fromtimestamp((directory / "receipt.json").stat().st_mtime, UTC).isoformat(),
         "resumable": blocker is None,
         "state_format": receipt["state_format"],
         "plugin_version": receipt["pin"]["plugin_version"] if "pin" in receipt else None,
@@ -1124,7 +1124,8 @@ class Cycle:
                 "invalid repair repository identity",
             )
             identities[rid] = (identity["host"].lower(), identity["id"])
-        # Ownership is this receipt entry. The bookkeeping lock makes reading the other receipts and writing this one a single step.
+        # Ownership is this receipt entry. The bookkeeping lock makes reading the other receipts
+        # and writing this one a single step.
         with bookkeeping(self.state):
             holders = self.repair_holders(set(identities.values()))
             if holders and not take_over:
@@ -2567,7 +2568,8 @@ def main():
     parser.add_argument("--request-file", help="With op: file holding the JSON request")
     parser.add_argument(
         "--host-application",
-        help=f"Host application starting this run (see assistant adapters); otherwise ${HOST_ENVIRONMENT}, else recorded as unknown",
+        help=f"Host application starting this run (see assistant adapters); "
+        f"otherwise ${HOST_ENVIRONMENT}, else recorded as unknown",
     )
     parser.add_argument(
         "--take-over",
