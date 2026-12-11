@@ -11,7 +11,7 @@ also needs Git. Paths below are examples, not automatically discovered locations
 ## One configuration source
 
 The recommended machine-local file is
-`~/.config/mlgill-agent-plugins/repository-review.toml`. Always pass `--config`;
+`~/.config/lab-meeting/review.toml`. Always pass `--config`;
 the helper never searches the home directory, current repository, environment,
 or other files for settings. An alternate explicit file replaces this selection;
 it is never layered over it. Do not put credentials in this file.
@@ -256,10 +256,10 @@ resolved contract to execute its separately implemented lifecycle.
 
 ```sh
 uv run --no-project /absolute/plugin/path/scripts/review-run.py validate \
-  --config ~/.config/mlgill-agent-plugins/repository-review.toml
+  --config ~/.config/lab-meeting/review.toml
 
 uv run --no-project /absolute/plugin/path/scripts/review-run.py resolve \
-  --config ~/.config/mlgill-agent-plugins/repository-review.toml \
+  --config ~/.config/lab-meeting/review.toml \
   --job inspect-package
 ```
 
@@ -291,7 +291,7 @@ Select a repository without a named job by supplying both scope and delivery:
 
 ```sh
 uv run --no-project /absolute/plugin/path/scripts/review-run.py resolve \
-  --config ~/.config/mlgill-agent-plugins/repository-review.toml \
+  --config ~/.config/lab-meeting/review.toml \
   --repo example --scope 'selected parser and its callers' --delivery review
 ```
 
