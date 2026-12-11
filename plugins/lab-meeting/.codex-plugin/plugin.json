@@ -1,6 +1,7 @@
 {
   "name": "lab-meeting",
-  "version": "0.13.8",
+  "version": "0.14.0",
+  "license": "CC-BY-NC-SA-4.0",
   "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
   "author": {
     "name": "Michelle Gill",
@@ -19,7 +20,7 @@
   ],
   "skills": "./skills/",
   "interface": {
-    "displayName": "Code Quality Reviews",
+    "displayName": "Lab Meeting",
     "shortDescription": "Focused reviews and bounded repository improvements.",
     "longDescription": "Run a review persona, investigate an operational defect, or combine findings and existing issues in a configured review cycle. Scripts prepare isolated source snapshots and record verified outcomes; skills handle judgment and fixes within shared allowances. Scheduled prompts only identify the configured job. Merges retain independent review and exact-head checks.",
     "developerName": "Michelle Gill",

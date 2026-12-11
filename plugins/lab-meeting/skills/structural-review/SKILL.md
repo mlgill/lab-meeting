@@ -74,4 +74,4 @@ Be direct and serious without being theatrical or rude. Do not use harshness as 
 
 ## Origin
 
-Generalized for Codex and Claude Code from Cursor's MIT-licensed [Thermo-Nuclear Code Quality Review](https://github.com/cursor/plugins/tree/main/cursor-team-kit/skills/thermo-nuclear-code-quality-review), reviewed at source commit `fd878692de15a3069c21c8f429eb0b9f2fe178fa`.
+Generalized for Codex and Claude Code from Cursor's MIT-licensed [Thermo-Nuclear Code Quality Review](https://github.com/cursor/plugins/tree/main/cursor-team-kit/skills/thermo-nuclear-code-quality-review), reviewed at source commit `fd878692de15a3069c21c8f429eb0b9f2fe178fa`. The upstream copyright notice and MIT permission text are in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
