@@ -10,11 +10,12 @@ At a lab meeting, several people question your work, and each looks for a differ
 
 | Tool | Version | Used for |
 | --- | --- | --- |
-| Claude Code or Codex | Claude Code 2.1.292 or later for the install command below | The host application that runs the skills. |
+| Claude Code or Codex | Claude Code [2.1.292 or later](https://code.claude.com/docs/en/discover-plugins#add-and-install-from-your-shell) for the install command below | The host application that runs the skills. |
 | Python | 3.11 or later, as `python3` on `PATH` | Every script. They use only the standard library. |
 | [uv](https://docs.astral.sh/uv/) | | Runs each script with `uv run --no-project`; nothing is installed into your Python. |
 | Git | 2.29 or later | Checkout verification, and the review cycle's isolated worktrees (`git fetch --no-write-fetch-head` first appeared in 2.29). |
 | [GitHub CLI](https://cli.github.com/) (`gh`), signed in | | The review cycle only. The launcher reads repositories, issues, pull requests and check status with `gh api`; the agent uses `gh` to file issues and to open, ready and merge pull requests. |
+| Node.js | Tested with 26.15.0 | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
 | `uvx` (installed with uv) | | Optional code graph. The plugin registers an MCP server that runs `codebase-memory-mcp==0.11.0` from the Python package index. Without it, reviews fall back to repository search and state the coverage limit. |
 
 Supported platforms are macOS and Linux. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform.
@@ -48,7 +49,7 @@ No configuration is needed. In a repository with a feature branch checked out, s
 
 > Use research-code-review to review this branch.
 
-The persona picks the comparison (a range you name, uncommitted changes, the branch's open pull request, or the merge base with the default branch, in that order), tries to disprove each candidate finding, and ends with findings ordered by impact and a block like this:
+The persona picks the comparison (a range you name, uncommitted changes, the branch's open pull request, or the merge base with the default branch, in that order), tries to disprove each candidate finding, and ends with findings ordered by impact and a JSON block in the diff-review shape defined in the persona's [`SKILL.md`](plugins/lab-meeting/skills/research-code-review/SKILL.md#output). The values below are illustrative:
 
 ```json
 {"review": "research-code-review",
@@ -57,7 +58,7 @@ The persona picks the comparison (a range you name, uncommitted changes, the bra
  "findings": [{"file": "pipeline/split.py", "line": 42, "severity": "major", "summary": "Test rows are normalized with statistics computed on the full dataset"}]}
 ```
 
-An empty `findings` list is the expected result for a clean change. A persona reads and reports; it edits nothing unless you also ask for a fix.
+An empty `findings` list is the expected result for a clean change. A whole-repository audit, which you ask for explicitly, uses the separate [discovery report](plugins/lab-meeting/references/discovery-report.md) shape, which adds `schema_version`, `report_type` and per-finding evidence. A persona reads and reports; it edits nothing unless you also ask for a fix.
 
 `structural-review` is marked for explicit invocation only: name it in your request, or in Claude Code type `/lab-meeting:structural-review`.
 

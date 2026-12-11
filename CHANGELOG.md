@@ -11,6 +11,7 @@ Breaking changes:
 
 Other changes:
 
+- The display name shown by both hosts changes from `Code Quality Reviews` to `Lab Meeting`.
 - The repository is licensed under CC BY-NC-SA 4.0, and the plugin directory carries its own copy of the license.
 - `plugins/lab-meeting/THIRD_PARTY_NOTICES.md` reproduces the MIT notice of the Cursor skill that `structural-review` is adapted from.
 - The plugin installs from this repository's own marketplace manifests, `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, instead of a separate catalog.
