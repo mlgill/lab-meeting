@@ -34,6 +34,8 @@ Report one graph state in the findings block defined in each skill's Output sect
 - `stale`: a usable graph was behind the reviewed revision or freshness could not be established; every reported claim requires direct source verification.
 - `unavailable`: `list_projects` or `index_status` failed, the project was missing and could not be indexed, or the server did not respond.
 
+The report records this judgment about the repository's own project. A scripted cycle's launcher `graph` of `available` only says the client answered; it does not say this checkout is indexed. An unindexed checkout that step 2 cannot index is `unavailable` here: review with source search and state the limit, as above, and the run continues.
+
 ## Gather review evidence
 
 - Use `detect_changes` against the real target branch to find changed symbols and their likely callers, dependencies, tests, and blast radius.

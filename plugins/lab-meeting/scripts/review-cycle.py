@@ -1639,6 +1639,7 @@ class Cycle:
             "status": list(RECORD_STATUSES),
             "reason": "add with status deferred",
             "reports": "report file of each persona, inside the run directory; only status deferred may omit one",
+            "deferred_findings": "add worthwhile findings left unselected; only with a status other than no-op",
             "issues[].status": list(ISSUE_OUTCOMES),
             "issues[].reason": "add with status not-actionable",
             "issue_backlog[].status": list(BACKLOG_DISPOSITIONS),

@@ -2,6 +2,15 @@
 
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
+## Unreleased
+
+Documentation fixes from a first manual run of the review cycle:
+
+- The cycle skill maps the invocation mode to the start command (`manual` runs a job whose schedule is disabled), says to read personas from `pinned_skill_paths`, states what to do when the host cannot run an assigned model and effort pair (defer the repository unless a replacement is authorized), and says to follow `summary`'s `next` operation after a run that did not repair.
+- The record reference says `no-op` means no worthwhile finding at all; a repository with unselected findings records `deferred` with a `reason`. The `record-template` `fill` notes the same. The launcher's validation is unchanged.
+- The graph-assisted review reference says the persona's graph state is its own judgment, separate from the launcher's `graph` probe.
+- The README Development section shows how to run one test module.
+
 ## 0.14.0
 
 Breaking changes:
