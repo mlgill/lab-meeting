@@ -39,10 +39,11 @@ never interpret failure as an empty backlog or claim deduplication succeeded.
 Record the exact affected source SHA and, when available, the invoking job's pinned
 runtime revision separately. Inspect code, tests and sanitized diagnostics. Try
 to disprove the suspected cause using safe source-only fixtures, simulated
-adapters, or read-only inspection. Do not re-run the source job's own writes (for example, filing mail),
-updates, installs, restarts, releases or other service operations to reproduce a
-failure. Do not weaken guards or authentication to make a test pass. No code
-fixes, commits or deployments are authorized by investigation alone.
+adapters, or read-only inspection. Do not re-run the source job's own
+writes (for example, filing mail), updates, installs, restarts, releases or
+other service operations to reproduce a failure. Do not weaken guards or
+authentication to make a test pass. No code fixes, commits or deployments are
+authorized by investigation alone.
 
 An actionable report establishes a cause and repair, or states an honest bounded
 unknown with enough evidence and a specific next experiment to make progress.

@@ -7,9 +7,10 @@ description: Investigate concerning defects observed by an explicitly authorized
 
 Use this skill when a source job explicitly authorizes defect investigation. The
 source job (for example, a scheduled job that files incoming mail) remains the
-independent owner of its own operations, leases, pinned runtime and completion records. Intake does not run
-those operations again, change their schedules, or authorize a new recurring job.
-Installing this skill is not authorization to investigate or file issues.
+independent owner of its own operations, leases, pinned runtime and completion
+records. Intake does not run those operations again, change their schedules,
+or authorize a new recurring job. Installing this skill is not authorization
+to investigate or file issues.
 
 ## Resolve the permitted scope
 
@@ -33,8 +34,8 @@ After preliminary triage warrants investigation and the run is
 prepared, dispatch one investigator with the resolved `investigator` role. Verify host
 support for the explicit model and reasoning effort; record the actual pair.
 A coordinator/organizer uses its own resolved role. No model or
-effort is embedded as a fallback. A source scheduler can specify a model and effort level, set by the caller, in
-central policy without copying model choices into every prompt.
+effort is embedded as a fallback. A source scheduler can set the model and effort level in central
+policy without copying model choices into every prompt.
 
 Use `review-run.py resolve` for preliminary routing, then the shared
 cycle in `intake` mode for investigation/publication. The source invocation owns
@@ -102,8 +103,8 @@ coverage. Never silently drop prior pending items or bypass the lifecycle to fix
 ## Hand off repairs
 
 Leave the sanitized repair plan in the shared issue backlog for the dedicated
-`repository-review-cycle` or `repository-improvement` skill, or an explicitly requested manual repair.
-Those workflows establish their own scope, allowances and repair ownership.
+`repository-review-cycle` or `repository-improvement` skill, or an explicitly
+requested manual repair. Those workflows establish their own scope, allowances and repair ownership.
 Intake never becomes a repair workflow because the defect is clear, a repair role
 is configured, or the source job's older prompt requests an immediate fix.
 
