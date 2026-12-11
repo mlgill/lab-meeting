@@ -410,9 +410,9 @@ Resolved single-repository output and each lifecycle repository contain
 per-field `sources`. Cycle packets preserve these assignments and
 provenance. The launcher does not dispatch agents or enforce model choices.
 Before dispatch, the executing agent must verify host support for the resolved
-pair, use that pair, and record the actual dispatched model and effort in each
-persona report. Do not silently fall back if unsupported; report the gap and
-obtain an explicitly authorized replacement. Higher effort or a different model
+pair, use that pair, and record the pair actually used in each persona report,
+or that the host did not confirm it. Do not silently fall back if the host shows
+a different pair; report the gap and obtain an explicitly authorized replacement. Higher effort or a different model
 requires the task's rationale and an explicit override, not a changed default.
 
 An optional job/run `max_filed_issues` is a nonnegative integer filing ceiling,
