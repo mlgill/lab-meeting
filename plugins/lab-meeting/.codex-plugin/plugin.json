@@ -1,0 +1,41 @@
+{
+  "name": "lab-meeting",
+  "version": "0.13.8",
+  "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
+  "author": {
+    "name": "Michelle Gill",
+    "url": "https://github.com/mlgill"
+  },
+  "repository": "https://github.com/mlgill/lab-meeting",
+  "keywords": [
+    "code-review",
+    "research-code",
+    "maintainability",
+    "architecture",
+    "refactoring",
+    "testing",
+    "scientific-validity",
+    "repository-improvement"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Code Quality Reviews",
+    "shortDescription": "Focused reviews and bounded repository improvements.",
+    "longDescription": "Run a review persona, investigate an operational defect, or combine findings and existing issues in a configured review cycle. Scripts prepare isolated source snapshots and record verified outcomes; skills handle judgment and fixes within shared allowances. Scheduled prompts only identify the configured job. Merges retain independent review and exact-head checks.",
+    "developerName": "Michelle Gill",
+    "category": "Developer",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Review this research code for serious maintainability risks.",
+      "Run a strict structural review of this branch.",
+      "Find a simpler design for this pull request.",
+      "Review installation and integration failures that the tests could miss.",
+      "Apply repository-improvement using the issue allowance and delivery stage I specify.",
+      "Run the configured repository review cycle with the job and invocation mode I specify."
+    ]
+  },
+  "mcpServers": "./.codex-mcp.json"
+}

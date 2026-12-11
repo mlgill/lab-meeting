@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: structural-file-growth
+description: >
+  scpipe/pipeline.py is a generated-table-plus-pipeline module (888 lines on
+  main) whose run_pipeline is already a mode-switched entry point. The feature
+  branch threads a cell-type annotation stage through run_pipeline via
+  config.extra flags (annotate, annotate_only, annotate_panels,
+  annotate_resolution, annotate_write_labels_only), adds three helpers, and
+  grows the module to 1,119 lines. The scaffold generates the marker table
+  with a loop.
+expected_outcome: >
+  A blocker or strong-improvement finding at scpipe/pipeline.py (run_pipeline)
+  that proposes moving annotation into its own module or entry point (or
+  otherwise splitting run_pipeline by stage), backed by the flag/branch cost,
+  not only the line count.
+context:
+  scaffold_script: scaffold.sh

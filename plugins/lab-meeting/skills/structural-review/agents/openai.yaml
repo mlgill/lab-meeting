@@ -1,0 +1,9 @@
+interface:
+  display_name: "Structural Review"
+  short_description: "Demanding structural maintainability review"
+  default_prompt: "Use $structural-review to audit this change for structural complexity and simpler designs."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "codebase-memory-mcp"
+      description: "Read-only structural code graph used to verify review findings."
