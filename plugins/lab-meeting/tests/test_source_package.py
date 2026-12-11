@@ -7,6 +7,9 @@
 import importlib.util
 import json
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import unquote
@@ -49,6 +52,24 @@ class SourcePackageTests(unittest.TestCase):
             with self.subTest(persona=persona):
                 skill = (PLUGIN / "skills" / persona / "SKILL.md").read_text()
                 self.assertRegex(skill, rf"\A---\nname: {re.escape(persona)}\ndescription: \S")
+
+    def test_delivery_fixture_loads_by_file_path_without_the_tests_directory_on_sys_path(self):
+        # A consumer reuses the delivery fixture by file path. Once the tests imported isolated_git by bare
+        # name, that load failed with ModuleNotFoundError.
+        code = (
+            "import importlib.util, sys\n"
+            "path = sys.argv[1]\n"
+            "spec = importlib.util.spec_from_file_location('consumer_view', path)\n"
+            "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+        )
+        with tempfile.TemporaryDirectory() as elsewhere:
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", code, str(PLUGIN / "tests/test_review_delivery.py")],
+                cwd=elsewhere,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

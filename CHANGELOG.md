@@ -16,6 +16,9 @@ Other changes:
 - `plugins/lab-meeting/THIRD_PARTY_NOTICES.md` reproduces the MIT notice of the Cursor skill that `structural-review` is adapted from.
 - The plugin installs from this repository's own marketplace manifests, `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, instead of a separate catalog.
 - Release notes moved from the README to this file.
+- The launcher refuses a request that lacks a field its operation requires or gives one the wrong JSON type, and the error names every such field (for example `record request is missing: reports, issues`). Before, a missing field answered with a bare key name such as `'repository'`, and a wrongly typed field answered with a Python error message. A malformed entry inside an array also answers with a JSON error instead of a traceback.
+- After an unfinished run, the repositories whose baseline that run wrote are reviewed again on the next start without the launcher editing the ledger it read. A clean run that follows an aborted run that recorded a PR now finishes `completed` and leaves no retry mark; before, it finished `completed-with-deferrals` and marked the repository for retry.
+- Documentation fixes from a first manual run of the review cycle: the cycle skill maps the invocation mode to the start command, says where to read the final graph state and which model pair to verify, and what to do when the host cannot run it; the record reference says `no-op` excludes deferred findings and what a deferred record without reports contains; the README shows how to run one test module; the test modules load by file path and by `python -m unittest tests.MODULE`.
 
 ## 0.13.0
 

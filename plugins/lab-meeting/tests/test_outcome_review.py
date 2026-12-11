@@ -6,9 +6,12 @@
 
 import copy
 import json
+import sys
 import unittest
+from pathlib import Path
 
-import test_review_cycle as fixture
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # sibling test modules load by bare name
+import test_review_cycle as fixture  # noqa: E402
 
 CYCLE = fixture.CYCLE
 PERSONA = fixture.PERSONA

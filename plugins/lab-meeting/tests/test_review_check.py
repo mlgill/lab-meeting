@@ -12,7 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import isolated_git  # noqa: F401  (empty global Git configuration)
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # sibling test modules load by bare name
+import isolated_git  # noqa: E402,F401  (empty global Git configuration)
 
 ROOT = Path(__file__).resolve().parents[1]
 
