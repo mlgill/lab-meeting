@@ -1,0 +1,20 @@
+{
+  "name": "lab-meeting",
+  "interface": {
+    "displayName": "Lab Meeting"
+  },
+  "plugins": [
+    {
+      "name": "lab-meeting",
+      "source": {
+        "source": "local",
+        "path": "./plugins/lab-meeting"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer"
+    }
+  ]
+}

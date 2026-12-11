@@ -1,0 +1,16 @@
+{
+  "name": "lab-meeting",
+  "description": "Code review personas and a scripted repository review cycle for Claude Code and Codex.",
+  "owner": {
+    "name": "Michelle Gill",
+    "url": "https://github.com/mlgill"
+  },
+  "plugins": [
+    {
+      "name": "lab-meeting",
+      "source": "./plugins/lab-meeting",
+      "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
+      "category": "development"
+    }
+  ]
+}
