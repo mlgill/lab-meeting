@@ -42,7 +42,7 @@ uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" op --config "$CONFIG_
 uv run --no-project "$PLUGIN_ROOT/scripts/review-cycle.py" op --config "$CONFIG_PATH" --job "$JOB_ID" --run-id "$RUN_ID" --request-file "$REQUEST_JSON"
 ```
 
-Read the persona and reference files from the packet's `pinned_skill_paths`, not from the installed plugin, which may have changed since the run started. Then use the [operations](../../references/review-cycle.md#operations). Do not start a second run for this invocation, invent checkouts, or hand-edit its receipts/baselines. Other invocations can review and file issues concurrently; each has its own run and worktrees. Only repair execution needs exclusive ownership. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.
+Read the persona and reference files from the run's pinned copy, not from the installed plugin, which may have changed since the run started: `pinned_skill_paths` lists the skills, and their relative links reach the references beside them (`plugin/references` under the run directory). Then use the [operations](../../references/review-cycle.md#operations). Do not start a second run for this invocation, invent checkouts, or hand-edit its receipts/baselines. Other invocations can review and file issues concurrently; each has its own run and worktrees. Only repair execution needs exclusive ownership. A scheduled invocation of a disabled job must not run; report that configuration condition. A setup failure is not a clean review.
 
 ## Review the returned scope
 
