@@ -20,7 +20,7 @@ At a lab meeting, several people question your work, and each looks for a differ
 | Node.js | Tested with 26.15.0 | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
 | `uvx` (installed with uv) | | Optional code graph. The plugin registers an MCP server that runs `codebase-memory-mcp==0.11.0` from the Python package index. Without it, reviews fall back to repository search and state the coverage limit. |
 
-Supported platforms are macOS and Linux. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform.
+Supported platforms are macOS and Linux; Windows is not supported. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform. Nothing in the plugin requires macOS: the only code that branches on the operating system is the optional graph launcher, which uses the macOS or the Linux layout for its file-lock query and Unix socket path limit (104 bytes on macOS, 108 on Linux).
 
 The plugin depends on no other repository. The scripts declare no third-party Python packages, and the only package fetched at run time is the pinned graph server.
 
@@ -165,6 +165,8 @@ Run both suites from the repository root:
 uv run --no-project --python 3.11 python -m unittest discover -s plugins/lab-meeting/tests -v
 node --test plugins/lab-meeting/evals/behavior/runner.test.mjs
 ```
+
+CI runs both suites on Ubuntu. The same commands run them on macOS.
 
 To run one module, add a pattern to the same command (`-p test_review_run.py`) or run `python -m unittest tests.test_review_run` from `plugins/lab-meeting`.
 
