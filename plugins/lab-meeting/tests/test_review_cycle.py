@@ -1556,6 +1556,17 @@ class CommandTests(unittest.TestCase):
         code, reply = self.fixture.command("op", "--run-id", run_id, '{"op":"summary"}')
         self.assertEqual((code, reply["error"]), (2, "cannot continue: run already finished"))
 
+    def test_status_on_a_job_with_no_state_directory_returns_an_empty_run_list(self):
+        # The skill runs status first; on a job's first run the launcher has not yet created state_dir.
+        state = self.fixture.root / "state"
+        self.assertFalse(os.path.lexists(state))
+        self.assertEqual(self.fixture.command("status"), (0, {"job": "weekly", "runs": []}))
+        # Only that listing changes: a named run still needs recorded runs, and a shared directory is refused.
+        self.assertEqual(self.fixture.command("status", "--run-id", "0" * 32)[0], 2)
+        state.mkdir(mode=0o755)
+        state.chmod(0o755)
+        self.assertEqual(self.fixture.command("status")[0], 2)
+
     def test_abort_ends_the_run_and_later_commands_are_refused(self):
         _, packet = self.fixture.command("manual")
         code, reply = self.fixture.command("op", "--run-id", packet["run_id"], '{"op":"abort"}')
@@ -1681,6 +1692,49 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(run("status"), (0, {"job": "weekly", "runs": []}))
         self.assertEqual(run("op", "--run-id", packet["run_id"], '{"op":"summary"}')[0], 2)
 
+    def test_probe_started_by_a_command_still_reports_after_that_commands_process_group_is_killed(self):
+        # Some hosts end a tool command by killing its whole process group as soon as the command returns.
+        root, gate = self.fixture.root / "separate", self.fixture.root / "gate"
+        probe = self.fixture.root / "gated-probe.py"
+        probe.write_text(
+            "import fcntl, sys\n"
+            "with open(sys.argv[1]) as gate:\n"
+            "    fcntl.flock(gate, fcntl.LOCK_EX)\n"
+            'print(\'{"state": "available"}\')\n'
+        )
+        gate.touch()
+
+        def run(*argv, **options):
+            result = subprocess.run(
+                [sys.executable, __file__, "--command-fixture", str(root), *argv],
+                capture_output=True,
+                text=True,
+                **options,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        # A stand-in for the host's tool shell. The launcher command joins its process group, not the test runner's.
+        with (
+            subprocess.Popen(
+                [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, process_group=0
+            ) as host,
+            open(gate) as held,
+        ):
+            # The probe cannot report until the test lets go of the gate, after the group is gone.
+            fcntl.flock(held, fcntl.LOCK_EX)
+            packet = run(
+                "manual",
+                process_group=host.pid,
+                env={**os.environ, "COMMAND_FIXTURE_PROBE": json.dumps([sys.executable, str(probe), str(gate)])},
+            )
+            os.killpg(host.pid, signal.SIGKILL)
+        # Returns once no probe holds the lock: it reported and exited, or it was killed.
+        with open(Path(packet["run_directory"]) / "graph-probe.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        summary = run("op", "--run-id", packet["run_id"], '{"op":"summary"}')
+        self.assertEqual((summary["graph"], summary["degraded"]), ({"state": "available"}, False))
+
 
 class RealGitTests(unittest.TestCase):
     def test_remote_refresh_preserves_dirty_source_and_fetch_head(self):
@@ -1746,12 +1800,16 @@ if __name__ == "__main__":
         fixture = CycleTests()
         fixture.setUp(root=sys.argv[2])
         fixture.provider.add_pr()
-        fixture.graph_probe = [
-            sys.executable,
-            "-c",
-            'import sys\nopen(sys.argv[1], "a").write("probe\\n")\nprint(\'{"state": "available"}\')',
-            str(fixture.root / "probes"),
-        ]
+        if "COMMAND_FIXTURE_PROBE" in os.environ:
+            # A test's own stand-in probe, as a JSON argument list.
+            fixture.graph_probe = json.loads(os.environ["COMMAND_FIXTURE_PROBE"])
+        else:
+            fixture.graph_probe = [
+                sys.executable,
+                "-c",
+                'import sys\nopen(sys.argv[1], "a").write("probe\\n")\nprint(\'{"state": "available"}\')',
+                str(fixture.root / "probes"),
+            ]
         code, reply = fixture.command(*sys.argv[3:])
         print(json.dumps(reply))
         sys.exit(code)

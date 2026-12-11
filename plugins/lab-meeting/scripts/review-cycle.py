@@ -152,11 +152,17 @@ def resume_blocker(receipt):
     return None
 
 
-def job_state(config, job, *, plugin_root=None, resolver=None):
-    """Locate an existing job state directory; the run's pinned receipt governs everything else."""
+def job_state(config, job, *, plugin_root=None, resolver=None, missing_ok=False):
+    """Locate an existing job state directory; the run's pinned receipt governs everything else.
+
+    With `missing_ok`, an absolute path where nothing exists yet gives None:
+    the job has never started a run.
+    """
     root = Path(plugin_root) if plugin_root is not None else Path(__file__).resolve().parents[1]
     resolve = resolver if resolver is not None else load_resolver(root)
     state = Path(resolve(Path(config).expanduser().resolve(), job)["values"]["state_dir"])
+    if missing_ok and state.is_absolute() and not os.path.lexists(state):
+        return None
     require(state.is_absolute() and not state.is_symlink() and state.is_dir(), "state_dir has no recorded runs")
     require(
         state.stat().st_uid == os.getuid() and state.stat().st_mode & 0o077 == 0,
@@ -212,7 +218,9 @@ def describe_run(state, receipt):
 
 def run_status(config, job, run_id=None, *, plugin_root=None, resolver=None):
     """Read-only: one named run, or every unfinished run of the job, oldest first."""
-    state = job_state(config, job, plugin_root=plugin_root, resolver=resolver)
+    state = job_state(config, job, plugin_root=plugin_root, resolver=resolver, missing_ok=run_id is None)
+    if state is None:
+        return {"job": job, "runs": []}
     if run_id is not None:
         return {"job": job, "runs": [describe_run(state, read_run(state, job, run_id))]}
     runs = []
@@ -529,6 +537,18 @@ _spec.loader.exec_module(checks)
 _spec = importlib.util.spec_from_file_location("review_gate", Path(__file__).with_name("review-gate.py"))
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
+
+
+class DetachedProcess(subprocess.Popen):
+    """A child the launcher never waits for; it is judged by the lock it holds.
+
+    Popen's finalizer would warn that the child is still running and queue it to be
+    reaped by a later subprocess call, which takes its exit status from anyone else
+    waiting for it. A launcher that exits first leaves the child to the init process.
+    """
+
+    def __del__(self):
+        pass
 
 
 class Cycle:
@@ -919,8 +939,9 @@ class Cycle:
     def start_graph_probe(self, argv):
         """Start the launcher probe once, without waiting for it: a client that blocks must not block the run.
 
-        The probe outlives the command that started it and holds
-        graph-probe.lock until it exits, so a later command can tell.
+        The probe runs in its own session, so it outlives the command that
+        started it even under a host that kills that command's process group,
+        and it holds graph-probe.lock until it exits, so a later command can tell.
         """
         self.receipt["graph"] = {"state": "checking"}
         try:
@@ -929,19 +950,24 @@ class Cycle:
                 open(self.run_dir / "graph-probe.out", "wb") as output,
                 open(self.run_dir / "graph-probe.err", "wb") as errors,
             ):
-                os.set_inheritable(lock.fileno(), True)
-                self.receipt["graph_probe_pid"] = os.posix_spawnp(
-                    argv[0],
+                self.receipt["graph_probe_pid"] = DetachedProcess(
                     argv,
-                    os.environ,
-                    file_actions=[
-                        (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
-                        (os.POSIX_SPAWN_DUP2, output.fileno(), 1),
-                        (os.POSIX_SPAWN_DUP2, errors.fileno(), 2),
-                    ],
-                )
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=errors,
+                    pass_fds=[lock.fileno()],
+                    start_new_session=True,
+                ).pid
         except OSError as error:
             self.receipt["graph"] = {"state": "unavailable", "error": f"graph probe could not start: {error}"}
+
+    def graph_probe_exited(self):
+        """True once no process holds graph-probe.lock."""
+        try:
+            acquire_lock(self.run_dir / "graph-probe.lock").close()
+        except BlockingIOError:
+            return False
+        return True
 
     def graph_state(self, ended=False):
         """The probe's report once its process has exited; `checking` while it runs.
@@ -952,15 +978,19 @@ class Cycle:
         state = self.receipt["graph"]
         if state["state"] != "checking":
             return state
-        try:
-            acquire_lock(self.run_dir / "graph-probe.lock").close()
-        except BlockingIOError:
+        if not self.graph_probe_exited():
             if not ended:
                 return state
-            # The held lock proves this process ID is still the probe.
-            os.kill(self.receipt["graph_probe_pid"], signal.SIGKILL)
-            state = {"state": "unavailable", "error": "graph probe had not exited when the run ended"}
-        else:
+            try:
+                # The held lock proves this process ID is still the probe. As its session's leader
+                # it leads a process group of its own, which also holds the client processes it started.
+                os.killpg(self.receipt["graph_probe_pid"], signal.SIGKILL)
+                state = {"state": "unavailable", "error": "graph probe had not exited when the run ended"}
+            except (PermissionError, ProcessLookupError):
+                # It exited after the lock check; macOS refuses (EPERM) to signal a group left with only a zombie.
+                if not self.graph_probe_exited():
+                    raise
+        if state["state"] == "checking":
             try:
                 state = json.loads((self.run_dir / "graph-probe.out").read_text())
                 require(

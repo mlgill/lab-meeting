@@ -210,7 +210,10 @@ repository's `remote`, and explicit job `selection` and `refresh`. Selection is
 `all` or `changed-or-pending`; refresh is `remote-default`. The configuration
 helper validates these policies without performing refresh or selection itself.
 There are no implicit policy values or state locations. Legacy single-repository
-previews do not require these lifecycle-only fields.
+previews do not require these lifecycle-only fields. The launcher creates
+`state_dir` with mode 0700 on the job's first run; a directory created by hand
+must be owned by the user who runs the launcher and have mode 0700, or every
+launcher command refuses it.
 
 For example, after defining `example` and `another` repository entries:
 
