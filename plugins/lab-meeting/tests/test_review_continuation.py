@@ -12,11 +12,13 @@ import json
 import os
 import shutil
 import signal
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import test_review_cycle as fixture
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # sibling test modules load by bare name
+import test_review_cycle as fixture  # noqa: E402
 
 CYCLE = fixture.CYCLE
 ISSUE = {
