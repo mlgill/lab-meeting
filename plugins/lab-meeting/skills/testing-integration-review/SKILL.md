@@ -11,7 +11,7 @@ Inspect and report unless implementation is also requested. Local tests must use
 
 ## Establish scope
 
-Read [review-boundary](../../references/review-boundary.md) and [graph assistance](../../references/codebase-memory-review.md); perform the graph status check and use task-directed source verification. Apply [Python guidance](../../references/python-uv.md) when relevant. Use [discovery reports](../../references/discovery-report.md) only for an explicitly requested repository audit; otherwise use the diff report below.
+Read [review-boundary](../../references/review-boundary.md) and [graph assistance](../../references/codebase-memory-review.md); perform the graph status check and use task-directed source verification. Apply [Python guidance](../../references/python-uv.md) when relevant. Use [discovery reports](../../references/discovery-report.md) for an explicitly requested repository audit or a review cycle's persona review; otherwise use the diff report below.
 
 When acting as the required independent repair reviewer, assess every original
 source acceptance criterion and any blocker/alternatives alongside the patch using

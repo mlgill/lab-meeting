@@ -33,7 +33,7 @@ Try to disprove each finding against call sites, tests, actual data flow, and re
 
 ## Output
 
-For explicitly requested whole-repository discovery, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The JSON shape below applies only to diff reviews.
+For whole-repository discovery, whether requested or part of a review cycle, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The JSON shape below applies only to diff reviews.
 
 Lead with a short human summary, then findings ordered by impact. For each finding provide the smallest useful location, the concrete cost, the simpler fix, and whether it is a blocker, major concern, or follow-up.
 
