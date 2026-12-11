@@ -1,18 +1,22 @@
 # Third-Party Notices
 
-This repository's own content is licensed under the Creative Commons
-Attribution-NonCommercial-ShareAlike 4.0 International license (see
-[LICENSE](LICENSE)), except for the material derived from the work below.
+The whole repository, including the adapted review persona, is licensed under
+the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+license (see [LICENSE](LICENSE)). Parts of it are adapted from the MIT-licensed
+work below. The MIT license requires its copyright notice and permission text to
+accompany the adaptation, so they are reproduced here. The original work remains
+available from upstream under the MIT License.
 
 ## Thermo-Nuclear Code Quality Review (Cursor)
 
-The strict review persona and its rubric in
-[skills/structural-review/SKILL.md](skills/structural-review/SKILL.md) are
-adapted from the Thermo-Nuclear Code Quality Review skill in
+The strict review persona in
+[skills/structural-review/SKILL.md](skills/structural-review/SKILL.md) and its
+rubric in
+[skills/structural-review/references/review-rubric.md](skills/structural-review/references/review-rubric.md)
+are adapted from the Thermo-Nuclear Code Quality Review skill in
 https://github.com/cursor/plugins (path `cursor-team-kit`), at source commit
 `fd878692de15a3069c21c8f429eb0b9f2fe178fa`. Cursor licenses that skill under
-the MIT License, reproduced below from the `LICENSE` file at that commit. The
-rest of this repository is not derived from it.
+the MIT License, reproduced below from the `LICENSE` file at that commit.
 
 ```text
 MIT License

@@ -1,6 +1,6 @@
 {
   "name": "lab-meeting",
-  "displayName": "Code Quality Reviews",
+  "displayName": "Lab Meeting",
   "version": "0.14.0",
   "license": "CC-BY-NC-SA-4.0",
   "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",

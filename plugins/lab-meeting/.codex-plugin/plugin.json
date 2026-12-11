@@ -20,7 +20,7 @@
   ],
   "skills": "./skills/",
   "interface": {
-    "displayName": "Code Quality Reviews",
+    "displayName": "Lab Meeting",
     "shortDescription": "Focused reviews and bounded repository improvements.",
     "longDescription": "Run a review persona, investigate an operational defect, or combine findings and existing issues in a configured review cycle. Scripts prepare isolated source snapshots and record verified outcomes; skills handle judgment and fixes within shared allowances. Scheduled prompts only identify the configured job. Merges retain independent review and exact-head checks.",
     "developerName": "Michelle Gill",
