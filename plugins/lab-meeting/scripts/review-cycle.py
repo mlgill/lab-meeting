@@ -539,6 +539,18 @@ gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 
 
+class DetachedProcess(subprocess.Popen):
+    """A child the launcher never waits for; it is judged by the lock it holds.
+
+    Popen's finalizer would warn that the child is still running and queue it to be
+    reaped by a later subprocess call, which takes its exit status from anyone else
+    waiting for it. A launcher that exits first leaves the child to the init process.
+    """
+
+    def __del__(self):
+        pass
+
+
 class Cycle:
     require = staticmethod(require)
 
@@ -938,20 +950,24 @@ class Cycle:
                 open(self.run_dir / "graph-probe.out", "wb") as output,
                 open(self.run_dir / "graph-probe.err", "wb") as errors,
             ):
-                os.set_inheritable(lock.fileno(), True)
-                self.receipt["graph_probe_pid"] = os.posix_spawnp(
-                    argv[0],
+                self.receipt["graph_probe_pid"] = DetachedProcess(
                     argv,
-                    os.environ,
-                    file_actions=[
-                        (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
-                        (os.POSIX_SPAWN_DUP2, output.fileno(), 1),
-                        (os.POSIX_SPAWN_DUP2, errors.fileno(), 2),
-                    ],
-                    setsid=True,
-                )
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=errors,
+                    pass_fds=[lock.fileno()],
+                    start_new_session=True,
+                ).pid
         except OSError as error:
             self.receipt["graph"] = {"state": "unavailable", "error": f"graph probe could not start: {error}"}
+
+    def graph_probe_exited(self):
+        """True once no process holds graph-probe.lock."""
+        try:
+            acquire_lock(self.run_dir / "graph-probe.lock").close()
+        except BlockingIOError:
+            return False
+        return True
 
     def graph_state(self, ended=False):
         """The probe's report once its process has exited; `checking` while it runs.
@@ -962,16 +978,19 @@ class Cycle:
         state = self.receipt["graph"]
         if state["state"] != "checking":
             return state
-        try:
-            acquire_lock(self.run_dir / "graph-probe.lock").close()
-        except BlockingIOError:
+        if not self.graph_probe_exited():
             if not ended:
                 return state
-            # The held lock proves this process ID is still the probe. As its session's leader
-            # it leads a process group of its own, which also holds the client processes it started.
-            os.killpg(self.receipt["graph_probe_pid"], signal.SIGKILL)
-            state = {"state": "unavailable", "error": "graph probe had not exited when the run ended"}
-        else:
+            try:
+                # The held lock proves this process ID is still the probe. As its session's leader
+                # it leads a process group of its own, which also holds the client processes it started.
+                os.killpg(self.receipt["graph_probe_pid"], signal.SIGKILL)
+                state = {"state": "unavailable", "error": "graph probe had not exited when the run ended"}
+            except (PermissionError, ProcessLookupError):
+                # It exited after the lock check; macOS refuses (EPERM) to signal a group left with only a zombie.
+                if not self.graph_probe_exited():
+                    raise
+        if state["state"] == "checking":
             try:
                 state = json.loads((self.run_dir / "graph-probe.out").read_text())
                 require(
