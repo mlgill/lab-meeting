@@ -1,132 +1,175 @@
-# Thermonuclear code review
+# lab-meeting
 
-Private source repository for the `thermonuclear-code-review` plugin for Codex and Claude Code. It provides five review personas, bounded implementation instructions, operational issue intake, and scripted repository review cycles.
+A plugin for Claude Code and Codex with five code review personas and a scripted review cycle. A persona is a skill that reviews a diff or a repository for one kind of problem and reports its findings in a fixed JSON shape. The review cycle runs the personas over the repositories named in one configuration file, by hand or on a schedule, files what they find as GitHub issues, and repairs a bounded number of those issues through pull requests.
 
-The source package remains at [`plugins/thermonuclear-code-review/`](plugins/thermonuclear-code-review/) so native marketplace `git-subdir` installs use the same layout in both hosts. The [distribution catalog](https://github.com/mlgill/mlgill-agent-plugins) owns the catalog and the existing `thermonuclear-code-review@mlgill-agent-plugins` installation identity; this repository owns the plugin source and releases. Authenticated Git access must reach both private repositories.
+## Why "lab-meeting"
+
+At a lab meeting, several people question your work, and each looks for a different kind of problem: one asks about the controls, another about the statistics, a third whether anyone could reproduce the result. You go away, fix what they found, and the group meets again the next week. The personas are the people around the table. The review cycle is the standing meeting: it reconvenes on a schedule, remembers what was left open last time, and limits how much gets fixed between meetings.
+
+## Requirements
+
+| Tool | Version | Used for |
+| --- | --- | --- |
+| Claude Code or Codex | Claude Code [2.1.292 or later](https://code.claude.com/docs/en/discover-plugins#add-and-install-from-your-shell) for the install command below | The host application that runs the skills. |
+| Python | 3.11 or later, as `python3` on `PATH` | Every script. They use only the standard library. |
+| [uv](https://docs.astral.sh/uv/) | | Runs each script with `uv run --no-project`; nothing is installed into your Python. |
+| Git | 2.29 or later | Checkout verification, and the review cycle's isolated worktrees (`git fetch --no-write-fetch-head` first appeared in 2.29). |
+| [GitHub CLI](https://cli.github.com/) (`gh`), signed in | | The review cycle only. The launcher reads repositories, issues, pull requests and check status with `gh api`; the agent uses `gh` to file issues and to open, ready and merge pull requests. |
+| Node.js | Tested with 26.15.0 | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
+| `uvx` (installed with uv) | | Optional code graph. The plugin registers an MCP server that runs `codebase-memory-mcp==0.11.0` from the Python package index. Without it, reviews fall back to repository search and state the coverage limit. |
+
+Supported platforms are macOS and Linux. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform.
+
+The plugin depends on no other repository. The scripts declare no third-party Python packages, and the only package fetched at run time is the pinned graph server.
 
 ## Install
 
-Use a host version that supports `git-subdir` marketplace sources:
+Claude Code, from your shell:
 
 ```sh
-codex plugin marketplace add mlgill/mlgill-agent-plugins --ref main
-codex plugin add thermonuclear-code-review@mlgill-agent-plugins
-
-claude plugin marketplace add mlgill/mlgill-agent-plugins
-claude plugin install thermonuclear-code-review@mlgill-agent-plugins
+claude plugin install lab-meeting --marketplace mlgill/lab-meeting
 ```
 
-Marketplace releases pin an exact source commit. Building or testing this checkout does not update installed plugins or a running MCP process. Updating an installation and configuring a schedule are separate, explicit operations.
+This adds the marketplace defined in [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) and installs the plugin at user scope.
 
-## Workflows
+Codex:
 
-### Review personas under development
+```sh
+codex plugin marketplace add mlgill/lab-meeting
+codex plugin add lab-meeting@lab-meeting
+```
 
-The five review personas are implemented, with three newer areas still being developed and calibrated:
+The first command adds the marketplace defined in [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json); the second installs plugin `lab-meeting` from the marketplace of the same name.
 
-| Persona | Focus | Development status |
+Start a new session afterward: both hosts load the skills and the graph server when a session opens. Installing starts no review and activates no schedule.
+
+## Quick start: one persona on a branch
+
+No configuration is needed. In a repository with a feature branch checked out, start a session and ask:
+
+> Use research-code-review to review this branch.
+
+The persona picks the comparison (a range you name, uncommitted changes, the branch's open pull request, or the merge base with the default branch, in that order), tries to disprove each candidate finding, and ends with findings ordered by impact and a JSON block in the diff-review shape defined in the persona's [`SKILL.md`](plugins/lab-meeting/skills/research-code-review/SKILL.md#output). The values below are illustrative:
+
+```json
+{"review": "research-code-review",
+ "comparison": {"method": "merge-base", "range": "3f2a91c..8b0d4e7"},
+ "graph": "current",
+ "findings": [{"file": "pipeline/split.py", "line": 42, "severity": "major", "summary": "Test rows are normalized with statistics computed on the full dataset"}]}
+```
+
+An empty `findings` list is the expected result for a clean change. A whole-repository audit, which you ask for explicitly, uses the separate [discovery report](plugins/lab-meeting/references/discovery-report.md) shape, which adds `schema_version`, `report_type` and per-finding evidence. A persona reads and reports; it edits nothing unless you also ask for a fix.
+
+`structural-review` is marked for explicit invocation only: name it in your request, or in Claude Code type `/lab-meeting:structural-review`.
+
+## Quick start: a review cycle
+
+The cycle needs a configuration file, an existing clone of each repository whose `origin` is its GitHub URL, and a signed-in `gh`. This file defines one repository and one job that reviews it and may file up to three issues:
+
+```toml
+schema_version = 1
+machine = "your-hostname"                       # exactly what Python's platform.node() returns
+state_dir = "/Users/example/.local/state/lab-meeting"
+
+[repositories.demo]
+path = "/Users/example/code/demo"               # an existing clone; never created or updated for you
+remote = "https://github.com/example/demo.git"  # must equal origin's fetch and push URLs
+personas = ["research-code-review", "testing-integration-review"]
+
+[jobs.weekly]
+repository = "demo"
+scope = "correctness and maintainability of the whole repository"
+delivery = "review"
+max_filed_issues = 3
+selection = "changed-or-pending"
+refresh = "remote-default"
+```
+
+`selection = "changed-or-pending"` skips the repository on later runs when its source, issues, pull requests, settings and pending work have not changed; `"all"` reviews it every time. `refresh = "remote-default"` reviews the remote's default branch, not your local checkout.
+
+From a clone of this repository, check the file without running a review:
+
+```sh
+uv run --no-project plugins/lab-meeting/scripts/review-run.py validate --config ~/.config/lab-meeting/review.toml
+uv run --no-project plugins/lab-meeting/scripts/review-run.py resolve --config ~/.config/lab-meeting/review.toml --job weekly
+```
+
+`validate` checks the schema and rejects unknown keys. `resolve` also checks that the path is a Git checkout root, that `machine` matches this computer and that `origin` has exactly the configured URL, then prints the effective settings, each with the configuration key it came from. Neither contacts GitHub.
+
+Then ask the agent:
+
+> Use repository-review-cycle to run job `weekly` from `/Users/example/.config/lab-meeting/review.toml` in manual mode.
+
+The agent starts the launcher, `review-cycle.py manual`, which prints a JSON work packet and exits. The packet names the run, the next operation and the reports each repository needs:
+
+```json
+{"run_id": "b24c47c3cdaf4bf6a58f323103ff8524", "status": "active", "phase": "review", "next": {"op": "select"},
+ "repositories": [{"id": "demo", "selected": true,
+                   "required_reports": ["research-code-review", "testing-integration-review"], "...": "..."}],
+ "...": "..."}
+```
+
+With `gh` signed in, each repository entry also reports `"preparation": "ready"` and the path of a fresh worktree of the remote default branch. Without credentials it reports `"preparation": "deferred"` with the `gh` error, and the run can record only deferred coverage.
+
+The agent then runs each persona in that worktree, files at most three issues after checking for duplicates, and sends each step to the launcher as one `review-cycle.py op` command. It ends with `finish`, which checks that every selected repository has a recorded outcome, and reports the findings, the issues filed and any coverage limits. `review-cycle.py status --config FILE --job weekly` lists unfinished runs and the operation each one needs next.
+
+To run the job on a schedule, add `[jobs.weekly.schedule]` with `enabled = true` and create a scheduled task in your host application whose prompt names the job and scheduled mode. The launcher refuses scheduled mode for a job whose `enabled` is not `true`. The [configuration reference](plugins/lab-meeting/references/review-configuration.md) lists every key.
+
+## The personas
+
+| Persona | Looks for | Use it for |
 | --- | --- | --- |
-| [`testing-integration-review`](plugins/thermonuclear-code-review/skills/testing-integration-review/SKILL.md) | Test coverage across repository boundaries, durable state, interruption/recovery and supported entrypoints. | Lifecycle guidance and the evaluation harness are implemented. Initial synthetic trials passed; broader real-repository calibration remains open. |
-| [`scientific-validity-review`](plugins/thermonuclear-code-review/skills/scientific-validity-review/SKILL.md) | Whether data selection, splits, metrics, uncertainty and experimental design support the stated scientific claims. | Provisional. Calibration on real scientific repositories with appropriate domain review is still pending. |
-| [`operational-outcome-review`](plugins/thermonuclear-code-review/skills/operational-outcome-review/SKILL.md) | Why scheduled automation stops, fails or needs a person, starting from declared run records and read-only audit commands instead of a diff. | Instructions, configuration schema and one synthetic fixture are implemented. No model trial has been executed. |
+| [`structural-review`](plugins/lab-meeting/skills/structural-review/SKILL.md) | A simpler design that preserves behavior: a change of ownership, state or data flow that removes branches, wrappers, modes or duplicate paths. Strict; runs only when named. | A deep audit of a branch or module you want simplified. |
+| [`research-code-review`](plugins/lab-meeting/skills/research-code-review/SKILL.md) | Maintainability risks that are already costly in research code: duplicated pipelines, tangled control flow, piles of exception handling, results that are hard to trust. Does not ask for production polish. | Everyday review of experiment, analysis and data-pipeline code. |
+| [`testing-integration-review`](plugins/lab-meeting/skills/testing-integration-review/SKILL.md) | Behavior that can break while the tests pass: installed packages, configuration, CLI and file contracts, interruption and recovery. Also reports tests that pin internals and could be deleted. | Changes to packaging, entry points, configuration, stored state, or the test suite. |
+| [`scientific-validity-review`](plugins/lab-meeting/skills/scientific-validity-review/SKILL.md) | Whether the computation supports the stated claim: leakage across the unit of generalization, denominators and exclusions, units, uncertainty, reproducibility. Provisional: not yet calibrated on real scientific repositories. | Code that produces a reported scientific result. |
+| [`operational-outcome-review`](plugins/lab-meeting/skills/operational-outcome-review/SKILL.md) | Starts from the records of scheduled runs, not a diff. Groups why runs stopped, failed or asked for a person, traces each cause to code, and asks whether the cause justified the interruption. | Automation that stops or asks for you more than it should. Needs `outcome_sources` in the configuration. |
 
-`research-code-review` and `thermonuclear-code-review` provide the existing pragmatic and strict structural review perspectives. See the [calibration protocol](plugins/thermonuclear-code-review/evals/calibration-protocol.md) and [executed trial results](plugins/thermonuclear-code-review/evals/behavior/results-2026-10-25.md) for what has been evaluated and what remains unverified.
+`structural-review` grades findings as `blocker`, `strong-improvement` or `judgment-call`; the others use `blocker`, `major` or `follow-up`. All five rank by the same [proportion rules](plugins/lab-meeting/references/proportion.md): structural causes of repeated failure first, then defects on paths that run in normal use, then defects that have occurred, and hypothetical edge cases only when their consequence would be serious and irreversible.
 
-### Available workflows
+Three workflow skills compose the personas:
 
-- [`research-code-review`](plugins/thermonuclear-code-review/skills/research-code-review/SKILL.md): pragmatic maintainability review for research and experiment code.
-- [`thermonuclear-code-review`](plugins/thermonuclear-code-review/skills/thermonuclear-code-review/SKILL.md): strict structural review, invoked explicitly by name or slash command.
-- [`testing-integration-review`](plugins/thermonuclear-code-review/skills/testing-integration-review/SKILL.md): meaningful test protection across installed artifacts, configuration, transport and recovery.
-- [`scientific-validity-review`](plugins/thermonuclear-code-review/skills/scientific-validity-review/SKILL.md): claim scope, data selection, splitting, metrics and uncertainty. Scientific calibration remains provisional.
-- [`operational-outcome-review`](plugins/thermonuclear-code-review/skills/operational-outcome-review/SKILL.md): recurring stops and requests for a person, judged against a configured priorities document.
-- [`repository-improvement`](plugins/thermonuclear-code-review/skills/repository-improvement/SKILL.md): select, implement, test and deliver authorized findings within supplied allowances.
-- [`repository-review-cycle`](plugins/thermonuclear-code-review/skills/repository-review-cycle/SKILL.md): named jobs with pinned instructions, isolated worktrees and recorded delivery outcomes.
-- [`operational-issue-intake`](plugins/thermonuclear-code-review/skills/operational-issue-intake/SKILL.md): investigate, deduplicate and file sanitized issues with repair plans. Intake remains report-only, including with stale repair-enabled settings.
+- [`repository-improvement`](plugins/lab-meeting/skills/repository-improvement/SKILL.md) selects findings to fix within the allowances you give, implements and tests the fixes, and delivers them as far as you authorize: a local patch, a commit, a pull request or a merge.
+- [`repository-review-cycle`](plugins/lab-meeting/skills/repository-review-cycle/SKILL.md) runs a configured job through the launcher. The personas review, `repository-improvement` repairs, and the launcher prepares checkouts and records outcomes across runs.
+- [`operational-issue-intake`](plugins/lab-meeting/skills/operational-issue-intake/SKILL.md) is called by another automated job that observed a defect. It investigates, checks open issues and pull requests for duplicates, and files an issue with a repair plan. It never repairs.
 
-Review-only requests stop at findings. Implementation, provider changes, PRs, merges and deployment require the corresponding authorization. Merges require independent review and exact-head verification. Schedules name configured jobs; installation does not activate a schedule.
+A persona alone gives findings. A persona with `repository-improvement` gives fixes, with no configuration file. The review cycle combines both over several repositories and keeps state between runs.
 
-Both hosts use one explicitly selected [review configuration](plugins/thermonuclear-code-review/references/review-configuration.md), conventionally `~/.config/mlgill-agent-plugins/repository-review.toml`. Existing configuration and state paths are unchanged. The package ships no personal repository targets, active schedules or example allowances as defaults. See the [cycle protocol](plugins/thermonuclear-code-review/references/review-cycle.md), [run records](plugins/thermonuclear-code-review/references/review-run-record.md) and [composition scenarios](plugins/thermonuclear-code-review/evals/composition-scenarios.md).
+## How the review cycle stays bounded
 
-Review and investigation can proceed concurrently; repairs require exclusive ownership of their explicitly requested repositories. Repairs of disjoint repositories run concurrently. Busy repair requests become issue-only runs. A repair ends with one frozen, source-backed issue reconciliation pass, and partial work stays open. Multi-repository jobs share one new-finding allowance; verified startup backlog repairs are counted separately. Model/effort policy records per-field provenance, and issue filing has a separate ceiling. Explicit invocation overrides affect that run only. Manual and scheduled invocations reuse the same unchanged-review baseline; symptom-only intake remains separate from full review. Disabled scheduled jobs remain inactive; a manual test does not establish a completed scheduled run.
+**Allowances** are ceilings, never quotas, and apply once per run across every repository in the job:
 
-The [comparison boundary](plugins/thermonuclear-code-review/references/review-boundary.md) resolves an explicit range, working tree, PR base or merge base in that order. Reviewers inspect neighboring code, distinguish existing debt from regressions, and budget effort on large changes. [Python and uv guidance](plugins/thermonuclear-code-review/references/python-uv.md) applies to Python projects. Diff reviews emit a machine-readable findings block with the comparison, graph coverage and located findings. Research, testing and scientific severities are `blocker`, `major` and `follow-up`; structural severities are `blocker`, `strong-improvement` and `judgment-call`. Clean reviews produce an empty findings list. Explicit repository discovery uses a separate [snapshot report](plugins/thermonuclear-code-review/references/discovery-report.md).
+| Key | Limits |
+| --- | --- |
+| `max_issues` | Newly found issues the run may fix. Required for any delivery other than `review`; `0` disables all repair. Repairs of verified issues that were already open when the run started are counted separately. |
+| `max_prs` | Distinct pull requests the run may work on, new or existing. Optional; absent means no separate limit. |
+| `max_filed_issues` | New issues the run may file. Optional, separate from `max_issues`. |
 
-The shared [code graph launcher](plugins/thermonuclear-code-review/scripts/code-graph.py) pins `codebase-memory-mcp==0.11.0` and uses the read-only `analysis` profile for both host frontends. Python 3.9+ and `uvx` are required for the graph launcher on macOS or Linux; configuration and cycle scripts require Python 3.11+. The graph runtime stays at `HOME/.local/state/cbm`. Read the [runtime policy](plugins/thermonuclear-code-review/references/graph-runtime.md) before migrating an older runtime. Reviews can use repository search when the graph is unavailable and must disclose the coverage limit.
+**Delivery** sets the furthest the run may go: `review` (findings only), `fix` (local changes), `commit`, `pr` or `merge`. The cycle accepts `review`, `pr` and `merge`; `fix` and `commit` are for direct use of `repository-improvement`. `merge` also requires `final_review = true`.
 
-The graph supports caller, impact and near-duplicate investigation; indexing writes to the local codebase-memory cache. See the [graph-assisted review procedure](plugins/thermonuclear-code-review/references/codebase-memory-review.md). Review cycles run as one short command per step and require full report artifacts and explicit record/finish replies. A run without `finish` remains incomplete.
+**Isolated checkouts.** The launcher fetches the remote default branch into a ref unique to the run and creates a detached worktree from it under `state_dir`, with Git hooks and submodule recursion turned off. The fetch adds one run-specific ref to your clone; its working tree and branches are not changed. The run also pins a copy of the plugin's instructions, so a release mid-run does not change them.
 
-## Development and verification
+**One repairer per repository.** Any number of runs may review and file issues at once. Before changing code, a run must acquire repair ownership of the repositories it will change; if another unfinished run holds one, the reply is `busy` and this run finishes as review and issues only.
 
-The [versioned delivery contract](plugins/thermonuclear-code-review/references/delivery-contract.md) exports hash-bound review-cycle evidence and required companion relationships for downstream release consumers. Source merge, installed verification and active-runtime verification remain separate.
+**Merge only what was reviewed.** A pull request is merged only after an independent reviewer approves its exact head commit and the tests ran on that commit. The launcher's `merge-check` compares the live head, base, mergeability and required checks with that evidence and, when they match, prints `gh pr merge N --repo OWNER/NAME --squash --delete-branch --match-head-commit SHA`, which GitHub refuses if the branch moved. The launcher itself never writes to GitHub; the agent runs the commands it prints.
 
-Version 0.11.3 rejects reuse of finalized delivery labels for a different PR before
-recording and finish. An explicit hash-bound label correction can recover an
-already finalized recurrence collision while preserving both original receipts,
-PR identities, approval evidence and separate downstream obligations.
+A run without `finish` is incomplete, never a success. Details: [cycle protocol](plugins/lab-meeting/references/review-cycle.md), [configuration](plugins/lab-meeting/references/review-configuration.md), [issue closure](plugins/lab-meeting/references/issue-closure.md), [delivery contract](plugins/lab-meeting/references/delivery-contract.md).
 
-Version 0.11.4 adds opt-in declared setup/check execution. The launcher runs the
-authorized repository commands in its isolated checkout and retains structured,
-hash-bound outcomes. Recording and finish reject missing or stale check evidence;
-the summary distinguishes failed setup, failed tests and evidenced prohibitions.
-Consumer configuration owns command choices and setup authority.
+## Development
 
-Version 0.13.0 adds the `operational-outcome-review` persona, which starts from
-declared run records and judges recurring stops against a priorities document,
-records the host application of each run, and accepts per-host model assignments.
-
-Version 0.12.0 makes interrupted review cycles resumable and records graph
-availability. Each receipt carries the run's phase and next operation; `status`
-reports unfinished runs and one can be continued by run id in a new process
-([status](plugins/thermonuclear-code-review/references/review-cycle.md#unfinished-runs-status)).
-Every run probes the code graph through the launcher's `launcher-preflight` and
-records the result per repository; an unavailable graph marks the run degraded
-([graph state](plugins/thermonuclear-code-review/references/review-cycle.md#graph-state)).
-The launcher names leftover runtime records of a dead daemon and an unwritable
-runtime directory. The review fingerprint no longer includes the plugin
-revision, so a release alone does not reselect unchanged repositories.
-
-Version 0.11.1 adds a shared [bounded closure contract](plugins/thermonuclear-code-review/references/issue-closure.md):
-verified repairs receive a finite provider disposition after required delivery,
-while ordinary future monitoring remains nonblocking. Concrete unfinished work
-and immutable source assessments retain their existing protections. The
-[decision cases](plugins/thermonuclear-code-review/evals/closure-decisions.md)
-exercise that distinction independently of runtime fixture tests.
-
-Version 0.10.0 extends the existing testing/integration reviewer with proportional analysis of durable transitions, interruption, recovery and supported entrypoint authority. It adds the delivery handoff contract, a generic cross-repository intake fixture using the real resolver/provider parser/resident with controlled external transport, and a runnable behavioral calibration harness. Consumer-owned integration tests keep private composition outside this source package.
-
-The [October 25 calibration results](plugins/thermonuclear-code-review/evals/behavior/results-2026-10-25.md) record twelve independently adjudicated trials across six matched cases. Both baseline and candidate passed every included case; this small synthetic sample establishes no effectiveness uplift or unattended reliability. Deterministic tests, source merges, installation and active-runtime verification remain separate evidence.
-
-From the repository root, run the complete dependency-free suite with Python 3.11+:
+Run both suites from the repository root:
 
 ```sh
-uv run --no-project --python 3.11 python -m unittest discover -s plugins/thermonuclear-code-review/tests -v
+uv run --no-project --python 3.11 python -m unittest discover -s plugins/lab-meeting/tests -v
+node --test plugins/lab-meeting/evals/behavior/runner.test.mjs
 ```
 
-The plugin suite uses temporary homes, local Git fixtures and substituted provider/`uvx` executables. It checks launcher stdio, host configuration, package-local paths, configuration resolution, concurrency, the per-step commands and lifecycle outcomes without contacting a provider or starting the real graph daemon. It also runs from a relocated copy containing only the plugin directory. The separate repository suite checks the source README links. No package installation into the system interpreter is required.
+The Python suite needs Python 3.11, uv and Git 2.29 or later. It builds temporary home directories and local Git repositories, substitutes fake `gh` and `uvx` executables, ignores your global Git configuration, and contacts no provider. The Node test needs Node.js with its built-in test runner; it checks the behavioral evaluation harness against fixed fixtures and runs no model. Evaluations that run real agents are described in [`plugins/lab-meeting/evals/README.md`](plugins/lab-meeting/evals/README.md).
 
-`scripts/test-intake-boundary.py --handoffs ABS_PACKET_JSON --review-root ABS_PLUGIN_ROOT`
-is the generic version-1 consumer test interface. A packet explicitly supplies
-`interface_version: 1` and `handoffs`, each with `entrypoint`, `job`, `repository`,
-`remote` and actual instruction `policy`. Consumer tests own extraction and negative
-controls for their real instruction/configuration bindings. The fixture runs the
-selected package's real resolver, provider parser and report-only cycle lifecycle
-using temporary Git repositories. Only outbound Git transport and GitHub responses
-are substituted. It checks known-issue disposition, independent closeout and
-repair/schema/remote/route rejection; it does not establish agent adherence or
-authorize operational effects. Explicit package roots allow one harness to test
-released and candidate revisions without claiming support for every historical release.
+A release changes `version` in both [`.claude-plugin/plugin.json`](plugins/lab-meeting/.claude-plugin/plugin.json) and [`.codex-plugin/plugin.json`](plugins/lab-meeting/.codex-plugin/plugin.json), which a test requires to agree, and adds an entry to [`CHANGELOG.md`](CHANGELOG.md).
 
-Safe CLI checks only display help:
+## License and origin
 
-```sh
-uv run --no-project plugins/thermonuclear-code-review/scripts/review-run.py --help
-uv run --no-project plugins/thermonuclear-code-review/scripts/review-cycle.py --help
-```
+This repository is source-available under [CC BY-NC-SA 4.0](LICENSE): you may use, adapt and share it for noncommercial purposes, with attribution, under the same license. It is not open source, because the license forbids commercial use.
 
-The [eval guide](plugins/thermonuclear-code-review/evals/README.md) covers behavioral evaluations. Those run agents and may index disposable fixtures; they are separate from the unit suite. The [calibration protocol](plugins/thermonuclear-code-review/evals/calibration-protocol.md) and [2026-10-17 pilot](plugins/thermonuclear-code-review/evals/pilot-2026-10-17.md) retain their historical provenance and limitations.
-
-For a release, update both `.codex-plugin/plugin.json` and `.claude-plugin/plugin.json`, run the suite, review the exact source head, then update both marketplace pins to the same immutable commit. Validate installation in isolated host homes before any explicitly authorized live upgrade. Review-routing configuration, service deployment and scheduling remain separate operations.
-
-## Source history
-
-Version 0.9.2 extracts this package from `a private archive repository` at source commit `5348a39893f136baa4065c7ce7285760d33321d7`, preserving the relevant Git history under its original `plugins/thermonuclear-code-review/` path. The filtered baseline is `56c5a55878a3546da84fc0b833e536b82daab2ae`; filtering rewrites commit IDs. Runtime behavior, the graph package pin, configuration names and state locations are unchanged. Historical evaluation links and commit IDs still identify their original repositories.
+The `structural-review` persona and its rubric are adapted from Cursor's MIT-licensed [Thermo-Nuclear Code Quality Review](https://github.com/cursor/plugins/tree/main/cursor-team-kit/skills/thermo-nuclear-code-quality-review) skill; [`THIRD_PARTY_NOTICES.md`](plugins/lab-meeting/THIRD_PARTY_NOTICES.md) reproduces its copyright and permission notice. Until version 0.14.0 the plugin was named `thermonuclear-code-review`, after that persona; the [changelog](CHANGELOG.md) describes the rename.
