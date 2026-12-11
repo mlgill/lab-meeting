@@ -453,6 +453,9 @@ class Cycle:
                     interrupted_repositories = {repo['id'] for repo in self.resolved['repositories']}
             with bookkeeping(self.state):
                 self.ledger = read_ledger(self.ledger_path)
+            # Repositories whose baseline was written by a run that did not finish are reviewed again.
+            # self.ledger stays as read: finish compares it with the stored ledger and writes over it.
+            unsettled = set()
             for rid, baseline in self.ledger['repositories'].items():
                 previous_receipt = self.state / 'runs' / baseline['last_run'] / 'receipt.json'
                 try:
@@ -461,8 +464,7 @@ class Cycle:
                 except (OSError, ValueError, KeyError):
                     valid = False
                 if not valid:
-                    baseline['fingerprint'] = None
-                    baseline['retry_required'] = True
+                    unsettled.add(rid)
             for candidate in (self.state / 'runs').glob('*/receipt.json'):
                 try:
                     prior = json.loads(candidate.read_text())
@@ -522,7 +524,7 @@ class Cycle:
                     state['fingerprint'] = self.fingerprint(repo, prepared)
                     state['preparation'] = 'ready'
                     if mode != 'intake' and self.values['selection'] == 'changed-or-pending' and previous is not None:
-                        state['selected'] = (previous['fingerprint'] != state['fingerprint'] or bool(previous['pending']) or previous['retry_required'] or rid in interrupted_repositories)
+                        state['selected'] = (previous['fingerprint'] != state['fingerprint'] or bool(previous['pending']) or previous['retry_required'] or rid in unsettled or rid in interrupted_repositories)
                     state['selection_reason'] = 'review-required' if state['selected'] else 'unchanged-without-pending-work'
                     if not state['selected'] and OUTCOME_PERSONA in repo['values']['personas']:
                         # Outcomes accrue without a commit: this persona alone reviews an otherwise current repository.
