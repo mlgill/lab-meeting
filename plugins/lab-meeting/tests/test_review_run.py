@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 
+import isolated_git  # noqa: F401  (empty global Git configuration)
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review-run.py"
 PERSONA = "structural-review"

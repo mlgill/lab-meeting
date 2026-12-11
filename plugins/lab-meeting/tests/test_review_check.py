@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+import isolated_git  # noqa: F401  (empty global Git configuration)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

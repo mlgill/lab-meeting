@@ -11,6 +11,7 @@ No operational workflow, credentials, installs or live provider calls are used.
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -160,6 +161,8 @@ reasoning_effort = "medium"
 
 
 if __name__ == '__main__':
+    # Fixture repositories must not inherit signing or URL rewrites from the caller's Git configuration.
+    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--handoffs', required=True)
     parser.add_argument('--review-root', required=True)

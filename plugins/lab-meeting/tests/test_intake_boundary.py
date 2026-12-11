@@ -7,6 +7,8 @@ import importlib.util
 from pathlib import Path
 import unittest
 
+import isolated_git  # noqa: F401  (empty global Git configuration)
+
 SPEC = importlib.util.spec_from_file_location('intake_boundary', Path(__file__).resolve().parents[1] / 'scripts/test-intake-boundary.py')
 BOUNDARY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOUNDARY)
