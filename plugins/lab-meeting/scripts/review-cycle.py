@@ -1687,7 +1687,7 @@ def main():
     except Busy as error:
         emit({'status': 'busy', 'error': str(error)})
         return 75
-    except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
+    except (CycleError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         emit({'status': 'error', 'error': str(error)})
         return 2
     finally:
