@@ -22,6 +22,7 @@ Other changes:
 - Documentation fixes from a third manual run: the cycle skill names the source of each command placeholder, says that a cycle's persona report uses the discovery shape (the four diff-review persona skills now agree), how to verify a model and effort pair (the host establishes it; a pair the host does not show is recorded as unconfirmed, not deferred), and how a review-only run handles tests (declared checks, installation authority, reporting tests not run); the graph reference says where indexing writes its cache.
 - `status` for a job whose state directory does not exist yet, as on its first run, prints an empty run list and exits 0, as it does for an empty state directory. Before, it exited 2 with `state_dir has no recorded runs`. `status --run-id` still fails when the job has no recorded runs, and a state directory with the wrong owner or mode is still refused.
 - The background graph probe starts in its own session, so it still reports under a host that kills a tool command's whole process group when the command returns. Before, such a host killed the probe and the run was recorded as degraded with the graph unavailable. At the end of a run, a probe that has not exited is stopped together with the client processes it started.
+- The configuration reference says the launcher requires `state_dir` to be owned by the user with mode 0700, and the graph reference adds two locations that graph work writes to: the pinned client's runtime cache and uv's data directory.
 
 ## 0.13.0
 
