@@ -44,7 +44,7 @@ Read [proportion](../../references/proportion.md) before deciding what to report
 
 ## Output
 
-For explicitly requested whole-repository discovery, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The JSON shape below applies only to diff reviews.
+For whole-repository discovery, whether requested or part of a review cycle, use the separately tagged [discovery report](../../references/discovery-report.md) and the severity vocabulary below. The JSON shape below applies only to diff reviews.
 
 Lead with findings, ordered by impact. For each finding provide:
 

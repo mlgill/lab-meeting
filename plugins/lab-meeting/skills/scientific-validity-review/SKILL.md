@@ -13,7 +13,7 @@ Review only unless more is requested. Do not rerun expensive experiments, retrie
 
 ## Establish scope
 
-Read [review-boundary](../../references/review-boundary.md) and [graph assistance](../../references/codebase-memory-review.md); perform the graph status check and use task-directed source verification. Apply [Python guidance](../../references/python-uv.md) when relevant. Use [discovery reports](../../references/discovery-report.md) only for an explicitly requested repository audit; otherwise use the diff report below.
+Read [review-boundary](../../references/review-boundary.md) and [graph assistance](../../references/codebase-memory-review.md); perform the graph status check and use task-directed source verification. Apply [Python guidance](../../references/python-uv.md) when relevant. Use [discovery reports](../../references/discovery-report.md) for an explicitly requested repository audit or a review cycle's persona review; otherwise use the diff report below.
 
 Identify the claim, target population or estimand, independent experimental unit, dataset/version, split/selection process, metric and uncertainty calculation. Resolve these from the supplied methods and code; ask only when a missing assumption changes the conclusion. An unresolved assumption is a limitation or question, not proof of a defect.
 
