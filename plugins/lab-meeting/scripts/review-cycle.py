@@ -927,8 +927,9 @@ class Cycle:
     def start_graph_probe(self, argv):
         """Start the launcher probe once, without waiting for it: a client that blocks must not block the run.
 
-        The probe outlives the command that started it and holds
-        graph-probe.lock until it exits, so a later command can tell.
+        The probe runs in its own session, so it outlives the command that
+        started it even under a host that kills that command's process group,
+        and it holds graph-probe.lock until it exits, so a later command can tell.
         """
         self.receipt["graph"] = {"state": "checking"}
         try:
@@ -947,6 +948,7 @@ class Cycle:
                         (os.POSIX_SPAWN_DUP2, output.fileno(), 1),
                         (os.POSIX_SPAWN_DUP2, errors.fileno(), 2),
                     ],
+                    setsid=True,
                 )
         except OSError as error:
             self.receipt["graph"] = {"state": "unavailable", "error": f"graph probe could not start: {error}"}
@@ -965,8 +967,9 @@ class Cycle:
         except BlockingIOError:
             if not ended:
                 return state
-            # The held lock proves this process ID is still the probe.
-            os.kill(self.receipt["graph_probe_pid"], signal.SIGKILL)
+            # The held lock proves this process ID is still the probe. As its session's leader
+            # it leads a process group of its own, which also holds the client processes it started.
+            os.killpg(self.receipt["graph_probe_pid"], signal.SIGKILL)
             state = {"state": "unavailable", "error": "graph probe had not exited when the run ended"}
         else:
             try:
