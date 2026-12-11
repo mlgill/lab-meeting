@@ -1,0 +1,16 @@
+line-length = 120
+target-version = "py311"
+
+# Python files only. Ruff 0.17 also formats Markdown by default; the Markdown here is instruction text.
+include = ["**/*.py"]
+
+# The evals fixtures (deliberately flawed sample code the review skills are graded against) are
+# written by shell scaffold scripts at run time; no fixture .py file is stored in this repository.
+# If one is added, it must stay out of formatting and linting, so the directory is excluded now.
+extend-exclude = ["plugins/lab-meeting/evals"]
+
+# code-graph.py declares requires-python >= 3.9 and runs on the user's own python3.
+per-file-target-version = { "plugins/lab-meeting/scripts/code-graph.py" = "py39" }
+
+[lint]
+select = ["E", "F", "I", "B", "UP"]

@@ -84,8 +84,10 @@ def runtime_parent(environment: dict, platform: str) -> Path:
     # directory whose mode allows it; say so before starting a client that cannot work.
     for directory in (parent, cohort):
         if directory.exists() and not os.access(directory, os.W_OK | os.X_OK):
-            raise ValueError(f"{directory} is not writable by this process (for example inside a sandbox); "
-                             "the graph client cannot start or join its daemon here. Run it where that directory is writable")
+            raise ValueError(
+                f"{directory} is not writable by this process (for example inside a sandbox); "
+                "the graph client cannot start or join its daemon here. Run it where that directory is writable"
+            )
     return parent
 
 
@@ -124,19 +126,26 @@ def preflight(environment: dict, platform: str) -> dict:
     """One real client request through the same pin and runtime as every other launch."""
     parent = runtime_parent(environment, platform)
     environment["CBM_RUNTIME_DIR"] = str(parent)
-    result = subprocess.run(["uvx", "--from", PACKAGE, EXECUTABLE, "cli", "list_projects"], env=environment,
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    result = subprocess.run(
+        ["uvx", "--from", PACKAGE, EXECUTABLE, "cli", "list_projects"],
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
     if result.returncode == 0:
         return {"state": "available"}
-    error = (result.stderr.strip() or result.stdout.strip() or f"graph client exited {result.returncode}")
+    error = result.stderr.strip() or result.stdout.strip() or f"graph client exited {result.returncode}"
     report = {"state": "unavailable", "error": error}
     if REFUSAL in error:
         cohort, records = leftover_records(parent, platform)
         if records:
             report["condition"] = "leftover-runtime-records"
-            report["error"] = (f"no daemon holds a lifetime lock in {cohort}, but it contains runtime records "
-                               f"({', '.join(records)}) that the client cannot verify, so every client refuses to start. "
-                               f"{REMEDIATION} Client message: {error}")
+            report["error"] = (
+                f"no daemon holds a lifetime lock in {cohort}, but it contains runtime records "
+                f"({', '.join(records)}) that the client cannot verify, so every client refuses to start. "
+                f"{REMEDIATION} Client message: {error}"
+            )
     return report
 
 

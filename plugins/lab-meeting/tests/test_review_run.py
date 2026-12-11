@@ -31,9 +31,13 @@ class ReviewRunTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.repo = self.root / "checkout with spaces"
         self.repo.mkdir()
-        for args in (["init"], ["config", "user.email", "test@example.invalid"],
-                     ["config", "user.name", "Test"], ["commit", "--allow-empty", "-m", "Fixture"],
-                     ["remote", "add", "origin", REMOTE]):
+        for args in (
+            ["init"],
+            ["config", "user.email", "test@example.invalid"],
+            ["config", "user.name", "Test"],
+            ["commit", "--allow-empty", "-m", "Fixture"],
+            ["remote", "add", "origin", REMOTE],
+        ):
             subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
         self.config = self.root / "central.toml"
         self.base = f'''schema_version = 1
@@ -51,8 +55,7 @@ delivery = "review"
         self.config.write_text(self.base)
 
     def call(self, *args):
-        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.root,
-                              text=True, capture_output=True)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.root, text=True, capture_output=True)
 
     def resolve(self, *args):
         return self.call("resolve", "--config", str(self.config), "--job", "inspect", *args)
@@ -68,8 +71,19 @@ delivery = "review"
 
     def test_direct_review_without_config_or_budget(self):
         self.config.unlink()
-        output = self.success(self.call("resolve", "--path", str(self.repo), "--persona", PERSONA,
-                                       "--scope", "all tracked source", "--delivery", "review"))
+        output = self.success(
+            self.call(
+                "resolve",
+                "--path",
+                str(self.repo),
+                "--persona",
+                PERSONA,
+                "--scope",
+                "all tracked source",
+                "--delivery",
+                "review",
+            )
+        )
         self.assertEqual(output["selection"]["config"], None)
         self.assertNotIn("max_issues", output["values"])
         self.assertIn("final_review", output["unspecified"])
@@ -88,7 +102,9 @@ delivery = "review"
     def test_fix_and_merge_require_explicit_contract(self):
         self.failure(self.resolve("--delivery", "commit"), "explicit max_issues")
         self.failure(self.resolve("--delivery", "merge", "--max-issues", "1"), "explicit final_review")
-        self.failure(self.resolve("--delivery", "merge", "--max-issues", "1", "--no-final-review"), "explicit final_review")
+        self.failure(
+            self.resolve("--delivery", "merge", "--max-issues", "1", "--no-final-review"), "explicit final_review"
+        )
         output = self.success(self.resolve("--delivery", "merge", "--max-issues", "1", "--final-review"))
         self.assertTrue(output["values"]["final_review"])
         self.assertNotIn("max_prs", output["values"])
@@ -100,8 +116,8 @@ delivery = "review"
             (self.base + "max_issue = 1\n", "unknown keys"),
             (self.base + "max_prs = -1\n", "nonnegative integer"),
             (self.base.replace('repository = "example"', 'repository = "missing"'), "unknown repository"),
-            (self.base.replace(f'machine = {json.dumps(platform.node())}\n', ''), "machine binding"),
-            (self.base.replace(f'remote = {json.dumps(REMOTE)}\n', ''), "repository remote"),
+            (self.base.replace(f"machine = {json.dumps(platform.node())}\n", ""), "machine binding"),
+            (self.base.replace(f"remote = {json.dumps(REMOTE)}\n", ""), "repository remote"),
         ]
         for source, message in cases:
             with self.subTest(message=message, source=source):
@@ -121,25 +137,36 @@ delivery = "review"
     def cycle_config(self):
         second = self.root / "second checkout"
         subprocess.run(["git", "clone", str(self.repo), str(second)], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(second), "remote", "set-url", "origin", REMOTE + "-second"],
-                       check=True, capture_output=True)
-        source = self.base.replace("schema_version = 1", f'schema_version = 1\nstate_dir = {json.dumps(str(self.root / "state"))}')
-        source = source.replace('[jobs.inspect]', f'''[repositories.second]
+        subprocess.run(
+            ["git", "-C", str(second), "remote", "set-url", "origin", REMOTE + "-second"],
+            check=True,
+            capture_output=True,
+        )
+        source = self.base.replace(
+            "schema_version = 1", f"schema_version = 1\nstate_dir = {json.dumps(str(self.root / 'state'))}"
+        )
+        source = source.replace(
+            "[jobs.inspect]",
+            f"""[repositories.second]
 path = {json.dumps(str(second))}
 remote = {json.dumps(REMOTE + "-second")}
 personas = ["research-code-review"]
-[jobs.inspect]''')
+[jobs.inspect]""",
+        )
         source = source.replace('repository = "example"', 'repositories = ["example", "second"]')
-        source = source.replace('delivery = "review"', '''delivery = "pr"
+        source = source.replace(
+            'delivery = "review"',
+            '''delivery = "pr"
 max_issues = 5
 selection = "changed-or-pending"
-refresh = "remote-default"''')
+refresh = "remote-default"''',
+        )
         self.config.write_text(source)
         return source, second
 
     def test_model_hierarchy_and_task_overrides(self):
         source, _ = self.cycle_config()
-        source += '''
+        source += """
 [model_policy.roles.reviewer]
 model = "review-model"
 reasoning_effort = "medium"
@@ -156,23 +183,30 @@ reasoning_effort = "high"
 [jobs.inspect.model_policy.roles.organizer]
 model = "organizer-model"
 reasoning_effort = "medium"
-'''
+"""
         self.config.write_text(source)
         output = REVIEW_RUN.resolve_cycle(self.config, "inspect")
         first, second = [repo["model_assignments"] for repo in output["repositories"]]
         assignment = first["personas"][PERSONA]
         self.assertEqual(assignment["values"], {"model": "repo-model", "reasoning_effort": "high"})
-        self.assertTrue(assignment["sources"]["model"].endswith("repositories.example.model_policy.roles.reviewer.model"))
-        self.assertTrue(assignment["sources"]["reasoning_effort"].endswith("personas.structural-review.reasoning_effort"))
+        self.assertTrue(
+            assignment["sources"]["model"].endswith("repositories.example.model_policy.roles.reviewer.model")
+        )
+        self.assertTrue(
+            assignment["sources"]["reasoning_effort"].endswith("personas.structural-review.reasoning_effort")
+        )
         self.assertEqual(second["personas"]["research-code-review"]["values"]["model"], "review-model")
         self.assertEqual(first["roles"]["implementer"]["values"]["model"], "implementation-model")
-        self.assertEqual(first["roles"]["investigator"]["values"], {"model": "investigator-model", "reasoning_effort": "medium"})
-        override = {"roles": {"reviewer": {"reasoning_effort": "low"}},
-                    "personas": {PERSONA: {"model": "task-model"}}}
+        self.assertEqual(
+            first["roles"]["investigator"]["values"], {"model": "investigator-model", "reasoning_effort": "medium"}
+        )
+        override = {"roles": {"reviewer": {"reasoning_effort": "low"}}, "personas": {PERSONA: {"model": "task-model"}}}
         output = REVIEW_RUN.resolve_cycle(self.config, "inspect", model_policy=override)
         assignment = output["repositories"][0]["model_assignments"]["personas"][PERSONA]
         self.assertEqual(assignment["values"], {"model": "task-model", "reasoning_effort": "low"})
-        self.assertEqual(assignment["sources"]["reasoning_effort"], "invocation:model_policy.roles.reviewer.reasoning_effort")
+        self.assertEqual(
+            assignment["sources"]["reasoning_effort"], "invocation:model_policy.roles.reviewer.reasoning_effort"
+        )
         cli = self.success(self.resolve("--model-policy", json.dumps(override), "--persona", PERSONA))
         self.assertEqual(cli["repositories"][0]["model_assignments"]["personas"][PERSONA], assignment)
         self.assertEqual(list(cli["repositories"][1]["model_assignments"]["personas"]), [PERSONA])
@@ -219,8 +253,11 @@ reasoning_effort = "medium"
             with self.assertRaisesRegex(REVIEW_RUN.ConfigError, message):
                 REVIEW_RUN.resolve_cycle(self.config, "inspect")
         self.config.write_text(source)
-        subprocess.run(["git", "-C", str(second), "remote", "set-url", "--push", "origin", REMOTE + "-wrong"],
-                       check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(second), "remote", "set-url", "--push", "origin", REMOTE + "-wrong"],
+            check=True,
+            capture_output=True,
+        )
         with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "push URL"):
             REVIEW_RUN.resolve_cycle(self.config, "inspect")
 
@@ -232,9 +269,13 @@ reasoning_effort = "medium"
             self.lifecycle_source, _ = self.cycle_config()
         source = self.lifecycle_source
         if personas:
-            source = source.replace(f'personas = ["{PERSONA}", "testing-integration-review"]',
-                                    f'personas = ["{PERSONA}", "{self.OUTCOME}"]')
-        declared = sources if sources is not None else f"""
+            source = source.replace(
+                f'personas = ["{PERSONA}", "testing-integration-review"]', f'personas = ["{PERSONA}", "{self.OUTCOME}"]'
+            )
+        declared = (
+            sources
+            if sources is not None
+            else f"""
 [repositories.example.outcome_sources]
 window_days = 14
 [[repositories.example.outcome_sources.paths]]
@@ -248,6 +289,7 @@ id = "health-audit"
 argv = ["tool", "audit", "--json", "--json"]
 read_only = true
 """
+        )
         source = source.replace("[repositories.second]", declared + "[repositories.second]")
         self.config.write_text(source)
         return source
@@ -260,7 +302,10 @@ read_only = true
         sources = first["values"]["outcome_sources"]
         self.assertEqual(sources["window_days"], 14)
         self.assertEqual([item["id"] for item in sources["paths"]], ["run-history", "run-reports"])
-        self.assertEqual(sources["commands"], [{"id": "health-audit", "argv": ["tool", "audit", "--json", "--json"], "read_only": True}])
+        self.assertEqual(
+            sources["commands"],
+            [{"id": "health-audit", "argv": ["tool", "audit", "--json", "--json"], "read_only": True}],
+        )
         self.assertTrue(first["sources"]["outcome_sources"].endswith("repositories.example.outcome_sources"))
         self.assertNotIn("outcome_sources", second["values"])
         # Declared sources need not exist, and no default priorities path is supplied.
@@ -283,7 +328,9 @@ read_only = true
     def test_priorities_path_is_explicit_and_job_replaces_root(self):
         source = self.outcome_config()
         root_document, job_document = self.root / "priorities.md", self.root / "job-priorities.md"
-        rooted = source.replace("schema_version = 1", f"schema_version = 1\npriorities = {json.dumps(str(root_document))}")
+        rooted = source.replace(
+            "schema_version = 1", f"schema_version = 1\npriorities = {json.dumps(str(root_document))}"
+        )
         self.config.write_text(rooted)
         with self.assertRaisesRegex(REVIEW_RUN.ConfigError, "priorities: expected existing nonempty file"):
             REVIEW_RUN.resolve_cycle(self.config, "inspect")
@@ -343,16 +390,27 @@ model = "claude-build"
         claude = REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")
         first, second = [repo["model_assignments"] for repo in claude["repositories"]]
         self.assertEqual(first["personas"][PERSONA]["values"], {"model": "claude-review", "reasoning_effort": "low"})
-        self.assertTrue(first["personas"][PERSONA]["sources"]["model"].endswith("model_policy.hosts.claude.roles.reviewer.model"))
-        self.assertTrue(first["personas"][PERSONA]["sources"]["reasoning_effort"].endswith(
-            "repositories.example.model_policy.hosts.claude.personas.structural-review.reasoning_effort"))
-        self.assertEqual(first["personas"]["testing-integration-review"]["values"], {"model": "claude-review", "reasoning_effort": "medium"})
+        self.assertTrue(
+            first["personas"][PERSONA]["sources"]["model"].endswith("model_policy.hosts.claude.roles.reviewer.model")
+        )
+        self.assertTrue(
+            first["personas"][PERSONA]["sources"]["reasoning_effort"].endswith(
+                "repositories.example.model_policy.hosts.claude.personas.structural-review.reasoning_effort"
+            )
+        )
+        self.assertEqual(
+            first["personas"]["testing-integration-review"]["values"],
+            {"model": "claude-review", "reasoning_effort": "medium"},
+        )
         self.assertEqual(second["personas"]["research-code-review"]["values"]["model"], "claude-review")
-        self.assertEqual(first["roles"]["implementer"]["values"], {"model": "claude-build", "reasoning_effort": "medium"})
+        self.assertEqual(
+            first["roles"]["implementer"]["values"], {"model": "claude-build", "reasoning_effort": "medium"}
+        )
         for old, new in zip(before["repositories"], claude["repositories"]):
             self.assertEqual(old["model_assignments"], new["model_assignments_shared"])
         self.assertEqual(self.success(self.resolve("--host-application", "claude")), claude)
         self.failure(self.resolve("--host-application", "other"), "expected one of ['claude', 'codex']")
+
 
 if __name__ == "__main__":
     unittest.main()

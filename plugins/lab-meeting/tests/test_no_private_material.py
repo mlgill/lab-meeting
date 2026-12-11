@@ -8,6 +8,7 @@ The test reads every tracked text file and fails if one names a personal home
 directory, a personal e-mail address, a tailnet host, a private or
 carrier-grade NAT IPv4 address, or a password-manager item identifier.
 """
+
 import ipaddress
 import re
 import shutil
@@ -31,8 +32,10 @@ IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.]*\d)")
 
 # Given as (first octets, prefix length) so that this file contains no
 # dotted-quad address of its own for the scan to find.
-PRIVATE_NETWORKS = [ipaddress.IPv4Network((bytes(octets).ljust(4, b"\0"), prefix)) for octets, prefix in
-                    (((10,), 8), ((172, 16), 12), ((192, 168), 16), ((100, 64), 10))]
+PRIVATE_NETWORKS = [
+    ipaddress.IPv4Network((bytes(octets).ljust(4, b"\0"), prefix))
+    for octets, prefix in (((10,), 8), ((172, 16), 12), ((192, 168), 16), ((100, 64), 10))
+]
 # Domains reserved for examples (RFC 2606 and RFC 6761).
 RESERVED_DOMAINS = {"example.com", "example.org", "example.net", "example.invalid", "example.test"}
 # Mailboxes that are not people: provider no-reply addresses used in commit
@@ -58,11 +61,11 @@ def candidate_files() -> list[Path]:
     """
     in_checkout = (REPO_ROOT / ".git").exists() and PLUGIN.parent.name == "plugins"
     if in_checkout and shutil.which("git"):
-        listing = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
-                                 check=True, capture_output=True).stdout
+        listing = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-files", "-z"], check=True, capture_output=True
+        ).stdout
         return [REPO_ROOT / name for name in listing.decode().split("\0") if name]
-    return [p for p in PLUGIN.rglob("*")
-            if p.is_file() and "__pycache__" not in p.parts and ".git" not in p.parts]
+    return [p for p in PLUGIN.rglob("*") if p.is_file() and "__pycache__" not in p.parts and ".git" not in p.parts]
 
 
 def findings_in(text: str) -> list[tuple[str, str]]:
