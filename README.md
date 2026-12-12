@@ -182,7 +182,7 @@ To run one module, add a pattern to the same command (`-p test_review_run.py`) o
 
 The Python suite needs Python 3.11, uv and Git 2.29 or later. It builds temporary home directories and local Git repositories, substitutes fake `gh` and `uvx` executables, ignores your global Git configuration, and contacts no provider. The Node test needs Node.js with its built-in test runner; it checks the behavioral evaluation harness against fixed fixtures and runs no model. Evaluations that run real agents are described in [`plugins/lab-meeting/evals/README.md`](plugins/lab-meeting/evals/README.md).
 
-A release changes `version` in both [`.claude-plugin/plugin.json`](plugins/lab-meeting/.claude-plugin/plugin.json) and [`.codex-plugin/plugin.json`](plugins/lab-meeting/.codex-plugin/plugin.json), which a test requires to agree, and adds an entry to [`CHANGELOG.md`](CHANGELOG.md).
+A release changes `version` in both [`.claude-plugin/plugin.json`](plugins/lab-meeting/.claude-plugin/plugin.json) and [`.codex-plugin/plugin.json`](plugins/lab-meeting/.codex-plugin/plugin.json), which a test requires to agree. A pull request that changes files under `plugins/lab-meeting/` adds its user-visible changes under `## Unreleased` at the top of [`CHANGELOG.md`](CHANGELOG.md), and the release bump moves the Unreleased entries under the new version number in the same commit.
 
 ## License and origin
 
