@@ -1,3 +1,5 @@
+<img align="right" src="docs/assets/mascot.png" width="160" alt="Three little researchers reviewing a figure around a table">
+
 # lab-meeting
 
 [![Python 3.11+ stdlib](https://img.shields.io/badge/Python-3.11%2B%20stdlib-3776AB?logo=python&logoColor=white)](https://www.python.org/)
