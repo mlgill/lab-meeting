@@ -1,12 +1,46 @@
 # lab-meeting
 
-[![tests](https://github.com/mlgill/lab-meeting/actions/workflows/tests.yml/badge.svg)](https://github.com/mlgill/lab-meeting/actions/workflows/tests.yml)
+[![Python 3.11+ stdlib](https://img.shields.io/badge/Python-3.11%2B%20stdlib-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Git 2.29+](https://img.shields.io/badge/Git-2.29%2B-F05032?logo=git&logoColor=white)](https://git-scm.com/)
+[![Hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-6E56CF)](#install)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555555)](#requirements)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)](./LICENSE)
 
-A plugin for Claude Code and Codex with five code review personas and a scripted review cycle. A persona is a skill that reviews a diff or a repository for one kind of problem and reports its findings in a fixed JSON shape. The review cycle runs the personas over the repositories named in one configuration file, by hand or on a schedule, files what they find as GitHub issues, and repairs a bounded number of those issues through pull requests.
+Five specialized code-review personas and a bounded, recurring review-and-repair cycle for **Claude Code**, **Codex**, and **Antigravity**.
+
+- **Zero-config branch reviews:** Run any persona directly on a branch or repository to surface ranked, falsification-checked defects in both human-readable prose and a strict JSON schema—from structural complexity (`structural-review`) and research pipeline pitfalls (`research-code-review`) to packaging boundaries (`testing-integration-review`), claim validity (`scientific-validity-review`), and recurring automation stops (`operational-outcome-review`).
+- **Bounded multi-repo repair cycles:** A pure Python 3.11 standard-library launcher (`uv run --no-project`) prepares isolated detached Git worktrees with hooks disabled, enforces single-repairer POSIX `fcntl` locks and strict issue/PR ceilings (`max_filed_issues`, `max_issues`, `max_prs`), and gates merges on independent head-commit approval (`--match-head-commit`).
+- **Behavioral evaluation harness:** Includes offline Python/Node test suites and fixture-based agent calibration benchmarks under [`plugins/lab-meeting/evals/`](./plugins/lab-meeting/evals/README.md).
+
+**Companion projects:** Part of a suite of research and engineering agent plugins alongside **[readcube-mcp](https://github.com/mlgill/readcube-mcp)** (guarded MCP server for Papers by ReadCube) and **[literature-scout](https://github.com/mlgill/literature-scout)** (literature screening, metadata repair, and printable evidence briefs).
 
 ## Why "lab-meeting"
 
 At a lab meeting, several people question your work, and each looks for a different kind of problem: one asks about the controls, another about the statistics, a third whether anyone could reproduce the result. You go away, fix what they found, and the group meets again the next week. The personas are the people around the table. The review cycle is the standing meeting: it reconvenes on a schedule, remembers what was left open last time, and limits how much gets fixed between meetings.
+
+## Install
+
+Installing registers the skills and the optional pinned code-graph MCP server (`codebase-memory-mcp==0.11.0` via `uvx`). It starts no review and activates no schedule. Start a new session afterward.
+
+**Claude Code:**
+
+```bash
+claude plugin marketplace add https://github.com/mlgill/lab-meeting.git
+claude plugin install lab-meeting@lab-meeting
+```
+
+**Codex:**
+
+```bash
+codex plugin marketplace add mlgill/lab-meeting
+codex plugin add lab-meeting@lab-meeting
+```
+
+**Antigravity** (from a local checkout):
+
+```bash
+agy plugin install ./plugins/lab-meeting
+```
 
 ## Requirements
 
@@ -17,33 +51,12 @@ At a lab meeting, several people question your work, and each looks for a differ
 | [uv](https://docs.astral.sh/uv/) | | Runs each script with `uv run --no-project`; nothing is installed into your Python. |
 | Git | 2.29 or later | Checkout verification, and the review cycle's isolated worktrees (`git fetch --no-write-fetch-head` first appeared in 2.29). |
 | [GitHub CLI](https://cli.github.com/) (`gh`), signed in | | The review cycle only. The launcher reads repositories, issues, pull requests and check status with `gh api`; the agent uses `gh` to file issues and to open, ready and merge pull requests. |
-| Node.js | The author tested with 26.15.0; CI uses the Node that the Ubuntu runner ships and pins no version | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
+| Node.js | Current LTS (CI uses the Ubuntu runner's built-in Node and pins no version) | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
 | `uvx` (installed with uv) | | Optional code graph. The plugin registers an MCP server that runs `codebase-memory-mcp==0.11.0` from the Python package index. Without it, reviews fall back to repository search and state the coverage limit. |
 
 Supported platforms are macOS and Linux; Windows is not supported. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform. Nothing in the plugin requires macOS. The plugin is developed and fully tested on macOS. CI runs the test suite on Linux (Ubuntu), where the plugin should run but has had no use beyond the tests.
 
 The plugin depends on no other repository. The scripts declare no third-party Python packages, and the only package fetched at run time is the pinned graph server.
-
-## Install
-
-Claude Code, from your shell:
-
-```sh
-claude plugin install lab-meeting --marketplace https://github.com/mlgill/lab-meeting.git
-```
-
-This adds the marketplace defined in [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) and installs the plugin at user scope.
-
-Codex:
-
-```sh
-codex plugin marketplace add mlgill/lab-meeting
-codex plugin add lab-meeting@lab-meeting
-```
-
-The first command adds the marketplace defined in [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json); the second installs plugin `lab-meeting` from the marketplace of the same name.
-
-Start a new session afterward: both hosts load the skills and the graph server when a session opens. Installing starts no review and activates no schedule.
 
 ## Quick start: one persona on a branch
 
@@ -146,6 +159,24 @@ Three workflow skills compose the personas:
 A persona alone gives findings. A persona with `repository-improvement` gives fixes, with no configuration file. The review cycle combines both over several repositories and keeps state between runs.
 
 ## How the review cycle stays bounded
+
+
+```mermaid
+flowchart TD
+    A["review.toml + review-cycle.py (manual or scheduled)"] --> B["Select changed-or-pending repos and pin plugin instructions"]
+    B --> C["Fetch remote-default into run ref and create detached worktree (hooks off)"]
+    C --> D["Run configured review personas (+ optional codebase-memory-mcp graph)"]
+    D --> E["Deduplicate against open issues/PRs and file up to max_filed_issues"]
+    E --> F{"delivery allows repair? (pr or merge)"}
+    F -->|"delivery = review"| K["finish records review outcomes and coverage limits"]
+    F -->|"Acquire per-repo POSIX fcntl lock"| G{"Repair lock available?"}
+    G -->|"Busy (held by another run)"| K
+    G -->|"Acquired"| H["repository-improvement fixes within max_issues and max_prs ceilings"]
+    H --> I{"delivery = merge and final_review = true?"}
+    I -->|"No (open/update PR)"| K
+    I -->|"Yes"| J["merge-check verifies independent approval + green checks on exact head SHA"]
+    J --> K
+```
 
 **Allowances** are ceilings, never quotas, and apply once per run across every repository in the job:
 
