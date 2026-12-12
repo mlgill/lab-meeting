@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "lab-meeting",
+  "displayName": "Lab Meeting",
+  "version": "0.14.2",
+  "license": "CC-BY-NC-SA-4.0",
+  "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
+  "author": {
+    "name": "Michelle Gill",
+    "url": "https://github.com/mlgill"
+  },
+  "repository": "https://github.com/mlgill/lab-meeting",
+  "keywords": [
+    "code-review",
+    "research-code",
+    "maintainability",
+    "architecture",
+    "refactoring",
+    "testing",
+    "scientific-validity",
+    "repository-improvement"
+  ]
+}

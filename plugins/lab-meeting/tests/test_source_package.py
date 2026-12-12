@@ -24,6 +24,9 @@ class SourcePackageTests(unittest.TestCase):
         ]
         for field in ("name", "version", "repository"):
             self.assertEqual(codex[field], claude[field], field)
+        antigravity = json.loads((PLUGIN / ".antigravity-plugin/plugin.json").read_text())
+        for field in ("name", "version"):
+            self.assertEqual(antigravity[field], claude[field], f"Antigravity {field}")
         self.assertTrue((PLUGIN / codex["skills"]).is_dir())
         self.assertTrue((PLUGIN / codex["mcpServers"]).is_file())
 
