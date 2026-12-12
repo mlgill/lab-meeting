@@ -7,6 +7,7 @@
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -18,6 +19,8 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 LAUNCHER = PLUGIN / "scripts" / "code-graph.py"
+# The pin is stated once, in the launcher; these tests check that every launch passes that pin on.
+PIN = re.search(r'^PACKAGE = "(codebase-memory-mcp==[0-9.]+)"$', LAUNCHER.read_text(), re.MULTILINE).group(1)
 FAKE_UVX = r"""#!/usr/bin/env python3
 import json
 import os
@@ -105,7 +108,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         first, rest = result.stdout.split("\n", 1)
         record = json.loads(first)
-        self.assertEqual(record["argv"], ["--from", "codebase-memory-mcp==0.11.0", "codebase-memory-mcp", *args])
+        self.assertEqual(record["argv"], ["--from", PIN, "codebase-memory-mcp", *args])
         self.assertEqual(record["runtime"], str(self.runtime))
         self.assertEqual(record["cache"], "unchanged graph cache")
         self.assertEqual(record["uv_cache"], "unchanged uv cache")
@@ -177,9 +180,7 @@ class LauncherTests(unittest.TestCase):
         # The request used the same pin and runtime as any other launch; stdin is not forwarded.
         self.env["CG_TEST_EXIT"] = "0"
         record = json.loads(self.run_launcher("cli", "list_projects").stdout.split("\n", 1)[0])
-        self.assertEqual(
-            record["argv"], ["--from", "codebase-memory-mcp==0.11.0", "codebase-memory-mcp", "cli", "list_projects"]
-        )
+        self.assertEqual(record["argv"], ["--from", PIN, "codebase-memory-mcp", "cli", "list_projects"])
         # Only the exact single argument is the launcher's own verb.
         forwarded = self.run_launcher("launcher-preflight", "extra")
         self.assertEqual(json.loads(forwarded.stdout.split("\n", 1)[0])["argv"][-2:], ["launcher-preflight", "extra"])

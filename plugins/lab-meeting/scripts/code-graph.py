@@ -21,15 +21,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-# One pin for MCP frontends, indexing, and daemon administration.
+# One pin for MCP frontends, indexing, and daemon administration. tools/graph-pin-check.py in the source
+# repository checks a new pin against the upstream details named below before it is released.
 PACKAGE = "codebase-memory-mcp==0.11.0"
 EXECUTABLE = "codebase-memory-mcp"
-# v0.11.0 ipc.c: <runtime parent>/cbm-daemon-<euid>/cbm-<16hex>.sock.
+# Upstream ipc.c (v0.11.0 to v0.13.0): <runtime parent>/cbm-daemon-<euid>/cbm-<16hex>.sock.
 SOCKET_SUFFIX = "cbm-0000000000000000.sock"
 PREFLIGHT = "launcher-preflight"
-# v0.11.0 main.c: printed when startup cannot verify the runtime generation.
+# Upstream main.c (v0.11.0 to v0.13.0): printed when startup cannot verify the runtime generation.
 REFUSAL = "pre-coordination or unverified CBM"
-# v0.11.0 ipc.c endpoint names: socket rendezvous records, and the fcntl lock a daemon holds while it lives.
+# Upstream ipc.c endpoint names (v0.11.0 to v0.13.0): socket rendezvous records, and the fcntl lock a
+# daemon holds while it lives.
 RECORD = re.compile(r"cbm-[0-9a-f]{16}\.(sock|anc|sock\.identity|sock\.pending)")
 LIFETIME = re.compile(r"cbm-[0-9a-f]{16}\.lifetime\.lock")
 # struct flock field order differs by platform; both use 64-bit offsets.
