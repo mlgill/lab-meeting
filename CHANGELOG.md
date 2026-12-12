@@ -2,6 +2,24 @@
 
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
+## 0.14.2
+
+- A review that has finished its work no longer aborts when the operating system refuses to stop the leftover graph probe at the end of the run. The run finishes with its recorded outcome, and the graph state is recorded as `unavailable` with the refusal message in the error field. Before, `finish` ended with an error although every repository had a recorded outcome.
+
+## 0.14.1
+
+These changes were first listed under 0.14.0; they landed after the 0.14.0 version bump.
+
+- The launcher refuses a request that lacks a field its operation requires or gives one the wrong JSON type, and the error names every such field (for example `record request is missing: reports, issues`). Before, a missing field answered with a bare key name such as `'repository'`, and a wrongly typed field answered with a Python error message. A malformed entry inside an array also answers with a JSON error instead of a traceback.
+- After an unfinished run, the repositories whose baseline that run wrote are reviewed again on the next start without the launcher editing the ledger it read. A clean run that follows an aborted run that recorded a PR now finishes `completed` and leaves no retry mark; before, it finished `completed-with-deferrals` and marked the repository for retry.
+- Documentation fixes from a first manual run of the review cycle: the cycle skill maps the invocation mode to the start command, says where to read the final graph state and which model pair to verify, and what to do when the host cannot run it; the record reference says `no-op` excludes deferred findings and what a deferred record without reports contains; the README shows how to run one test module; the test modules load by file path and by `python -m unittest tests.MODULE`.
+- Documentation fixes from a third manual run: the cycle skill names the source of each command placeholder, says that a cycle's persona report uses the discovery shape (the four diff-review persona skills now agree), how to verify a model and effort pair (the host establishes it; a pair the host does not show is recorded as unconfirmed, not deferred), and how a review-only run handles tests (declared checks, installation authority, reporting tests not run); the graph reference says where indexing writes its cache.
+- `status` for a job whose state directory does not exist yet, as on its first run, prints an empty run list and exits 0, as it does for an empty state directory. Before, it exited 2 with `state_dir has no recorded runs`. `status --run-id` still fails when the job has no recorded runs, and a state directory with the wrong owner or mode is still refused.
+- The background graph probe starts in its own session, so it still reports under a host that kills a tool command's whole process group when the command returns. Before, such a host killed the probe and the run was recorded as degraded with the graph unavailable. At the end of a run, a probe that has not exited is stopped together with the client processes it started.
+- The configuration reference says the launcher requires `state_dir` to be owned by the user with mode 0700, and the graph reference adds two locations that graph work writes to: the pinned client's runtime cache and uv's data directory.
+- The review-cycle instructions say where the pinned reference files sit: beside the pinned skills that the run packet lists, where the skills' relative links reach them.
+- Instruction wording written for the author's own setup (a configuration path, job names, a model name, a workflow the plugin does not ship) is rewritten to hold for any user. Rules, steps, commands and field names are unchanged.
+
 ## 0.14.0
 
 Breaking changes:
@@ -16,13 +34,6 @@ Other changes:
 - `plugins/lab-meeting/THIRD_PARTY_NOTICES.md` reproduces the MIT notice of the Cursor skill that `structural-review` is adapted from.
 - The plugin installs from this repository's own marketplace manifests, `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, instead of a separate catalog.
 - Release notes moved from the README to this file.
-- The launcher refuses a request that lacks a field its operation requires or gives one the wrong JSON type, and the error names every such field (for example `record request is missing: reports, issues`). Before, a missing field answered with a bare key name such as `'repository'`, and a wrongly typed field answered with a Python error message. A malformed entry inside an array also answers with a JSON error instead of a traceback.
-- After an unfinished run, the repositories whose baseline that run wrote are reviewed again on the next start without the launcher editing the ledger it read. A clean run that follows an aborted run that recorded a PR now finishes `completed` and leaves no retry mark; before, it finished `completed-with-deferrals` and marked the repository for retry.
-- Documentation fixes from a first manual run of the review cycle: the cycle skill maps the invocation mode to the start command, says where to read the final graph state and which model pair to verify, and what to do when the host cannot run it; the record reference says `no-op` excludes deferred findings and what a deferred record without reports contains; the README shows how to run one test module; the test modules load by file path and by `python -m unittest tests.MODULE`.
-- Documentation fixes from a third manual run: the cycle skill names the source of each command placeholder, says that a cycle's persona report uses the discovery shape (the four diff-review persona skills now agree), how to verify a model and effort pair (the host establishes it; a pair the host does not show is recorded as unconfirmed, not deferred), and how a review-only run handles tests (declared checks, installation authority, reporting tests not run); the graph reference says where indexing writes its cache.
-- `status` for a job whose state directory does not exist yet, as on its first run, prints an empty run list and exits 0, as it does for an empty state directory. Before, it exited 2 with `state_dir has no recorded runs`. `status --run-id` still fails when the job has no recorded runs, and a state directory with the wrong owner or mode is still refused.
-- The background graph probe starts in its own session, so it still reports under a host that kills a tool command's whole process group when the command returns. Before, such a host killed the probe and the run was recorded as degraded with the graph unavailable. At the end of a run, a probe that has not exited is stopped together with the client processes it started.
-- The configuration reference says the launcher requires `state_dir` to be owned by the user with mode 0700, and the graph reference adds two locations that graph work writes to: the pinned client's runtime cache and uv's data directory.
 
 ## 0.13.0
 
