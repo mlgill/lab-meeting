@@ -986,10 +986,10 @@ class Cycle:
                 # it leads a process group of its own, which also holds the client processes it started.
                 os.killpg(self.receipt["graph_probe_pid"], signal.SIGKILL)
                 state = {"state": "unavailable", "error": "graph probe had not exited when the run ended"}
-            except (PermissionError, ProcessLookupError):
+            except (PermissionError, ProcessLookupError) as error:
                 # It exited after the lock check; macOS refuses (EPERM) to signal a group left with only a zombie.
                 if not self.graph_probe_exited():
-                    raise
+                    state = {"state": "unavailable", "error": f"graph probe cleanup failed when the run ended: {error}"}
         if state["state"] == "checking":
             try:
                 state = json.loads((self.run_dir / "graph-probe.out").read_text())

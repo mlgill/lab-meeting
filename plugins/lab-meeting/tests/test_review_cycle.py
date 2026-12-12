@@ -5,6 +5,7 @@
 """Lifecycle tests use private fixtures and mocks, never live services."""
 
 import copy
+import errno
 import fcntl
 import importlib.util
 import io
@@ -611,6 +612,26 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.probe_exit(cycle), -signal.SIGKILL)
         receipt = json.loads((cycle.run_dir / "receipt.json").read_text())
         self.assertEqual((receipt["status"], receipt["graph"]["state"]), ("completed", "unavailable"))
+
+    def test_graph_cleanup_denial_does_not_abort_finished_review(self):
+        self.probe("import signal\nsignal.pause()\n")
+        cycle = self.start()
+        try:
+            self.select(cycle)
+            self.record(cycle, "a")
+            self.record(cycle, "b")
+            denial = PermissionError(errno.EPERM, "Operation not permitted")
+            with patch.object(CYCLE.os, "killpg", side_effect=denial):
+                finished = cycle.finish()
+            self.assertEqual((finished["status"], finished["degraded"]), ("completed", True))
+            self.assertEqual(finished["graph"]["state"], "unavailable")
+            self.assertIn(str(denial), finished["graph"]["error"])
+            receipt = json.loads((cycle.run_dir / "receipt.json").read_text())
+            self.assertEqual((receipt["status"], receipt["graph"]), ("completed", finished["graph"]))
+        finally:
+            # The refused cleanup leaves only this fixture's private process group alive.
+            os.killpg(cycle.receipt["graph_probe_pid"], signal.SIGKILL)
+            self.probe_exit(cycle)
 
     def test_default_graph_probe_is_the_pinned_launcher_preflight(self):
         self.assertEqual(
