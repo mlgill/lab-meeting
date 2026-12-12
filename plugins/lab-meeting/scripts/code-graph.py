@@ -23,7 +23,7 @@ from pathlib import Path
 
 # One pin for MCP frontends, indexing, and daemon administration. tools/graph-pin-check.py in the source
 # repository checks a new pin against the upstream details named below before it is released.
-PACKAGE = "codebase-memory-mcp==0.11.0"
+PACKAGE = "codebase-memory-mcp==0.13.0"
 EXECUTABLE = "codebase-memory-mcp"
 # Upstream ipc.c (v0.11.0 to v0.13.0): <runtime parent>/cbm-daemon-<euid>/cbm-<16hex>.sock.
 SOCKET_SUFFIX = "cbm-0000000000000000.sock"

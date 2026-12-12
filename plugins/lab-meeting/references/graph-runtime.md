@@ -1,6 +1,6 @@
 # Persistent graph runtime
 
-Both MCP frontends and every documented indexing/admin command use `scripts/code-graph.py`. It pins `codebase-memory-mcp==0.11.0` once and execs `uvx`, forwarding the supplied arguments and stdio. macOS and Linux with Python 3.9+ and `uvx` are supported; other platforms fail explicitly.
+Both MCP frontends and every documented indexing/admin command use `scripts/code-graph.py`. It pins `codebase-memory-mcp==0.13.0` once and execs `uvx`, forwarding the supplied arguments and stdio. macOS and Linux with Python 3.9+ and `uvx` are supported; other platforms fail explicitly.
 
 The launcher sets `CBM_RUNTIME_DIR` to the canonical `HOME/.local/state/cbm`. `HOME` must already exist, be absolute, canonical and owned by the current user. Existing HOME, `.local` and `state` directories may be mode 0755 but must not be group/world writable or symlinks. Missing managed directories are created with mode 0700. The `cbm` parent and an existing `cbm-daemon-<uid>` child must be owned mode-0700 directories. Unsafe state fails without chmod, deletion or fallback. An inherited `CBM_RUNTIME_DIR` is accepted only if it exactly matches this policy; unset a conflicting override after inspecting its purpose.
 

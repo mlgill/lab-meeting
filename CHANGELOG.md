@@ -4,8 +4,11 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+## 0.14.3
+
 - Antigravity support: the plugin carries `.antigravity-plugin/plugin.json` and `mcp_config.json`, so `agy plugin install` on a checkout of `plugins/lab-meeting` loads the skills and the graph server without conversion. `mcp_config.json` starts the same launcher with the same tool profile as `.mcp.json`, with `${PLUGIN_ROOT}` in place of `${CLAUDE_PLUGIN_ROOT}`; tests require the three hosts' manifests and launch commands to agree. Antigravity limits a tool name to 64 characters including the prefix `mcp_lab-meeting_codebase-memory-mcp_`, which leaves 28 for the tool's own name; the longest current name has 20.
 - The source repository has `tools/graph-pin-check.py`, which checks a candidate graph package pin against the launcher before the pin changes: it starts the candidate under a temporary HOME, apart from any daemon that sessions share, and requires the MCP handshake, the analysis-profile tools, the runtime file layout and refusal text the launcher assumes, and an index and query of a small repository. The launcher tests read the pin from the launcher instead of repeating the version. The runtime reference records that a client does not start while a daemon of a different version is running.
+- The graph server pin moves from codebase-memory-mcp 0.11.0 to 0.13.0. A session started after the update has no graph until every session that still uses the older daemon has closed, because a client does not start beside a daemon of another version.
 
 ## 0.14.2
 
