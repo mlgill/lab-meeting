@@ -1,6 +1,6 @@
-<img align="right" src="docs/assets/mascot.png" width="160" alt="Three little researchers reviewing a figure around a table">
-
 # lab-meeting
+
+<img align="right" src="docs/assets/mascot.png" width="160" alt="Three little researchers reviewing a figure around a table">
 
 [![Python 3.11+ stdlib](https://img.shields.io/badge/Python-3.11%2B%20stdlib-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Git 2.29+](https://img.shields.io/badge/Git-2.29%2B-F05032?logo=git&logoColor=white)](https://git-scm.com/)
