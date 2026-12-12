@@ -22,7 +22,7 @@ At a lab meeting, several people question your work, and each looks for a differ
 
 ## Install
 
-Installing registers the skills and the optional pinned code-graph MCP server (`codebase-memory-mcp==0.11.0` via `uvx`). It starts no review and activates no schedule. Start a new session afterward.
+Installing registers the skills and the optional pinned code-graph MCP server (`codebase-memory-mcp==0.13.0` via `uvx`). It starts no review and activates no schedule. Start a new session afterward.
 
 **Claude Code:**
 
@@ -54,7 +54,7 @@ agy plugin install ./plugins/lab-meeting
 | Git | 2.29 or later | Checkout verification, and the review cycle's isolated worktrees (`git fetch --no-write-fetch-head` first appeared in 2.29). |
 | [GitHub CLI](https://cli.github.com/) (`gh`), signed in | | The review cycle only. The launcher reads repositories, issues, pull requests and check status with `gh api`; the agent uses `gh` to file issues and to open, ready and merge pull requests. |
 | Node.js | Current LTS (CI uses the Ubuntu runner's built-in Node and pins no version) | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
-| `uvx` (installed with uv) | | Optional code graph. The plugin registers an MCP server that runs `codebase-memory-mcp==0.11.0` from the Python package index. Without it, reviews fall back to repository search and state the coverage limit. |
+| `uvx` (installed with uv) | | Optional code graph. The plugin registers an MCP server that runs `codebase-memory-mcp==0.13.0` from the Python package index. Without it, reviews fall back to repository search and state the coverage limit. |
 
 Supported platforms are macOS and Linux; Windows is not supported. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform. Nothing in the plugin requires macOS. The plugin is developed and fully tested on macOS. CI runs the test suite on Linux (Ubuntu), where the plugin should run but has had no use beyond the tests.
 
