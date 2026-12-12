@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "codebase-memory-mcp": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/code-graph.py",
+        "--tool-profile=analysis"
+      ]
+    }
+  }
+}

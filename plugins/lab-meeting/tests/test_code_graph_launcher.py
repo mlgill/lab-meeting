@@ -252,23 +252,28 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(report["state"], "unavailable")
                 self.assertIn("is not writable by this process", report["error"])
 
-    def test_both_host_entrypoints_use_same_pin_runtime_and_profile(self):
+    def test_every_host_entrypoint_uses_same_pin_runtime_and_profile(self):
         # Copy into a path containing spaces to catch plugin-root quoting mistakes.
         plugin = self.root / "plugin space"
         (plugin / "scripts").mkdir(parents=True)
         shutil.copy2(LAUNCHER, plugin / "scripts" / LAUNCHER.name)
         records = []
-        for filename in [".mcp.json", ".codex-mcp.json"]:
+        # Antigravity reads mcp_config.json and expands ${PLUGIN_ROOT}.
+        for filename in [".mcp.json", ".codex-mcp.json", "mcp_config.json"]:
             launch = json.loads((PLUGIN / filename).read_text())["mcpServers"]["codebase-memory-mcp"]
-            args = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin)) for arg in launch["args"]]
+            args = [
+                arg.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin)).replace("${PLUGIN_ROOT}", str(plugin))
+                for arg in launch["args"]
+            ]
             cwd = plugin / launch["cwd"] if "cwd" in launch else self.cwd
             result = subprocess.run(
                 [launch["command"], *args], cwd=cwd, env=self.env, input="", capture_output=True, text=True
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             records.append(json.loads(result.stdout))
-        self.assertEqual(records[0]["argv"], records[1]["argv"])
-        self.assertEqual(records[0]["runtime"], records[1]["runtime"])
+        for record in records[1:]:
+            self.assertEqual(records[0]["argv"], record["argv"])
+            self.assertEqual(records[0]["runtime"], record["runtime"])
         self.assertEqual(records[0]["argv"][-1], "--tool-profile=analysis")
 
 

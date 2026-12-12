@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Antigravity support: the plugin carries `.antigravity-plugin/plugin.json` and `mcp_config.json`, so `agy plugin install` on a checkout of `plugins/lab-meeting` loads the skills and the graph server without conversion. `mcp_config.json` starts the same launcher with the same tool profile as `.mcp.json`, with `${PLUGIN_ROOT}` in place of `${CLAUDE_PLUGIN_ROOT}`; tests require the three hosts' manifests and launch commands to agree. Antigravity limits a tool name to 64 characters including the prefix `mcp_lab-meeting_codebase-memory-mcp_`, which leaves 28 for the tool's own name; the longest current name has 20.
+
 ## 0.14.2
 
 - A review that has finished its work no longer aborts when the operating system refuses to stop the leftover graph probe at the end of the run. The run finishes with its recorded outcome, and the graph state is recorded as `unavailable` with the refusal message in the error field. Before, `finish` ended with an error although every repository had a recorded outcome.
