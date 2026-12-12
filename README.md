@@ -29,10 +29,10 @@ The plugin depends on no other repository. The scripts declare no third-party Py
 Claude Code, from your shell:
 
 ```sh
-claude plugin install lab-meeting --marketplace mlgill/lab-meeting
+claude plugin install lab-meeting --marketplace https://github.com/mlgill/lab-meeting.git
 ```
 
-This adds the marketplace defined in [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) and installs the plugin at user scope. Without an SSH key registered with GitHub, Claude Code prints `SSH clone failed, retrying with HTTPS` when it adds a marketplace; this is expected, and the install continues over HTTPS.
+This adds the marketplace defined in [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) and installs the plugin at user scope.
 
 Codex:
 
