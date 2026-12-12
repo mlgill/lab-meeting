@@ -17,7 +17,7 @@ At a lab meeting, several people question your work, and each looks for a differ
 | [uv](https://docs.astral.sh/uv/) | | Runs each script with `uv run --no-project`; nothing is installed into your Python. |
 | Git | 2.29 or later | Checkout verification, and the review cycle's isolated worktrees (`git fetch --no-write-fetch-head` first appeared in 2.29). |
 | [GitHub CLI](https://cli.github.com/) (`gh`), signed in | | The review cycle only. The launcher reads repositories, issues, pull requests and check status with `gh api`; the agent uses `gh` to file issues and to open, ready and merge pull requests. |
-| Node.js | Tested with 26.15.0 | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
+| Node.js | The author tested with 26.15.0; CI uses the Node that the Ubuntu runner ships and pins no version | Development tests only: `node --test` runs the evaluation harness test. Not needed to use the plugin. |
 | `uvx` (installed with uv) | | Optional code graph. The plugin registers an MCP server that runs `codebase-memory-mcp==0.11.0` from the Python package index. Without it, reviews fall back to repository search and state the coverage limit. |
 
 Supported platforms are macOS and Linux; Windows is not supported. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform. Nothing in the plugin requires macOS. The plugin is developed and fully tested on macOS. CI runs the test suite on Linux (Ubuntu), where the plugin should run but has had no use beyond the tests.
@@ -66,15 +66,15 @@ An empty `findings` list is the expected result for a clean change. A whole-repo
 
 ## Quick start: a review cycle
 
-The cycle needs a configuration file, an existing clone of each repository whose `origin` is its GitHub URL, and a signed-in `gh`. This file defines one repository and one job that reviews it and may file up to three issues:
+The cycle needs a configuration file, an existing clone of each repository whose `origin` is its GitHub URL, and a signed-in `gh`. Save this file at any path you choose; the examples below use `~/.config/lab-meeting/review.toml`. It defines one repository and one job that reviews it and may file up to three issues. `state_dir` and `path` must be absolute: the launcher does not expand `~`. The paths below are Linux examples; on macOS they would start with `/Users/example/`.
 
 ```toml
 schema_version = 1
 machine = "your-hostname"                       # exactly what Python's platform.node() returns
-state_dir = "/Users/example/.local/state/lab-meeting"
+state_dir = "/home/example/.local/state/lab-meeting"
 
 [repositories.demo]
-path = "/Users/example/code/demo"               # an existing clone; never created or updated for you
+path = "/home/example/code/demo"                 # an existing clone; never created or updated for you
 remote = "https://github.com/example/demo.git"  # must equal origin's fetch and push URLs
 personas = ["research-code-review", "testing-integration-review"]
 
@@ -89,6 +89,14 @@ refresh = "remote-default"
 
 `selection = "changed-or-pending"` skips the repository on later runs when its source, issues, pull requests, settings and pending work have not changed; `"all"` reviews it every time. `refresh = "remote-default"` reviews the remote's default branch, not your local checkout.
 
+To find the value for `machine`, run:
+
+```sh
+python3 -c 'import platform; print(platform.node())'
+```
+
+`validate` accepts any string there, but `resolve` fails with "configured identity does not match this host" unless it equals this output.
+
 From a clone of this repository, check the file without running a review:
 
 ```sh
@@ -100,7 +108,7 @@ uv run --no-project plugins/lab-meeting/scripts/review-run.py resolve --config ~
 
 Then ask the agent:
 
-> Use repository-review-cycle to run job `weekly` from `/Users/example/.config/lab-meeting/review.toml` in manual mode.
+> Use repository-review-cycle to run job `weekly` from `~/.config/lab-meeting/review.toml` in manual mode.
 
 The agent starts the launcher, `review-cycle.py manual`, which prints a JSON work packet and exits. The packet names the run, the next operation and the reports each repository needs:
 
@@ -159,14 +167,16 @@ A run without `finish` is incomplete, never a success. Details: [cycle protocol]
 
 ## Development
 
-Run both suites from the repository root:
+Run the checks that CI runs from the repository root:
 
 ```sh
+uvx ruff@0.17.7 check .
+uvx ruff@0.17.7 format --check .
 uv run --no-project --python 3.11 python -m unittest discover -s plugins/lab-meeting/tests -v
 node --test plugins/lab-meeting/evals/behavior/runner.test.mjs
 ```
 
-The same commands run both suites on macOS and on Linux.
+The first two commands lint and check formatting; the last two run the Python and Node test suites. The same commands run on macOS and on Linux.
 
 To run one module, add a pattern to the same command (`-p test_review_run.py`) or run `python -m unittest tests.test_review_run` from `plugins/lab-meeting`.
 
