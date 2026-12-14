@@ -137,6 +137,7 @@ def export(paths, correction_paths=()):
         renames[rename_key] = correction["new_id"]
         corrections.append({"path": str(path), "sha256": sha(path)})
     requirements, observations, findings, legacy, existing, dispositions = {}, {}, {}, [], {}, {}
+    external = {}
     for receipt, root, version in receipts:
         repositories = receipt["repositories"]
         for repo in repositories.values():
@@ -260,6 +261,18 @@ def export(paths, correction_paths=()):
                     "required delivery identity changed",
                 )
             requirements[key] = item
+        for settlement in receipt["external_deliveries"] if "external_deliveries" in receipt else []:
+            declaration = settlement["declaration"]
+            require(declaration in receipt["delivery_requirements"], "external settlement lacks original declaration")
+            key = identity(declaration["origin_identity"]) + ":" + declaration["finding"] + ":" + declaration["id"]
+            require(key in requirements and declaration == requirements[key], "external delivery identity changed")
+            require(declaration["number"] in (None, settlement["number"]), "external settlement rebinds declared PR")
+            if key in external and external[key][1]["status"] in COMPLETED and external[key][0]["status"] == "verified":
+                require(
+                    all(external[key][0][field] == settlement[field] for field in ("number", "head")),
+                    "external completion identity changed",
+                )
+            external[key] = (settlement, receipt, root)
         for rid, record in receipt["records"].items():
             repo = repositories[rid]
             if "repository_identity" not in repo:
@@ -324,7 +337,41 @@ def export(paths, correction_paths=()):
             "evidence": None,
         }
         observation = observations.get((identity(item["repository_identity"]), item["number"]))
-        if observation is None:
+        settled = external.get(key)
+        if settled is not None and settled[1]["status"] in COMPLETED and settled[0]["status"] == "verified":
+            proof, receipt, root = settled
+            provider = proof["provider"]
+            target = item["repository_identity"]
+            require(
+                type(proof["number"]) is int
+                and proof["number"] > 0
+                and revision(proof["head"])
+                and provider["number"] == proof["number"]
+                and provider["head"] == proof["head"]
+                and provider["base_repository"].casefold() == target["name"].casefold()
+                and provider["url"].casefold()
+                == f"https://{target['host']}/{target['name']}/pull/{proof['number']}".casefold()
+                and provider["state"] == "closed"
+                and provider["merged"] is True
+                and provider["draft"] is False
+                and revision(provider["merge_commit"]),
+                "external completion lacks exact merged provider evidence",
+            )
+            entry.update(
+                number=proof["number"],
+                state="externally-completed",
+                reason="External delivery completion verified separately; no new merge approval or installation claim",
+                evidence={
+                    "run_id": receipt["run_id"],
+                    "head": proof["head"],
+                    "merge_commit": provider["merge_commit"],
+                    "url": provider["url"],
+                    "completion_report": artifact(root, proof["report"]),
+                },
+            )
+        elif settled is not None:
+            entry["reason"] = "external completion remains unverified: " + settled[0]["reason"]
+        elif observation is None:
             entry["reason"] = "required delivery has no recorded PR evidence: " + item["reason"]
         else:
             pr, receipt, root, rid = observation
@@ -383,7 +430,9 @@ def export(paths, correction_paths=()):
         required = [item for item in deliveries if item["finding"] == finding["id"]]
         primary = [item for item in required if item["role"] == "primary"]
         finding["state"] = (
-            "source-verified" if primary and all(item["state"] == "source-verified" for item in required) else "pending"
+            "source-verified"
+            if primary and all(item["state"] in {"source-verified", "externally-completed"} for item in required)
+            else "pending"
         )
         finding["reason"] = (
             "Release verification remains separate"

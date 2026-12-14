@@ -69,6 +69,7 @@ Send each request as one `op` command and inspect its reply. Preserve full repor
 | `{"op":"ready-check","repository":"REPO","number":N,"expected_head":"FULL_SHA"}` | Print the command that marks a draft PR ready, or what differs. |
 | `{"op":"merge-check",...}` | Print the [guarded merge command](#explicit-merge-delivery) for a PR, or what differs. |
 | `{"op":"declare-deliveries","deliveries":[...]}` | Declare the complete required delivery set, including missing PRs, after selection and before reconciliation; see the [versioned delivery contract](delivery-contract.md). |
+| `{"op":"settle-deliveries","deliveries":[...]}` | Reconcile inherited obligations completed by another delivery owner, using [external completion evidence](delivery-contract.md#externally-completed-deliveries). |
 | `{"op":"finish"}` | Verify completeness, persist eligible baselines, record the outcome and end repair ownership. |
 | `{"op":"abort"}` | Preserve incomplete-run evidence and end repair ownership. |
 

@@ -30,6 +30,35 @@ check. Continuing the same delivery may retain its label and exact identity.
 
 ## Export and validation
 
+### Externally completed deliveries
+
+When another delivery owner completed an inherited requirement, use `settle-deliveries`
+after selection, without selecting the old finding as a new repair:
+
+```json
+{"op":"settle-deliveries","deliveries":[{"id":"consumer-pin","finding":"canonical","repository":"consumer-alias","number":34,"expected_head":"FULL_HEAD","report":"external-completion.md"}]}
+```
+
+The report explains how that PR fulfills this exact original requirement and identifies
+the delivery owner's completed target verification, with the evidence inspected. Do not
+infer installation from a merge or invent a new independent review. Supply every inherited
+primary and companion obligation; a missing one remains pending. A null original PR number
+may acquire external proof, while a bound number cannot be replaced. The original declaration
+and historical receipts stay unchanged. Account for the old finding in `pending_resolutions`
+as usual; that narrative alone cannot retire delivery requirements.
+
+The launcher hashes the report and reads the exact merged head, base and repository from
+the provider, then rechecks at finish. Unavailable, changed or unverified evidence keeps only
+that obligation pending. After every obligation is verified, the existing ledger stops retrying
+it. No second ledger, installation, provider write or merge approval is created.
+
+Exports preserve the original requirement and expose its external PR as `externally-completed`,
+with the completion report and provider evidence, separately from `source-verified` review
+approval. Later receipts that omit settled work do not resurrect it. Consumers must preserve
+that external completion and its own target evidence rather than replaying the delivery.
+
+### Receipt export
+
 ```sh
 uv run ABS_PLUGIN/scripts/review-delivery.py export ABS_RUN_1/receipt.json ABS_RUN_2/receipt.json > ABS_PRIVATE/handoff.json
 uv run ABS_PLUGIN/scripts/review-delivery.py validate ABS_PRIVATE/handoff.json

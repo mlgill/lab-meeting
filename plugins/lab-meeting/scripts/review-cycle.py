@@ -1431,6 +1431,13 @@ class Cycle:
                         and (item["number"] is None or item["number"] == value["number"]),
                         "historical delivery label already bound; use a fresh local delivery id for recurrence",
                     )
+            for proof in prior["external_deliveries"] if "external_deliveries" in prior else []:
+                key = delivery_key(proof["declaration"])
+                if proof["status"] == "verified" and key in current:
+                    require(
+                        current[key]["number"] in (None, proof["number"]),
+                        "historical external delivery label already bound; use a fresh local id",
+                    )
 
     def declare_deliveries(self, request):
         require(
@@ -1567,6 +1574,102 @@ class Cycle:
         )
         return self.artifact(pr["test_evidence"]), {**review, "report": self.artifact(review["report"])}
 
+    def verify_external_delivery(self, item):
+        """A failed read leaves this obligation pending, never stops unrelated work."""
+        try:
+            declaration = item["declaration"]
+            repo = self.repository(declaration["repository"])
+            require(
+                repo.get("repository_identity") == declaration["repository_identity"],
+                "external delivery repository changed",
+            )
+            require(self.artifact(item["report"]["path"]) == item["report"], "external completion evidence changed")
+            actual = self.provider.merged_pr(repo["configuration"]["values"]["remote"], item["number"])
+            self.verify_delivery_identity(repo, actual)
+            require(
+                actual["number"] == item["number"]
+                and actual["head"] == item["head"]
+                and actual["base_ref"] == repo["base_ref"]
+                and actual["state"] == "closed"
+                and actual["merged"] is True
+                and actual["draft"] is False
+                and type(actual["merge_commit"]) is str
+                and re.fullmatch(r"[0-9a-f]{40,64}", actual["merge_commit"]),
+                "external delivery is not the expected merged head/base",
+            )
+            if "provider" in item:
+                require(
+                    all(
+                        actual[key] == item["provider"][key]
+                        for key in (
+                            "number",
+                            "head",
+                            "base_ref",
+                            "base_repository",
+                            "url",
+                            "state",
+                            "merged",
+                            "draft",
+                            "merge_commit",
+                        )
+                    ),
+                    "external delivery provider evidence changed",
+                )
+            item.update(status="verified", provider=actual, reason="External completion report and merged PR verified")
+        except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
+            item.update(status="deferred", reason=str(error))
+
+    def settle_deliveries(self, request):
+        require(not self.closed and self.mode != "intake", "external settlement requires an unfinished review run")
+        require(self.receipt["selection_frozen"], "select before reconciling inherited deliveries")
+        require(type(request["deliveries"]) is list and request["deliveries"], "external deliveries must be nonempty")
+        inherited = [
+            item for repo in self.ledger["repositories"].values() for item in repo.get("delivery_requirements", [])
+        ]
+        selected = {item["id"] for item in self.receipt["selected_issues"]}
+        if "external_deliveries" not in self.receipt:
+            self.receipt["external_deliveries"] = []
+        stored = {delivery_key(item["declaration"]): item for item in self.receipt["external_deliveries"]}
+        for value in request["deliveries"]:
+            require(
+                type(value) is dict
+                and set(value) == {"id", "finding", "repository", "number", "expected_head", "report"}
+                and type(value["number"]) is int
+                and value["number"] > 0
+                and type(value["expected_head"]) is str
+                and re.fullmatch(r"[0-9a-f]{40,64}", value["expected_head"]),
+                "external delivery requires id/finding/repository/number/expected_head/report",
+            )
+            matches = [
+                item
+                for item in self.receipt["delivery_requirements"]
+                if all(item[key] == value[key] for key in ("id", "finding", "repository"))
+            ]
+            require(
+                len(matches) == 1 and matches[0] in inherited and value["finding"] not in selected,
+                "settlement is only for inherited obligations, not current repairs",
+            )
+            declaration = matches[0]
+            require(declaration["number"] in (None, value["number"]), "external delivery cannot rebind a declared PR")
+            self.verify_historical_delivery_labels([{**declaration, "number": value["number"]}])
+            item = {
+                "declaration": declaration,
+                "number": value["number"],
+                "head": value["expected_head"],
+                "report": self.artifact(value["report"]),
+            }
+            key = delivery_key(declaration)
+            if key in stored and "provider" in stored[key]:
+                require(
+                    stored[key]["number"] == item["number"] and stored[key]["head"] == item["head"],
+                    "external delivery proof cannot be rebound",
+                )
+            self.verify_external_delivery(item)
+            stored[key] = item
+        self.receipt["external_deliveries"] = list(stored.values())
+        self.save()
+        return {"status": "recorded", "deliveries": self.receipt["external_deliveries"]}
+
     def companion_deferrals(self):
         """Validate global delivery relations only once all repository records exist."""
         selected = {item["id"]: item for item in self.receipt["selected_issues"]}
@@ -1592,7 +1695,14 @@ class Cycle:
                     if pr["delivery_state"] in {"deferred-draft", "deferred-ready"}:
                         deferred.add(identity)
         require(historical <= companions, "merged primary evidence requires current companion delivery")
+        settled = {
+            delivery_key(item["declaration"])
+            for item in self.receipt.get("external_deliveries", [])
+            if item["status"] == "verified"
+        }
         for item in self.receipt["delivery_requirements"]:
+            if delivery_key(item) in settled:
+                continue
             relation = "issue_ids" if item["role"] == "primary" else "companion_issue_ids"
             record = self.receipt["records"].get(item["repository"])
             target = self.receipt["repositories"].get(item["repository"])
@@ -2218,6 +2328,8 @@ class Cycle:
         selected = {rid for rid, repo in self.receipt["repositories"].items() if repo["selected"]}
         require(set(self.receipt["records"]) == selected, "every selected repository requires a result")
         self.completion_verify(provider=False)
+        for item in self.receipt.get("external_deliveries", []):
+            self.verify_external_delivery(item)
         companion_deferred = self.companion_deferrals()
         reconciliation.verify_finish(self)
         ledger = json.loads(json.dumps(self.ledger))
@@ -2509,6 +2621,8 @@ class Cycle:
             return self.run_check(request)
         if op == "declare-deliveries":
             return self.declare_deliveries(request)
+        if op == "settle-deliveries":
+            return self.settle_deliveries(request)
         if op == "refresh-prs":
             return self.refresh_prs(request)
         if op == "ready-check":
@@ -2549,6 +2663,7 @@ REQUEST_FIELDS = {
     "reconcile-template": {"repository": str},
     "run-check": {"repository": str, "check": None},
     "declare-deliveries": {"deliveries": list},
+    "settle-deliveries": {"deliveries": list},
     "refresh-prs": {"repository": str},
     "ready-check": {"repository": str, "number": int, "expected_head": str},
     "merge-check": {"repository": str, "number": int, "expected_head": str, "test_evidence": str, "review": str},

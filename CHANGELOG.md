@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Reviews can reconcile inherited deliveries completed by another owner with `settle-deliveries`. The launcher checks the external completion report and current merged PR, retires only fully verified obligations from active retries, and preserves separate external evidence in exports without rewriting history or inventing merge approval.
+
 ## 0.14.3
 
 - Antigravity support: the plugin carries `.antigravity-plugin/plugin.json` and `mcp_config.json`, so `agy plugin install` on a checkout of `plugins/lab-meeting` loads the skills and the graph server without conversion. `mcp_config.json` starts the same launcher with the same tool profile as `.mcp.json`, with `${PLUGIN_ROOT}` in place of `${CLAUDE_PLUGIN_ROOT}`; tests require the three hosts' manifests and launch commands to agree. Antigravity limits a tool name to 64 characters including the prefix `mcp_lab-meeting_codebase-memory-mcp_`, which leaves 28 for the tool's own name; the longest current name has 20.
