@@ -81,4 +81,10 @@ Merging never authorizes deployment, live configuration changes or service work.
 
 Follow the `next` operation `summary` reports. After a run that owned repair, that is `reconciliation-snapshot`, which ends exclusive ownership; a run that never acquired repair goes straight to `finish`. Follow the [one-pass reconciliation contract](../../references/review-cycle.md#one-post-repair-pass) and complete each repository's `reconcile-template` request. Inspect `summary`, then use `finish` only when all selected repositories and prior pending items are accounted for. Use `abort` if the run cannot complete honestly. A run without `finish` is incomplete, never success. End the bounded pass after recording; do not begin another selection batch to fill unused allowance.
 
+If another delivery owner has completed an inherited primary or companion, reconcile it
+through [external completion](../../references/delivery-contract.md#externally-completed-deliveries)
+before finish. A pending-resolution narrative alone leaves that requirement active; use the
+supported operation with current provider proof and the owner's completed delivery evidence.
+Do not reselect, reinstall or hand-edit history to clear it.
+
 Report worthwhile findings, PR links and consequential coverage limits concisely. Copy each repository's launcher `graph` state from the `finish` reply, or from the `summary` sent just before it (`summary` is rejected after `finish`, and the start packet's value can be the transient `checking`) (the persona report's own state is a separate judgment, see [graph-assisted review](../../references/codebase-memory-review.md)); when `degraded` is true, state that the run was degraded and give the `degraded_reasons` text. Keep no-op, deferred, failed, PR-open and verified merged outcomes distinct. A completed manual invocation or a fixture test is not evidence of a completed scheduler-fired run.

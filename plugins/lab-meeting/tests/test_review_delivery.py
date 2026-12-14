@@ -135,6 +135,101 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(pending["findings"][0]["state"], "pending")
         self.assertIn("interrupted", next(d["reason"] for d in pending["deliveries"] if d["role"] == "primary"))
 
+    def test_externally_completed_release_leaves_backlog_only_with_unchanged_verified_evidence(self):
+        for condition in ("verified", "unfinished", "changed", "unverified"):
+            with self.subTest(condition=condition):
+                case = CYCLE_TESTS.CycleTests("runTest")
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                first, primary, source_merge = case.merge_fixture()
+                declarations = [
+                    {
+                        "id": "source",
+                        "finding": "one",
+                        "repository": "a",
+                        "role": "primary",
+                        "number": 1,
+                        "owner": "review-and-repair",
+                        "reason": "source repair",
+                    },
+                    {
+                        "id": "catalog",
+                        "finding": "one",
+                        "repository": "b",
+                        "role": "companion",
+                        "number": None,
+                        "owner": "release",
+                        "reason": "catalog delivered separately",
+                    },
+                ]
+                first.handle({"op": "declare-deliveries", "deliveries": declarations})
+                case.record_merge(first, primary)
+                case.record(first, "b")
+                case.reconcile_deferred(first)
+                self.assertEqual(first.finish()["status"], "completed-with-deferrals")
+                original = (first.run_dir / "receipt.json").read_bytes()
+                companion_merge = {
+                    **source_merge,
+                    "number": 2,
+                    "head": "c" * 40,
+                    "base_repository": "owner/b",
+                    "url": "https://github.com/owner/b/pull/2",
+                    "merge_commit": "e" * 40,
+                }
+                case.provider.merged_pr = lambda remote, number: copy.deepcopy(
+                    source_merge if number == 1 else companion_merge
+                )
+                second = case.start()
+                case.select(second)
+                report = second.run_dir / "release-completion.md"
+                report.write_text(
+                    "Release verified the original source and catalog delivery; target evidence inspected."
+                )
+                proofs = [
+                    {
+                        "id": item["id"],
+                        "finding": "one",
+                        "repository": item["repository"],
+                        "number": 1 if item["role"] == "primary" else 2,
+                        "expected_head": "b" * 40 if item["role"] == "primary" else "c" * 40,
+                        "report": str(report),
+                    }
+                    for item in declarations
+                ]
+                if condition == "unverified":
+                    case.provider.merged_pr = lambda remote, number: (_ for _ in ()).throw(
+                        CYCLE_TESTS.CYCLE.CycleError("provider unavailable")
+                    )
+                second.handle(
+                    {"op": "settle-deliveries", "deliveries": proofs[:1] if condition == "unfinished" else proofs}
+                )
+                if condition == "changed":
+                    companion_merge["head"] = "f" * 40
+                case.record(second, "a", pending_resolutions=[{"id": "one", "reason": "Prior finding accounted for"}])
+                case.record(second, "b")
+                result = second.handle({"op": "finish"})
+                ledger = json.loads(second.ledger_path.read_text())["repositories"]
+                verified = condition == "verified"
+                self.assertEqual(result["status"], "completed" if verified else "completed-with-deferrals")
+                self.assertEqual(bool(ledger["b"]["delivery_requirements"]), not verified)
+                self.assertEqual(ledger["b"]["retry_required"], not verified)
+                self.assertEqual((first.run_dir / "receipt.json").read_bytes(), original)
+                self.assertIsNone(second.receipt["delivery_requirements"][1]["number"])
+                paths = [first.run_dir / "receipt.json", second.run_dir / "receipt.json"]
+                exported = DELIVERY.export(paths)
+                self.assertEqual(exported["findings"][0]["state"], "source-verified" if verified else "pending")
+                self.assertEqual(DELIVERY.validate(exported), exported)
+                if verified:
+                    self.assertTrue(all(item["state"] == "externally-completed" for item in exported["deliveries"]))
+                    self.assertFalse(any("reviewed_head" in item["evidence"] for item in exported["deliveries"]))
+                    third = case.start()
+                    self.assertFalse(third.receipt["delivery_requirements"])
+                    self.assertFalse(any(repo["selected"] for repo in third.receipt["repositories"].values()))
+                    case.select(third)
+                    third.finish()
+                    paths.append(third.run_dir / "receipt.json")
+                    self.assertEqual(DELIVERY.export(paths)["findings"][0]["state"], "source-verified")
+
     def test_repository_provider_rejects_archived_or_renamed_identity_with_reads_only(self):
         provider = CYCLE_TESTS.CYCLE.Provider()
         for value in (
