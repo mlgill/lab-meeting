@@ -77,8 +77,10 @@ also invalidates its result.
 declaration, current source/locks, authority and exact checkout identity. Another
 checkout or stale result cannot certify the new environment. Re-run after a
 relevant source/lock/authority change and re-record if the execution changed
-after recording. An opted-in prepared repository cannot bypass this boundary
-with a free-text missing-dependency deferral. A repository whose checkout
+after recording. A `deferred` record certifies nothing and needs no check
+evidence, so a check that cannot start (for example a declared cwd or identity
+file that no longer exists) can be recorded as deferred; any other status still
+needs a passed check. A repository whose checkout
 preparation itself failed remains explicitly unavailable; no check result or
 test claim is fabricated for its absent source.
 
