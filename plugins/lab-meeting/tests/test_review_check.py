@@ -196,6 +196,27 @@ shutil.copyfile('dependency.py', pathlib.Path(site) / 'local_dependency.py')
                 self.assertTrue(ledger["repositories"]["a"]["retry_required"])
                 self.assertTrue(case.start().receipt["repositories"]["a"]["selected"])
 
+    def test_missing_declared_identity_file_defers_only_its_repository_and_cycle_finishes(self):
+        case = CYCLES.CycleTests("runTest")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        check = {**self.check, "identity_files": self.check["identity_files"] + ["tests/removed.lock"]}
+        case.resolved["repositories"][0]["values"]["checks"] = [check]
+        cycle = case.start()
+        cycle.receipt["repositories"]["a"]["worktree"] = str(self.repo)
+        case.select(cycle)
+        with self.assertRaises(FileNotFoundError):
+            cycle.handle({"op": "run-check", "repository": "a", "check": "import"})
+        with self.assertRaisesRegex(CYCLES.CYCLE.CycleError, "execute every declared check"):
+            case.record(cycle)
+        case.record(cycle, status="deferred", reason="declared check path is missing")
+        case.record(cycle, "b")
+        self.assertEqual(cycle.summary()["repositories"][0]["checks"][0]["state"], "not-run")
+        self.assertEqual(cycle.finish()["status"], "completed-with-deferrals")
+        ledger = json.loads(cycle.ledger_path.read_text())
+        self.assertTrue(ledger["repositories"]["a"]["retry_required"])
+        self.assertTrue(case.start().receipt["repositories"]["a"]["selected"])
+
     def test_missing_authority_and_escaping_paths_are_rejected_before_execution(self):
         for change in (
             {"cwd": ".."},

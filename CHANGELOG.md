@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- A declared check whose directory or identity file no longer exists no longer blocks the whole review cycle. The affected repository is recorded as deferred and retried next time, and the other repositories finish normally.
+
 ## 0.14.4
 
 - Reviews can reconcile inherited deliveries completed by another owner with `settle-deliveries`. The launcher checks the external completion report and current merged PR, retires only fully verified obligations from active retries, and preserves separate external evidence in exports without rewriting history or inventing merge approval.

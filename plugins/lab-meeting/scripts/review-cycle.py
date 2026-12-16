@@ -1373,8 +1373,8 @@ class Cycle:
         require(self.artifact(atom["path"]) == atom, "check result artifact changed")
         return checks.validate(self.run_dir / atom["path"], repo["worktree"], check)
 
-    def verify_checks(self, repo):
-        if "checks" not in repo["configuration"]["values"] or repo["preparation"] != "ready":
+    def verify_checks(self, repo, deferred):
+        if deferred or "checks" not in repo["configuration"]["values"] or repo["preparation"] != "ready":
             return None
         declared = repo["configuration"]["values"]["checks"]
         require(
@@ -1802,9 +1802,9 @@ class Cycle:
         require(self.receipt["selection_frozen"], "freeze issue selection before recording results")
         rid = request["repository"]
         repo = self.repository(rid)
-        check_results = self.verify_checks(repo)
         status = request["status"]
         require(status in RECORD_STATUSES, "invalid repository status")
+        check_results = self.verify_checks(repo, status == "deferred")
         check_coverage = self.check_coverage(repo, check_results)
         if check_coverage is not None:
             require(
@@ -2342,7 +2342,7 @@ class Cycle:
             )
         for rid in selected:
             repo, record = self.receipt["repositories"][rid], self.receipt["records"][rid]
-            check_results = self.verify_checks(repo)
+            check_results = self.verify_checks(repo, record["status"] == "deferred")
             if check_results is not None:
                 require(
                     record.get("check_results") == check_results,
