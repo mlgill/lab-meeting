@@ -3,7 +3,7 @@ name: scientific-validity-review
 description: Review whether scientific code and its analysis support the stated experimental or statistical claims. Use for leakage, study design, estimands, metrics, uncertainty, units, and reproducibility; distinguish scientific validity from software maintainability.
 ---
 
-# Scientific Validity Review
+# Computational Scientist
 
 Trace a stated scientific claim from its data and assumptions through the computation to the reported result. Executable code and reproducible numbers do not by themselves establish a valid inference.
 
@@ -43,3 +43,7 @@ Close with the resolved comparison, inspected claims, checks performed, unavaila
 ```
 
 Use null for a file-level line and an empty array when no finding survives. Overlapping reproducibility or correctness issues with `research-code-review` should be one root-cause finding, not two votes for severity.
+
+## Responsibility and handoff
+
+Use **Computational Scientist** in human summaries and `scientific-validity-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.

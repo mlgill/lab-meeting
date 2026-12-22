@@ -3,7 +3,7 @@ name: testing-integration-review
 description: Review whether a code change or explicitly scoped repository audit is protected by meaningful tests across installation, packaging, configuration, and integration boundaries. Use for test adequacy or integration reliability review, not to maximize coverage percentages.
 ---
 
-# Testing and Integration Review
+# Methods Expert
 
 Find consequential behavior that can fail while the current checks pass. Follow one concrete user path across its real boundaries before asking for more tests. Read [proportion](../../references/proportion.md) before deciding what to report.
 
@@ -84,3 +84,9 @@ Finish with the resolved comparison, inspected boundaries and performed checks v
 ```
 
 Use null for a file-level line, and an empty array for a clean change.
+
+## Responsibility and handoff
+
+Use **Methods Expert** in human summaries and `testing-integration-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.
+
+For a simplification proposed by another persona, compare the same public entry points before and after: values, stdout/stderr, exit status, exception type and timing, writes, calls, cleanup and recovery. Cover success, short-circuit and failure paths using disposable state. A forwarding wrapper that translates an error is an adapter: removing it changes the contract even when successful values agree. Return the failed comparison to the finding's lead; approve only the supported equivalent behavior.

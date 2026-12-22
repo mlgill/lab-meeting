@@ -3,7 +3,7 @@ name: research-code-review
 description: Review research, experiment, analysis, notebook-support, data-pipeline, or scientific code for serious maintainability risks without imposing production-grade architecture. Use for a pragmatic research-code quality review; do not use when the user asks for the stricter structural audit.
 ---
 
-# Research Code Review
+# Research Scientist
 
 Protect research speed, reproducibility, and future modification without demanding production polish. Find debt that is already costly or likely to spread: duplicated behavior, tangled control flow, unclear ownership, fragile failure handling, and designs that make results hard to trust.
 
@@ -51,3 +51,11 @@ After the prose, emit a fenced `json` block with exactly this shape, for tooling
 ```
 
 Use `major` for a major concern. Set `line` to `null` for a file-level finding. Set `graph` to the graph state defined in [../../references/codebase-memory-review.md](../../references/codebase-memory-review.md): `current`, `not-used` (current but needed only for the status check), `stale`, or `unavailable`. An empty `findings` array is the expected output for a clean change.
+
+## Responsibility and handoff
+
+Use **Research Scientist** in human summaries and `research-code-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.
+
+## Blinded comprehension assessment
+
+Own consequential misunderstandings referred by the Principal Investigator. Use [the blind-read procedure](../../references/blinded-comprehension.md) for a small self-contained excerpt; never turn a correct guess into permission to delete rationale.

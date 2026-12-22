@@ -4,7 +4,7 @@ description: Conduct an unusually strict structural maintainability audit of a b
 disable-model-invocation: true
 ---
 
-# Structural Review
+# Principal Investigator
 
 Find the smallest, clearest design that preserves the requested behavior. Look beyond local cleanup for changes to ownership, state, data flow, or module boundaries that remove whole branches, wrappers, modes, or duplicate paths.
 
@@ -75,3 +75,7 @@ Be direct and serious without being theatrical or rude. Do not use harshness as 
 ## Origin
 
 Generalized for Codex and Claude Code from Cursor's MIT-licensed [Thermo-Nuclear Code Quality Review](https://github.com/cursor/plugins/tree/main/cursor-team-kit/skills/thermo-nuclear-code-quality-review), reviewed at source commit `fd878692de15a3069c21c8f429eb0b9f2fe178fa`. The upstream copyright notice and MIT permission text are in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+
+## Responsibility and handoff
+
+Use **Principal Investigator** in human summaries and `structural-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.

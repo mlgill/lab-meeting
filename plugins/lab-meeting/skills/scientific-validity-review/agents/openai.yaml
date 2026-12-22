@@ -1,5 +1,5 @@
 interface:
-  display_name: "Scientific Validity Review"
+  display_name: "Computational Scientist"
   short_description: "Trace scientific claims through data and analysis."
   default_prompt: "Use $scientific-validity-review to check whether this analysis supports its stated scientific claims."
 dependencies:

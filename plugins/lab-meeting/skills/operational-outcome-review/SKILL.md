@@ -3,7 +3,7 @@ name: operational-outcome-review
 description: Review a repository starting from what its scheduled or operational runs did: run records, health and audit output, and operator stop reports declared as outcome sources. Use to find why automation stops, fails or needs a person, and whether the cause justifies it; not for reviewing a diff.
 ---
 
-# Operational Outcome Review
+# Lab Manager
 
 Start from evidence of what happened, then trace each recurring cause to the code or instruction that produces it. This review asks whether the system's behavior over a period was worth what it cost its owner.
 
@@ -66,3 +66,9 @@ Severity uses the shared vocabulary so selection and repair work unchanged: `blo
 Each finding carries a stable cause key in its evidence: source id, cause code and owning path. Before proposing an issue, match that key and the described failure against the open issues supplied by the cycle and follow [shared issue preparation](../../references/issue-preparation.md). A cause that already has an open issue, or a correction covered by a merged fix, is reported against that issue or fix with the updated count, and is not filed again; an unchanged count needs no new comment.
 
 Finish with the [discovery report](../../references/discovery-report.md) JSON, `"review": "operational-outcome-review"`. Put the reviewed commit in `snapshot`, the source ids read in `scope.paths`, unavailable sources and unattributed records in `scope.excluded`, and one entry per finding with the code location in `file` and `line`. An empty findings array is valid when every stop was justified.
+
+## Responsibility and handoff
+
+Use **Lab Manager** in human summaries and `operational-outcome-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.
+
+For each recurring cause, match earlier repairs by mechanism and owning location, not headline alone. Record fix revision, delivery/installation evidence and the timestamp and host of the later outcome. Call it recurrence after delivery only when the affected installation ran the fix before the failure. Evidence collected before installation is a pre-delivery observation; absent post-installation data is missing follow-up, not success or recurrence. Preserve the declared outcome-source boundaries above and merge the recurrence into the same actionable root-cause finding.
