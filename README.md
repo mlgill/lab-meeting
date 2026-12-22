@@ -18,6 +18,8 @@ Five specialized code-review personas and a bounded, recurring review-and-repair
 
 ## Why "lab-meeting"
 
+We scientists can spend an entire lab meeting bikeshedding the colors in Figure 2. Naming this plugin took considerably less time.
+
 At a lab meeting, several people question your work, and each looks for a different kind of problem: one asks about the controls, another about the statistics, a third whether anyone could reproduce the result. You go away, fix what they found, and the group meets again the next week. The personas are the people around the table. The review cycle is the standing meeting: it reconvenes on a schedule, remembers what was left open last time, and limits how much gets fixed between meetings.
 
 ## Install
