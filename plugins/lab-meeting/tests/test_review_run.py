@@ -70,7 +70,9 @@ delivery = "review"
         self.assertIn(expected, result.stderr)
 
     def test_weekly_personas_do_not_leak_into_other_jobs(self):
-        self.config.write_text(self.base + """
+        self.config.write_text(
+            self.base
+            + """
 [jobs.inspect.repository_personas]
 example = ["structural-review", "lab-technician"]
 [jobs.inspect.model_policy.roles.comprehension-reader]
@@ -80,15 +82,30 @@ reasoning_effort = "low"
 repository = "example"
 scope = "unchanged pilot"
 delivery = "review"
-""")
+"""
+        )
         weekly = self.success(self.resolve())
         self.assertEqual(weekly["values"]["personas"], ["structural-review", "lab-technician"])
-        self.assertEqual(weekly["model_assignments"]["roles"]["comprehension-reader"]["values"],
-                         {"model": "reader-model", "reasoning_effort": "low"})
+        self.assertEqual(
+            weekly["model_assignments"]["roles"]["comprehension-reader"]["values"],
+            {"model": "reader-model", "reasoning_effort": "low"},
+        )
         pilot = self.success(self.call("resolve", "--config", str(self.config), "--job", "pilot"))
         self.assertEqual(pilot["values"]["personas"], [PERSONA, "testing-integration-review"])
         self.assertNotIn("comprehension-reader", pilot["model_assignments"]["roles"])
-        repo = self.success(self.call("resolve", "--config", str(self.config), "--repo", "example", "--scope", "shared", "--delivery", "review"))
+        repo = self.success(
+            self.call(
+                "resolve",
+                "--config",
+                str(self.config),
+                "--repo",
+                "example",
+                "--scope",
+                "shared",
+                "--delivery",
+                "review",
+            )
+        )
         self.assertEqual(repo["values"]["personas"], pilot["values"]["personas"])
 
     def test_direct_review_without_config_or_budget(self):

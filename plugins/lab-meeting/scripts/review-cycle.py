@@ -1369,8 +1369,11 @@ class Cycle:
         if self.mode == "intake":
             return ["investigator"]
         if repo.get("selection_reason") == HISTORICAL_ONLY:
-            return [persona for persona in repo["configuration"]["values"]["personas"]
-                    if persona in {"lab-technician", OUTCOME_PERSONA}]
+            return [
+                persona
+                for persona in repo["configuration"]["values"]["personas"]
+                if persona in {"lab-technician", OUTCOME_PERSONA}
+            ]
         if repo.get("selection_reason") == OUTCOME_ONLY:
             return [OUTCOME_PERSONA]
         return repo["configuration"]["values"]["personas"]

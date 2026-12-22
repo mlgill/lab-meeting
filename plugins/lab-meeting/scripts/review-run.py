@@ -352,7 +352,9 @@ def read_config(path):
             label = f"jobs.{name}"
             table(
                 job,
-                RUN_KEYS | CYCLE_KEYS | {"repository", "repositories", "schedule", "model_policy", "priorities", "repository_personas"},
+                RUN_KEYS
+                | CYCLE_KEYS
+                | {"repository", "repositories", "schedule", "model_policy", "priorities", "repository_personas"},
                 {"scope", "delivery"},
                 label,
             )
@@ -553,7 +555,11 @@ def resolve(args):
                 if key not in {"repository", "repository_personas"}:
                     add(key, value, f"{config_path}:jobs.{args.job}.{key}")
         if job is not None and "repository_personas" in job and repo_id in job["repository_personas"]:
-            add("personas", job["repository_personas"][repo_id], f"{config_path}:jobs.{args.job}.repository_personas.{repo_id}")
+            add(
+                "personas",
+                job["repository_personas"][repo_id],
+                f"{config_path}:jobs.{args.job}.repository_personas.{repo_id}",
+            )
         selection = {"config": str(config_path), "repository": repo_id, "job": args.job}
     else:
         require(args.repo is None and args.job is None, "--repo and --job require --config")

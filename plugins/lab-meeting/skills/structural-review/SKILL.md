@@ -23,6 +23,11 @@ For a non-trivial change, read [references/review-rubric.md](references/review-r
 
 ## Review standard
 
+For dense Python expressions or classes with several responsibilities, use the
+[source analysis guide](references/source-analysis.md) to profile complexity and
+compare groups of methods with the state they access. Confirm candidates against
+the public contract before recommending a change.
+
 - Search for a structural simplification before proposing helper extraction. Prefer deleting concepts over redistributing the same complexity.
 - Treat scattered feature checks, repeated mode branches, parallel implementations, unclear ownership, and partial-update flows as design problems when a concrete simpler structure exists.
 - Require abstractions to reduce the number of concepts a reader must hold. Thin wrappers, generic machinery around one shape, cast-heavy contracts, and optional parameters that hide invariants do not earn their keep.
