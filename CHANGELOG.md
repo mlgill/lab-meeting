@@ -4,6 +4,10 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Meet the six reviewers. The new Lab Technician follows design decisions across revisions and checks for conflicting implementations and obsolete paths. Existing skill names still work.
+- The Research Scientist can ask an independent reader to explain code without its comments. The Principal Investigator can use Python source analysis to find dense expressions and groups of methods that work on separate state.
+- A job can choose reviewers for individual repositories without changing other jobs that review the same code.
+
 ## 0.14.5
 
 - A declared check whose directory or identity file no longer exists no longer blocks the whole review cycle. The affected repository is recorded as deferred and retried next time, and the other repositories finish normally.
