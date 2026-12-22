@@ -21,7 +21,8 @@ def main():
     raw = args.path.read_bytes()
     encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
     source = raw.decode(encoding)
-    lines = source.splitlines(keepends=True)
+    # Use the tokenizer's line boundaries, including when a string contains a form feed.
+    lines = io.StringIO(source).readlines()
     if not 1 <= args.start <= args.end <= len(lines):
         parser.error("excerpt range is outside source")
     # Tokenize the whole file, so indentation/context and multiline strings survive.

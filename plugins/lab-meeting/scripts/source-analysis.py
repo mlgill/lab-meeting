@@ -120,15 +120,22 @@ def cohesion(tree, infrastructure):
     rows = []
     for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
         accesses = []
-        methods = [n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        methods = [
+            n
+            for n in cls.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not any(isinstance(d, ast.Name) and d.id in {"staticmethod", "classmethod"} for d in n.decorator_list)
+        ]
+        method_names = {m.name for m in methods}
         for method in methods:
-            if not method.args.args:
+            positional = method.args.posonlyargs + method.args.args
+            if not positional:
                 continue
-            receiver = method.args.args[0].arg
+            receiver = positional[0].arg
             for node in scoped_walk(method):
                 if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == receiver:
                     # self.method() is a call edge, not a field access.
-                    if node.attr in {m.name for m in methods}:
+                    if node.attr in method_names:
                         continue
                     accesses.append(
                         {
