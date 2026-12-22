@@ -21,6 +21,7 @@ _spec.loader.exec_module(checks)
 
 
 PERSONAS = {
+    "lab-technician",
     "structural-review",
     "research-code-review",
     "scientific-validity-review",
@@ -34,7 +35,7 @@ HOST_APPLICATIONS = {"codex", "claude"}
 DELIVERIES = {"review", "fix", "commit", "pr", "merge"}
 RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "max_filed_issues", "final_review"}
 CYCLE_KEYS = {"selection", "refresh"}
-MODEL_ROLES = {"reviewer", "implementer", "organizer", "investigator"}
+MODEL_ROLES = {"reviewer", "implementer", "organizer", "investigator", "comprehension-reader"}
 MODEL_FIELDS = {"model", "reasoning_effort"}
 REASONING_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
@@ -351,7 +352,9 @@ def read_config(path):
             label = f"jobs.{name}"
             table(
                 job,
-                RUN_KEYS | CYCLE_KEYS | {"repository", "repositories", "schedule", "model_policy", "priorities"},
+                RUN_KEYS
+                | CYCLE_KEYS
+                | {"repository", "repositories", "schedule", "model_policy", "priorities", "repository_personas"},
                 {"scope", "delivery"},
                 label,
             )
@@ -363,6 +366,13 @@ def read_config(path):
             for repo_id in repo_ids:
                 require(repo_id in repos, f"{label}: unknown repository {repo_id}")
                 require("remote" in repos[repo_id], f"{label}: named jobs require repository remote: {repo_id}")
+            if "repository_personas" in job:
+                overrides = job["repository_personas"]
+                table(overrides, set(repo_ids), set(), f"{label}.repository_personas")
+                require(bool(overrides), f"{label}.repository_personas: expected nonempty overrides")
+                for repo_id, selected in overrides.items():
+                    personas(selected, f"{label}.repository_personas.{repo_id}")
+                    outcome_requirements(selected, repos[repo_id], f"{label}: repository {repo_id}")
             require("machine" in config, f"{label}: named jobs require machine binding")
             run_fields(job, label, complete=True)
             if "personas" in job:
@@ -441,6 +451,9 @@ def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=No
         if "personas" in job:
             repo_values["personas"] = job["personas"]
             repo_sources["personas"] = f"{path}:jobs.{job_id}.personas"
+        if "repository_personas" in job and repo_id in job["repository_personas"]:
+            repo_values["personas"] = job["repository_personas"][repo_id]
+            repo_sources["personas"] = f"{path}:jobs.{job_id}.repository_personas.{repo_id}"
         if selected_personas is not None:
             personas(selected_personas, "run.personas")
             repo_values["personas"] = selected_personas
@@ -539,8 +552,14 @@ def resolve(args):
             add(key, value, f"{config_path}:repositories.{repo_id}.{key}")
         if job is not None:
             for key, value in job.items():
-                if key != "repository":
+                if key not in {"repository", "repository_personas"}:
                     add(key, value, f"{config_path}:jobs.{args.job}.{key}")
+        if job is not None and "repository_personas" in job and repo_id in job["repository_personas"]:
+            add(
+                "personas",
+                job["repository_personas"][repo_id],
+                f"{config_path}:jobs.{args.job}.repository_personas.{repo_id}",
+            )
         selection = {"config": str(config_path), "repository": repo_id, "job": args.job}
     else:
         require(args.repo is None and args.job is None, "--repo and --job require --config")

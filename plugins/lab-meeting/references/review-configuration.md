@@ -467,3 +467,33 @@ Review cycles support explicit `delivery = "merge"` with `final_review = true`;
 see the [merge delivery protocol](review-cycle.md#explicit-merge-delivery) for
 agent-owned guarded merging and read-only runtime verification. This setting
 authorizes no deployment or live configuration change.
+
+
+### Selective personas within one job
+
+`jobs.ID.repository_personas` maps repository IDs already selected by that job
+to complete persona lists. Each entry replaces that repository's selection for
+this job only, after `jobs.ID.personas` and before invocation `--persona`.
+Other repositories and jobs retain their existing selections. An operational
+outcome reviewer still requires the repository's declared outcome sources.
+The six accepted skill IDs include `lab-technician`.
+
+```toml
+[jobs.weekly.repository_personas]
+example = ["structural-review", "testing-integration-review", "lab-technician"]
+```
+
+The optional `model_policy.roles.comprehension-reader` assignment selects a
+fresh-context reader for blinded comprehension. It follows the same explicit
+model/effort and host inheritance rules as other roles; it never inherits the
+reviewer role. If absent, skip only the blinded check and report that limitation.
+Use only an explicitly authorized source excerpt, without author explanations,
+findings, history or proposed answers. Keep provider choices in private policy.
+
+
+With `selection = "changed-or-pending"`, an otherwise unchanged repository that
+selects `lab-technician` still receives a historical review on each eligible job
+run. Its required reports cover the Lab Technician and, when selected, the
+operational outcome reviewer. This narrow sweep preserves the last full code
+review baseline; changed or pending repositories still receive every configured
+persona. It does not change schedules or select the persona for other jobs.

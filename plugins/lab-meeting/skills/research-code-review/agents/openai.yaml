@@ -1,5 +1,5 @@
 interface:
-  display_name: "Research Code Review"
+  display_name: "Research Scientist"
   short_description: "Practical maintainability review for research code."
   default_prompt: "Use $research-code-review to review this research code for serious maintainability risks."
 dependencies:

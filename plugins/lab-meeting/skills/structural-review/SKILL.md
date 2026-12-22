@@ -4,7 +4,7 @@ description: Conduct an unusually strict structural maintainability audit of a b
 disable-model-invocation: true
 ---
 
-# Structural Review
+# Principal Investigator
 
 Find the smallest, clearest design that preserves the requested behavior. Look beyond local cleanup for changes to ownership, state, data flow, or module boundaries that remove whole branches, wrappers, modes, or duplicate paths.
 
@@ -22,6 +22,11 @@ Read [../../references/review-boundary.md](../../references/review-boundary.md) 
 For a non-trivial change, read [references/review-rubric.md](references/review-rubric.md) before forming conclusions. Also read [../../references/codebase-memory-review.md](../../references/codebase-memory-review.md) and run its start-of-review graph check in every review, even when the session lists the graph server as `pending`; use its structural audit effort level.
 
 ## Review standard
+
+For dense Python expressions or classes with several responsibilities, use the
+[source analysis guide](references/source-analysis.md) to profile complexity and
+compare groups of methods with the state they access. Confirm candidates against
+the public contract before recommending a change.
 
 - Search for a structural simplification before proposing helper extraction. Prefer deleting concepts over redistributing the same complexity.
 - Treat scattered feature checks, repeated mode branches, parallel implementations, unclear ownership, and partial-update flows as design problems when a concrete simpler structure exists.
@@ -75,3 +80,7 @@ Be direct and serious without being theatrical or rude. Do not use harshness as 
 ## Origin
 
 Generalized for Codex and Claude Code from Cursor's MIT-licensed [Thermo-Nuclear Code Quality Review](https://github.com/cursor/plugins/tree/main/cursor-team-kit/skills/thermo-nuclear-code-quality-review), reviewed at source commit `fd878692de15a3069c21c8f429eb0b9f2fe178fa`. The upstream copyright notice and MIT permission text are in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+
+## Responsibility and handoff
+
+Use **Principal Investigator** in human summaries and `structural-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.

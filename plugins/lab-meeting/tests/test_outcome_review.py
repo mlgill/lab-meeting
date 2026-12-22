@@ -41,6 +41,21 @@ class OutcomeSelectionTests(unittest.TestCase):
         self.f.complete_clean(first)
         return first
 
+    def test_unchanged_code_still_gets_technician_and_outcome_review(self):
+        for repo in self.f.resolved["repositories"]:
+            repo["values"]["personas"].append("lab-technician")
+        first = self.f.start()
+        self.f.complete_clean(first)
+        before = self.ledger(first)
+        for _ in range(2):
+            cycle = self.f.start()
+            a, b = (cycle.receipt["repositories"][rid] for rid in ("a", "b"))
+            self.assertEqual(cycle.required_reports(a), [OUTCOME, "lab-technician"])
+            self.assertEqual(cycle.required_reports(b), ["lab-technician"])
+            self.assertTrue(all(repo["selected"] and repo["worktree"] for repo in (a, b)))
+            self.f.complete_clean(cycle)
+            self.assertEqual(self.ledger(cycle), before)
+
     def test_unchanged_code_with_outcome_sources_selects_only_the_outcome_persona(self):
         first = self.baseline()
         before = self.ledger(first)

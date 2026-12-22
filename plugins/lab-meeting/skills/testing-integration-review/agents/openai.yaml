@@ -1,5 +1,5 @@
 interface:
-  display_name: "Testing and Integration Review"
+  display_name: "Methods Expert"
   short_description: "Find consequential gaps at tested integration boundaries."
   default_prompt: "Use $testing-integration-review to inspect this change for installation and integration failures that existing tests could miss."
 dependencies:

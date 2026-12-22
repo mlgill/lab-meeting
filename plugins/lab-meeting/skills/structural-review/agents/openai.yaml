@@ -1,5 +1,5 @@
 interface:
-  display_name: "Structural Review"
+  display_name: "Principal Investigator"
   short_description: "Demanding structural maintainability review"
   default_prompt: "Use $structural-review to audit this change for structural complexity and simpler designs."
 dependencies:

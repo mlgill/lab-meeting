@@ -1,5 +1,5 @@
 interface:
-  display_name: "Operational Outcome Review"
+  display_name: "Lab Manager"
   short_description: "Find why automation stops, starting from run records."
   default_prompt: "Use $operational-outcome-review to review the declared outcome sources of this repository for stops that their cause does not justify."
 dependencies:
