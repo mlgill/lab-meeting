@@ -142,7 +142,7 @@ The agent then runs each persona in that worktree, files at most three issues af
 
 To run the job on a schedule, add `[jobs.weekly.schedule]` with `enabled = true` and create a scheduled task in your host application whose prompt names the job and scheduled mode. The launcher refuses scheduled mode for a job whose `enabled` is not `true`. The [configuration reference](plugins/lab-meeting/references/review-configuration.md) lists every key.
 
-## The personas
+## Meet the lab
 
 | Persona | Looks for | Use it for |
 | --- | --- | --- |
@@ -151,7 +151,6 @@ To run the job on a schedule, add `[jobs.weekly.schedule]` with `enabled = true`
 | **Methods Expert** · [`testing-integration-review`](plugins/lab-meeting/skills/testing-integration-review/SKILL.md) | Behavior that can break while the tests pass: installed packages, configuration, CLI and file contracts, interruption and recovery. Also reports tests that pin internals and could be deleted. | Changes to packaging, entry points, configuration, stored state, or the test suite. |
 | **Computational Scientist** · [`scientific-validity-review`](plugins/lab-meeting/skills/scientific-validity-review/SKILL.md) | Whether the computation supports the stated claim: leakage across the unit of generalization, denominators and exclusions, units, uncertainty, reproducibility. Provisional: not yet calibrated on real scientific repositories. | Code that produces a reported scientific result. |
 | **Lab Manager** · [`operational-outcome-review`](plugins/lab-meeting/skills/operational-outcome-review/SKILL.md) | Starts from the records of scheduled runs, not a diff. Groups why runs stopped, failed or asked for a person, traces each cause to code, and asks whether the cause justified the interruption. | Automation that stops or asks for you more than it should. Needs `outcome_sources` in the configuration. |
-
 | **Lab Technician** · [`lab-technician`](plugins/lab-meeting/skills/lab-technician/SKILL.md) | Historical invariants, competing implementations and source-confirmed redundancy and reachability. | Periodic whole-repository consistency sweeps, including unchanged callers. Optional; existing selections stay unchanged. |
 
 `structural-review` grades findings as `blocker`, `strong-improvement` or `judgment-call`; the others use `blocker`, `major` or `follow-up`. All six rank by the same [proportion rules](plugins/lab-meeting/references/proportion.md): structural causes of repeated failure first, then defects on paths that run in normal use, then defects that have occurred, and hypothetical edge cases only when their consequence would be serious and irreversible.
