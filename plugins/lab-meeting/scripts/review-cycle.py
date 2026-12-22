@@ -82,6 +82,7 @@ STATE_FORMAT = 1
 OUTCOME_PERSONA = "operational-outcome-review"
 # Selection reason of a repository whose code review is current and which is reviewed for outcomes alone.
 OUTCOME_ONLY = "outcome-review-only"
+HISTORICAL_ONLY = "historical-review-only"
 HOST_ENVIRONMENT = "REVIEW_CYCLE_HOST_APPLICATION"
 # The judgments a record request states; record validates against these and record-template names them.
 RECORD_STATUSES = ("no-op", "deferred", "pr-open", "merged")
@@ -103,7 +104,7 @@ def host_identity(argument, environment):
 
 def code_review_selected(state):
     """Whether a run selected this repository for its code review personas, not for outcomes alone."""
-    return state["selected"] and state.get("selection_reason") != OUTCOME_ONLY
+    return state["selected"] and state.get("selection_reason") not in {OUTCOME_ONLY, HISTORICAL_ONLY}
 
 
 def unended(receipt):
@@ -794,6 +795,9 @@ class Cycle:
                     state["selection_reason"] = (
                         "review-required" if state["selected"] else "unchanged-without-pending-work"
                     )
+                    if not state["selected"] and "lab-technician" in repo["values"]["personas"]:
+                        state["selected"] = True
+                        state["selection_reason"] = HISTORICAL_ONLY
                     if not state["selected"] and OUTCOME_PERSONA in repo["values"]["personas"]:
                         # Outcomes accrue without a commit: this persona alone reviews an otherwise current repository.
                         state["selected"] = True
@@ -1364,6 +1368,9 @@ class Cycle:
     def required_reports(self, repo):
         if self.mode == "intake":
             return ["investigator"]
+        if repo.get("selection_reason") == HISTORICAL_ONLY:
+            return [persona for persona in repo["configuration"]["values"]["personas"]
+                    if persona in {"lab-technician", OUTCOME_PERSONA}]
         if repo.get("selection_reason") == OUTCOME_ONLY:
             return [OUTCOME_PERSONA]
         return repo["configuration"]["values"]["personas"]
@@ -2473,7 +2480,7 @@ class Cycle:
             ]
             backlog = [{**item, "repository": rid} for item in record["deferred_findings"]]
             pending = {item["id"]: item for item in pending + new_issues + backlog}
-            if repo.get("selection_reason") == OUTCOME_ONLY:
+            if repo.get("selection_reason") in {OUTCOME_ONLY, HISTORICAL_ONLY}:
                 # The code review baseline belongs to the run that reviewed the code: its fingerprint,
                 # retry state and run stay as they are. Only work this run produced is added.
                 prior = ledger["repositories"][rid]
