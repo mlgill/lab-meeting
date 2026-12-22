@@ -128,3 +128,21 @@ A candidate dropped after the disproof check:
 > No other call site treats the two as interchangeable; the change edits each for its own reason.
 > Result: no finding. The reviewer writes one line in the inspection notes instead:
 > "Checked the two `normalize_plate()` functions for duplication; they implement different contracts (median scaling of raw intensities vs. control-well z-scores feeding an external report), so no finding."
+
+## Repeatable Python source analysis
+
+Use [source-analysis.md](source-analysis.md) for bundled AST complexity rankings
+and method/field communities. Profile the authorized source without executing it,
+compare nearby implementations, and record skipped syntax and unsupported
+languages. Inspect evaluation order and effects behind dense expressions;
+formatting and scores alone cannot establish a finding. Retain simple idioms,
+generated code and cohesive declarative tables.
+
+For cohesion candidates, show field access locations, raw and focused communities,
+shared infrastructure and cross-group coupling. Confirm caller contracts, atomic
+invariants and lifecycle ownership before suggesting a split. State each proposed
+owner and preserve the public interface. A partition alone is insufficient.
+Refer disconnected routes and forwarding candidates to `lab-technician` for
+source-confirmed reachability reasoning. Any authorized simplification needs
+`testing-integration-review` to compare public outcomes, failures, short-circuit
+behavior, exception timing and side effects.
