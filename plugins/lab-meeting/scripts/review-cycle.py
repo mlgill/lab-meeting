@@ -48,6 +48,18 @@ def file_hash(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def routing_digest(receipt):
+    """Bind the dispatch packet to the same host and assignments across operations."""
+    resolved = receipt["resolved"]
+    return digest(
+        {
+            "host": receipt["host_application"],
+            "registry": resolved["model_registry"],
+            "assignments": {repo["id"]: repo["model_assignments"] for repo in resolved["repositories"]},
+        }
+    )
+
+
 def now():
     return datetime.now(UTC).isoformat()
 
@@ -677,13 +689,18 @@ class Cycle:
         # Resolver verifies EVERY local checkout before the first provider/network call.
         config_bytes = self.config_path.read_bytes()
         self.host = host_application if host_application is not None else host_identity(None, {})
-        # An unstated host application resolves exactly as before; a stated one also applies its model overrides.
+        # Unhosted resolution is available for legacy jobs. Registry execution needs an explicit route.
         self.resolved = (
             resolve(self.config_path, job)
             if self.host["value"] == "unknown"
             else resolve(self.config_path, job, host_application=self.host["value"])
         )
         require(self.config_path.read_bytes() == config_bytes, "configuration changed during resolution")
+        if "model_registry" in self.resolved:
+            require(
+                self.host["value"] == self.resolved["model_registry"]["provider"],
+                "registry-backed runs require an explicit host application",
+            )
         self.values = self.resolved["values"]
         require(mode in {"manual", "scheduled", "intake"}, "invalid execution mode")
         self.mode = mode
@@ -855,6 +872,12 @@ class Cycle:
                 "plugin_sha256": digest(hashes),
                 "skills": [str(path) for path in sorted((pinned / "skills").glob("*/SKILL.md"))],
             }
+            if "model_registry" in self.resolved:
+                registry = self.resolved["model_registry"]
+                require(
+                    file_hash(Path(registry["path"])) == registry["sha256"], "model registry changed before pinning"
+                )
+                self.receipt["pin"]["routing_sha256"] = routing_digest(self.receipt)
             self.provider = provider if provider is not None else Provider()
             self.start_graph_probe(graph_probe if graph_probe is not None else graph_probe_argv(pinned))
             for repo in self.active_repositories:
@@ -965,6 +988,13 @@ class Cycle:
             blocker = resume_blocker(receipt)
             require(blocker is None, "cannot continue: " + str(blocker))
             self.resolved = receipt["resolved"]
+            if "model_registry" in self.resolved or "routing_sha256" in receipt["pin"]:
+                require(receipt["pin"]["routing_sha256"] == routing_digest(receipt), "pinned model routing changed")
+                pinned = {repo["id"]: repo["model_assignments"] for repo in self.resolved["repositories"]}
+                for rid, repo in receipt["repositories"].items():
+                    require(
+                        repo["configuration"]["model_assignments"] == pinned[rid], "dispatch packet differs from pin"
+                    )
             self.values = self.resolved["values"]
             self.mode = receipt["mode"]
             self.ledger = receipt["ledger_observed"]
@@ -1206,6 +1236,7 @@ class Cycle:
             "run_id": self.run_id,
             "mode": self.mode,
             **({"host_application": self.receipt["host_application"]} if "host_application" in self.receipt else {}),
+            **({"model_registry": self.resolved["model_registry"]} if "model_registry" in self.resolved else {}),
             **progress(self.receipt),
             "graph": self.graph_state(),
             "degraded": bool(self.degraded()),

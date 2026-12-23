@@ -4,6 +4,7 @@
 # ///
 """Black-box contract checks against isolated real Git checkouts."""
 
+import copy
 import importlib.util
 import json
 import platform
@@ -15,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # sibling test modules load by bare name
 import isolated_git  # noqa: E402,F401  (empty global Git configuration)
+from test_review_cycle import CYCLE, FakeProvider  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review-run.py"
 PERSONA = "structural-review"
@@ -202,6 +204,134 @@ refresh = "remote-default"''',
         )
         self.config.write_text(source)
         return source, second
+
+    def registered_job(self):
+        source, _ = self.cycle_config()
+        self.config.write_text(
+            'model_registry = "scheduled-models.json"\n'
+            + source
+            + """
+[jobs.inspect.schedule]
+enabled = true
+[model_policy.roles]
+reviewer = {profile = "normal"}
+implementer = {profile = "normal"}
+investigator = {profile = "normal"}
+organizer = {profile = "normal"}
+[repositories.example.model_policy.roles]
+implementer = {profile = "deep"}
+[jobs.inspect.model_policy.roles]
+comprehension-reader = {profile = "normal"}
+[jobs.inspect.model_policy.personas]
+structural-review = {profile = "normal"}
+[jobs.inspect.repository_model_profiles.example]
+structural-review = "deep"
+"""
+        )
+        hosts = ("codex", "claude", "antigravity")
+        levels = {"normal": "medium", "deep": "high"}
+        registry = {
+            "version": 1,
+            "shared_host": "codex",
+            "catalog": {host: {f"{host}-model": list(levels.values())} for host in hosts},
+            "choices": {
+                f"{host}-{name}": {"provider": host, "model": f"{host}-model", "reasoning_effort": effort}
+                for host in hosts
+                for name, effort in levels.items()
+            },
+            "profiles": {name: {host: f"{host}-{name}" for host in hosts} for name in levels},
+            "jobs": {"private-scheduler-id": {}},
+        }
+        registry["profiles"]["unrelated"] = {"codex": "codex-normal"}
+        path = self.root / "scheduled-models.json"
+        path.write_text(json.dumps(registry))
+        return path, registry
+
+    def test_scheduled_review_uses_its_own_provider_and_keeps_that_choice_across_resume(self):
+        path, registry = self.registered_job()
+        baseline = REVIEW_RUN.resolve_cycle(self.config, "inspect")["repositories"]
+        for host in ("codex", "claude", "antigravity"):
+            result = self.success(self.resolve("--host-application", host))
+            for repo, shared in zip(result["repositories"], baseline, strict=True):
+                self.assertEqual(repo["model_assignments_shared"], shared["model_assignments"])
+                for group, assignments in repo["model_assignments"].items():
+                    for name, assignment in assignments.items():
+                        deep = repo["id"] == "example" and name in ("implementer", PERSONA)
+                        self.assertEqual(assignment["provider"], host)
+                        self.assertEqual(
+                            assignment["values"],
+                            {"model": f"{host}-model", "reasoning_effort": "high" if deep else "medium"},
+                            (host, group, name),
+                        )
+        provider = FakeProvider()
+        provider.identities = dict(zip(("example", "second"), provider.identities.values(), strict=True))
+        options = {"provider": provider, "graph_probe": [sys.executable, "-c", 'print(\'{"state":"available"}\')']}
+        with self.assertRaises(CYCLE.CycleError):
+            CYCLE.Cycle(self.config, "inspect", "scheduled", **options)
+        cycle = CYCLE.Cycle(
+            self.config, "inspect", "scheduled", host_application=CYCLE.host_identity("claude", {}), **options
+        )
+        try:
+            first = cycle.summary()
+            self.assertEqual(first["repositories"][0]["preparation"], "ready")
+            self.assertNotIn("private-scheduler-id", json.dumps(cycle.receipt))
+        finally:
+            cycle.detach()
+        registry["profiles"]["deep"]["claude"] = "claude-normal"
+        path.write_text(json.dumps(registry))
+        fresh = REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")
+        self.assertEqual(
+            fresh["repositories"][0]["model_assignments"]["personas"][PERSONA]["values"]["reasoning_effort"], "medium"
+        )
+        self.assertNotEqual(fresh["model_registry"]["sha256"], first["model_registry"]["sha256"])
+        resumed = CYCLE.Cycle.load(self.config, "inspect", cycle.run_id, provider=provider)
+        try:
+            packet = resumed.summary()
+            self.assertEqual(packet["model_registry"], first["model_registry"])
+            self.assertEqual(
+                packet["repositories"][0]["model_assignments"]["personas"][PERSONA]["values"],
+                {"model": "claude-model", "reasoning_effort": "high"},
+            )
+        finally:
+            resumed.detach()
+        # A changed private dispatch packet must fail before a different provider can receive a review.
+        receipt_path = Path(first["receipt_path"])
+        damaged = json.loads(receipt_path.read_text())
+        damaged["repositories"]["example"]["configuration"]["model_assignments"]["personas"][PERSONA]["provider"] = (
+            "codex"
+        )
+        receipt_path.write_text(json.dumps(damaged))
+        with self.assertRaises(CYCLE.CycleError):
+            CYCLE.Cycle.load(self.config, "inspect", cycle.run_id, provider=provider)
+
+    def test_invalid_routes_and_overrides_cannot_send_review_to_another_provider(self):
+        path, registry = self.registered_job()
+        bad = copy.deepcopy(registry)
+        del bad["profiles"]["deep"]["claude"]
+        foreign = copy.deepcopy(registry)
+        foreign["profiles"]["deep"]["claude"] = "codex-normal"
+        unknown = copy.deepcopy(registry)
+        unknown["choices"]["claude-deep"]["model"] = "unapproved"
+        for invalid in (bad, foreign, unknown):
+            path.write_text(json.dumps(invalid))
+            with self.assertRaises(REVIEW_RUN.ConfigError):
+                REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")
+        path.write_text(json.dumps(registry))
+        with self.assertRaises(REVIEW_RUN.ConfigError):
+            REVIEW_RUN.resolve_cycle(
+                self.config,
+                "inspect",
+                model_policy={"roles": {"reviewer": {"model": "codex-model"}}},
+                host_application="claude",
+            )
+        source = self.config.read_text()
+        for malformed in (
+            '[jobs.inspect.model_policy.hosts.claude.roles.reviewer]\nprofile = "deep"',
+            '[repositories.example.model_policy.roles.reviewer]\nmodel = "codex-model"',
+        ):
+            self.config.write_text(source + malformed)
+            with self.assertRaises(REVIEW_RUN.ConfigError):
+                REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")
 
     def test_model_hierarchy_and_task_overrides(self):
         source, _ = self.cycle_config()
