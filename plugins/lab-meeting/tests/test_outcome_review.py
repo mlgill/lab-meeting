@@ -190,13 +190,20 @@ class HostApplicationTests(unittest.TestCase):
         )
         self.assertFalse(any(repo["selected"] for repo in second.receipt["repositories"].values()))
         self.f.complete_clean(second)
+        third = self.start({"value": "antigravity", "source": "argument"})
+        self.assertNotEqual(
+            third.receipt["repositories"]["a"]["configuration"]["model_assignments"],
+            second.receipt["repositories"]["a"]["configuration"]["model_assignments"],
+        )
+        self.assertFalse(any(repo["selected"] for repo in third.receipt["repositories"].values()))
+        self.f.complete_clean(third)
         # A run that states no host application matches the same baseline; a real change still selects under any.
         self.assertFalse(any(repo["selected"] for repo in self.start().receipt["repositories"].values()))
         self.f.provider.add_issue()
         self.assertTrue(
             all(
                 repo["selected"]
-                for repo in self.start({"value": "claude", "source": "argument"}).receipt["repositories"].values()
+                for repo in self.start({"value": "antigravity", "source": "argument"}).receipt["repositories"].values()
             )
         )
 

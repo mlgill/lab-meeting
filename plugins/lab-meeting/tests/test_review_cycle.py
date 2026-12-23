@@ -1848,6 +1848,44 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(run("status"), (0, {"job": "weekly", "runs": []}))
         self.assertEqual(run("op", "--run-id", packet["run_id"], '{"op":"summary"}')[0], 2)
 
+    def test_manual_start_records_antigravity_host_application(self):
+        root = self.fixture.root / "antigravity"
+        result = subprocess.run(
+            [
+                sys.executable,
+                __file__,
+                "--command-fixture",
+                str(root),
+                "manual",
+                "--host-application",
+                "antigravity",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        replies = result.stdout.splitlines()
+        self.assertEqual(len(replies), 1, result.stderr)
+        packet = json.loads(replies[0])
+        self.assertEqual(
+            (result.returncode, packet["status"], packet["host_application"]),
+            (0, "active", {"value": "antigravity", "source": "argument"}),
+        )
+        abort = subprocess.run(
+            [
+                sys.executable,
+                __file__,
+                "--command-fixture",
+                str(root),
+                "op",
+                "--run-id",
+                packet["run_id"],
+                '{"op":"abort"}',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(abort.returncode, 0, abort.stderr)
+
     def test_probe_started_by_a_command_still_reports_after_that_commands_process_group_is_killed(self):
         # Some hosts end a tool command by killing its whole process group as soon as the command returns.
         root, gate = self.fixture.root / "separate", self.fixture.root / "gate"

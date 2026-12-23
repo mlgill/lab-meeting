@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Support `antigravity` as a host application identifier (`--host-application antigravity`, `REVIEW_CYCLE_HOST_APPLICATION=antigravity`, and `model_policy.hosts.antigravity`) and document Antigravity in `references/assistant-adapters.md` and the configuration, cycle, graph, and README guides.
+
 ## 0.14.8
 
 - Keep upstream issue numbers in dependency release notes separate from local repair requests.

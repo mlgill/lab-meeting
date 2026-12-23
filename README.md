@@ -50,7 +50,7 @@ agy plugin install ./plugins/lab-meeting
 
 | Tool | Version | Used for |
 | --- | --- | --- |
-| Claude Code or Codex | Claude Code [2.1.292 or later](https://code.claude.com/docs/en/discover-plugins#add-and-install-from-your-shell) for the install command below | The host application that runs the skills. |
+| Claude Code, Codex, or Antigravity | Claude Code [2.1.292 or later](https://code.claude.com/docs/en/discover-plugins#add-and-install-from-your-shell) for the install command below; Antigravity App or `agy` CLI | The host application that runs the skills. |
 | Python | 3.11 or later, as `python3` on `PATH` | Every script. They use only the standard library. |
 | [uv](https://docs.astral.sh/uv/) | | Runs each script with `uv run --no-project`; nothing is installed into your Python. |
 | Git | 2.29 or later | Checkout verification, and the review cycle's isolated worktrees (`git fetch --no-write-fetch-head` first appeared in 2.29). |

@@ -2,11 +2,11 @@
 
 Use `codebase-memory-mcp` to find structural evidence that is expensive to recover file by file. The graph is a discovery aid; exact source, tests, and repository instructions remain authoritative.
 
-Both host configs use the [shared launcher](../scripts/code-graph.py), which pins the package and starts it through `uvx` with the read-only `analysis` tool profile. The launcher keeps daemon coordination under a private persistent runtime parent. See [runtime and migration](graph-runtime.md) for prerequisites and the one-time transition from older sessions. It deliberately does not install the project's global settings, hooks, skills, or reviewer agents.
+All host configs use the [shared launcher](../scripts/code-graph.py), which pins the package and starts it through `uvx` with the read-only `analysis` tool profile. The launcher keeps daemon coordination under a private persistent runtime parent. See [runtime and migration](graph-runtime.md) for prerequisites and the one-time transition from older sessions. It deliberately does not install the project's global settings, hooks, skills, or reviewer agents.
 
 ## Start and index
 
-The installed plugin starts the MCP server automatically when Codex or Claude Code opens a session. No cron job, systemd service, or permanently running daemon is required. Start a new agent session after installing or updating the plugin so its skills and MCP server load.
+The installed plugin starts the MCP server automatically when Codex, Claude Code, or Antigravity opens a session. No cron job, systemd service, or permanently running daemon is required. Start a new agent session after installing or updating the plugin so its skills and MCP server load.
 
 At the start of every review, whatever status the session reported for the server at startup:
 

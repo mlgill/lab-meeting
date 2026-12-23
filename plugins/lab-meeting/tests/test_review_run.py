@@ -409,11 +409,20 @@ reasoning_effort = "low"
 model = "claude-build"
 """
 
+    ANTIGRAVITY_OVERRIDES = """
+[model_policy.hosts.antigravity.roles.reviewer]
+model = "antigravity-review"
+[repositories.example.model_policy.hosts.antigravity.personas.structural-review]
+reasoning_effort = "high"
+[jobs.inspect.model_policy.hosts.antigravity.roles.implementer]
+model = "antigravity-build"
+"""
+
     def test_host_application_overrides_leave_existing_resolution_unchanged(self):
         source, _ = self.cycle_config()
         self.config.write_text(source + self.HOSTED)
         before = REVIEW_RUN.resolve_cycle(self.config, "inspect")
-        self.config.write_text(source + self.HOSTED + self.HOST_OVERRIDES)
+        self.config.write_text(source + self.HOSTED + self.HOST_OVERRIDES + self.ANTIGRAVITY_OVERRIDES)
         plain = REVIEW_RUN.resolve_cycle(self.config, "inspect")
         # Without a stated host application every hosts table is ignored.
         self.assertNotIn("host_application", plain)
@@ -448,7 +457,34 @@ model = "claude-build"
         for old, new in zip(before["repositories"], claude["repositories"]):
             self.assertEqual(old["model_assignments"], new["model_assignments_shared"])
         self.assertEqual(self.success(self.resolve("--host-application", "claude")), claude)
-        self.failure(self.resolve("--host-application", "other"), "expected one of ['claude', 'codex']")
+        antigravity = REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="antigravity")
+        self.assertEqual(antigravity["host_application"], "antigravity")
+        first, second = [repo["model_assignments"] for repo in antigravity["repositories"]]
+        self.assertEqual(
+            first["personas"][PERSONA]["values"], {"model": "antigravity-review", "reasoning_effort": "high"}
+        )
+        self.assertTrue(
+            first["personas"][PERSONA]["sources"]["model"].endswith(
+                "model_policy.hosts.antigravity.roles.reviewer.model"
+            )
+        )
+        self.assertTrue(
+            first["personas"][PERSONA]["sources"]["reasoning_effort"].endswith(
+                "repositories.example.model_policy.hosts.antigravity.personas.structural-review.reasoning_effort"
+            )
+        )
+        self.assertEqual(
+            first["personas"]["testing-integration-review"]["values"],
+            {"model": "antigravity-review", "reasoning_effort": "medium"},
+        )
+        self.assertEqual(second["personas"]["research-code-review"]["values"]["model"], "antigravity-review")
+        self.assertEqual(
+            first["roles"]["implementer"]["values"], {"model": "antigravity-build", "reasoning_effort": "medium"}
+        )
+        for old, new in zip(before["repositories"], antigravity["repositories"]):
+            self.assertEqual(old["model_assignments"], new["model_assignments_shared"])
+        self.assertEqual(self.success(self.resolve("--host-application", "antigravity")), antigravity)
+        self.failure(self.resolve("--host-application", "other"), "expected one of ['antigravity', 'claude', 'codex']")
 
 
 if __name__ == "__main__":
