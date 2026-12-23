@@ -2638,7 +2638,9 @@ class Cycle:
                 if pr["delivery_state"] not in {"merged-primary", "merged", "merged-existing"}
             ]
             backlog = [{**item, "repository": rid} for item in record["deferred_findings"]]
-            pending = {item["id"]: item for item in pending + new_issues + backlog}
+            pending = {item["id"]: dict(item) for item in pending + new_issues + backlog}
+            if "architecture" in self.receipt:
+                architecture.carry_forward(self, rid, record, pending)
             if repo.get("selection_reason") in {OUTCOME_ONLY, HISTORICAL_ONLY}:
                 # The code review baseline belongs to the run that reviewed the code: its fingerprint,
                 # retry state and run stay as they are. Only work this run produced is added.

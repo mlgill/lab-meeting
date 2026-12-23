@@ -406,6 +406,61 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(visits[:3], ["delivery", "assets", "delivery"])
         self.assertIn("assets", visits[-3:])
 
+    def test_final_provider_outage_cannot_replace_verified_boundary_evidence(self):
+        self.rotation()
+        verified = self.start("scheduled")
+        verified.handle(self.snapshot(verified))
+        self.complete_clean(verified)
+        successful = self.start("scheduled")
+        request = self.snapshot(successful)
+        request["members"]["a"]["subsystem"] = "recovery"
+        successful.handle(request)
+        self.complete_clean(successful)
+        next_run = self.start("scheduled")
+        next_run.handle(self.snapshot(next_run))
+        self.select(next_run)
+        for rid in ("a", "b"):
+            self.record(next_run, rid)
+        self.provider.issues_failed = True
+        self.assertEqual(next_run.finish()["architecture"]["result"], "deferred")
+        self.provider.issues_failed = False
+        prior = self.start("scheduled").summary()["architecture"]["prior"]
+        self.assertEqual(prior["run_id"], successful.run_id)
+        self.assertEqual(prior["coverage"][0]["run_id"], verified.run_id)
+
+    def test_busy_repair_keeps_filed_snapshot_issue_out_of_regular_slots_next_cycle(self):
+        self.rotation()
+        cycle = self.start("scheduled")
+        cycle.handle(self.snapshot(cycle))
+        cycle.handle({"op": "reserve-filing", "repository": "a", "id": "replay", "lane": "architecture"})
+        self.provider.add_issue()
+        cycle.handle({"op": "refresh-prs", "repository": "a"})
+        cycle.handle({"op": "select", "issues": [], "filing_numbers": {"replay": 7}})
+        self.record(
+            cycle,
+            "a",
+            status="deferred",
+            reason="repair busy",
+            filed_issues=[7],
+            issue_backlog=[{"number": 7, "status": "pending", "reason": "repair busy"}],
+        )
+        self.record(cycle, "b")
+        cycle.finish()
+        retry = self.start("scheduled")
+        retry.acquire_repair(["a"])
+        retry.handle(self.snapshot(retry))
+        issue = {
+            "id": "replay",
+            "repository": "a",
+            "lane": "architecture",
+            "existing_issue_numbers": [7],
+            "summary": "Repeated receipt",
+            "acceptance_criteria": [{"id": "dedup", "description": "only send once", "scope": "source"}],
+        }
+        with self.assertRaisesRegex(CYCLE.CycleError, "pending"):
+            retry.handle({"op": "select", "issues": [{**issue, "id": "alias", "lane": "regular"}]})
+        self.assertEqual(retry.handle({"op": "select", "issues": [issue]})["count"], 1)
+
     def test_unfiled_snapshot_cause_returns_in_its_lane_without_claiming_coverage(self):
         self.rotation()
         cycle = self.start("scheduled")

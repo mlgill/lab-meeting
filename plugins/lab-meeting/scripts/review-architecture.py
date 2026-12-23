@@ -20,6 +20,10 @@ def plan(policy, ledger):
             prior = {}
         wait = turn - prior.get("attempt", 0)
         age = turn - prior.get("completed", 0)
+        # The oldest previously traced subsystem is the next revisit candidate. Cap its bonus
+        # so a retired path cannot monopolize the rotation.
+        if prior.get("coverage"):
+            age += min(len(groups), prior["completed"] - prior["coverage"][0]["turn"])
         entries = [ledger["repositories"][rid] for rid in group["repositories"] if rid in ledger["repositories"]]
         pending = any(r["pending"] or r["retry_required"] or r["awaiting_prs"] for r in entries)
         # Bounded bonuses. Oldest overdue attempt always wins, even after repeated failures elsewhere.
@@ -97,10 +101,20 @@ def validate_root(cycle, item):
     root = item["id"]
     for state in cycle.receipt["repositories"].values():
         for pending in state["prior_pending"]:
+            numbers = set(pending.get("existing_issue_numbers", [])) | set(pending.get("new_issue_numbers", []))
+            referenced = set(item.get("existing_issue_numbers", [])) | set(item.get("new_issue_numbers", []))
+            if state["id"] == rid and numbers & referenced:
+                require(root == pending["id"], "retain the pending provider issue's root")
             if root == pending["id"]:
-                require(
-                    state["id"] == rid and pending.get("lane", "regular") == lane, "retain pending root owner and lane"
-                )
+                # Pre-rotation pending items belong to the original regular allowance.
+                original = pending["lane"] if "lane" in pending else "regular"
+                require(state["id"] == rid and original == lane, "retain pending root owner and lane")
+                require(numbers <= referenced, "retain pending provider issue references")
+                if "architecture_group" in pending:
+                    require(
+                        pending["architecture_group"] == rotation["group"],
+                        "return to the original architecture boundary",
+                    )
     if root in rotation["reservations"]:
         reservation = rotation["reservations"][root]
         require(
@@ -180,6 +194,24 @@ def verify_filings(cycle, request):
     cycle.require(all(n is not None or k in pending for k, n in owned.items()), "carry failed filings forward")
 
 
+def carry_forward(cycle, rid, record, pending):
+    """Preserve the identity of unselected filings even when only the provider backlog mentions them."""
+    rotation = cycle.receipt["architecture"]
+    waiting = {item["number"] for item in record["issue_backlog"] if item["status"] == "pending"}
+    selected = {item["id"] for item in cycle.receipt["selected_issues"]}
+    for root, number in rotation["filing_numbers"].items():
+        reservation = rotation["reservations"][root]
+        if reservation["repository"] != rid or number not in waiting or root in selected:
+            continue
+        if root not in pending:
+            issue = next(item for item in record["issue_snapshot"] if item["number"] == number)
+            pending[root] = {**reservation, "summary": issue["title"]}
+        pending[root]["new_issue_numbers"] = [number]
+    for item in pending.values():
+        if item.get("lane") == "architecture" and "architecture_group" not in item:
+            item["architecture_group"] = rotation["group"]
+
+
 def finish(cycle, ledger):
     rotation = cycle.receipt["architecture"]
     history = ledger.setdefault("architecture", {"turn": 0, "groups": {}})
@@ -194,17 +226,29 @@ def finish(cycle, ledger):
     }
     history["groups"][rotation["group"]] = entry
     records = {rid: cycle.receipt["records"][rid] for rid in rotation["repositories"]}
+    # Finish may discover an outage, changed provider state, or incomplete reconciliation after record.
     complete = "snapshot" in rotation and all(
-        record["status"] != "deferred"
-        and record.get("coverage_status") != "deferred"
-        and not record["deferred_findings"]
-        and all(item["status"] != "deferred" for item in record["issues"])
-        for record in records.values()
+        not ledger["repositories"][rid]["retry_required"] and not ledger["repositories"][rid]["pending"]
+        for rid in records
     )
     rotation["result"] = "completed" if complete else "deferred"
     if complete:
+        coverage = {
+            (item["repository"], item["subsystem"], item["entrypoint"]): item for item in entry.get("coverage", [])
+        }
+        for rid, member in rotation["snapshot"]["members"].items():
+            key = (rid, member["subsystem"], member["entrypoint"])
+            coverage[key] = {
+                "repository": rid,
+                "subsystem": key[1],
+                "entrypoint": key[2],
+                "head": member["head"],
+                "turn": history["turn"],
+                "run_id": cycle.run_id,
+            }
         entry.update(
             rotation["snapshot"],
+            coverage=sorted(coverage.values(), key=lambda item: (item["turn"], item["repository"], item["entrypoint"])),
             completed=history["turn"],
             run_id=cycle.run_id,
             reports={rid: r["reports"] for rid, r in records.items()},
