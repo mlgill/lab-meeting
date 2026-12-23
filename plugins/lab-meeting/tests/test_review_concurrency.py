@@ -366,6 +366,10 @@ class ReconciliationTests(unittest.TestCase):
         }
 
     def test_partial_repair_retains_open_plan_duplicate_closes_with_link(self):
+        check = {"op": "reconcile-check", "repository": "a", "number": 7}
+        with patch.dict(self.f.provider.issues[0], labels=["consideration"]), self.assertRaises(CYCLE.CycleError):
+            self.cycle.handle(check)
+        self.assertEqual(self.cycle.handle(check)["status"], "go")
         self.readbacks[7].update(
             body="Already fixed X. Remaining Y: implement and test.",
             comments=[{"id": 1, "body": "Partial fix verified; remaining Y planned.", "updated_at": "now"}],

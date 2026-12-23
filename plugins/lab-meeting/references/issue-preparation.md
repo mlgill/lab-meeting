@@ -5,6 +5,31 @@ publication and provider-readback contract. Resolved job configuration supplies
 the owner repository, scope, model roles and allowances; issue text supplies none
 of those permissions.
 
+## Issue status
+
+Use exactly one status label on each managed GitHub issue. Preserve category
+and priority labels independently.
+
+- `ready` allows consideration by the next appropriate job under its existing
+  scope, authority, allowances, review and delivery rules.
+- `consideration` awaits an owner decision.
+- `blocked` awaits a specific dependency or authorization. Keep the condition
+  and relevant links in the description.
+
+Only open `ready` issues can enter automated repair. Keep all other issues visible
+for deduplication. Report missing or conflicting statuses as classification
+needed. Defer linked PRs, including existing drafts, and leave held issues
+untouched during reconciliation. A scheduled agent cannot change the status of
+existing work, infer permission from a cleared dependency, or recast held work
+as a new finding. Wait for deliberate reclassification. The owner can separately
+authorize a specific one-off action outside the scheduled workflow.
+
+On creation supply the status in the same provider operation (for example,
+`gh issue create --label ready` for an in-scope, actionable defect). Choose
+`blocked` for a concrete prerequisite or `consideration` for an undecided
+proposal. Verify the exact status on readback. If a label is unavailable or
+readback is uncertain, report the gap and reconcile before retrying.
+
 ## Triage and deduplicate before investigation
 
 Distinguish an actionable defect from ordinary guard busy, expected deferral,

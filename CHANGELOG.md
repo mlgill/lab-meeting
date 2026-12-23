@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Scheduled reviews check GitHub issue status before repair and PR delivery. Only `ready` work is eligible. Jobs leave `consideration` and `blocked` issues alone and report missing or conflicting status labels. Intake verifies the status of new filings.
+
 ## 0.14.6
 
 - Meet the six reviewers. The new Lab Technician follows design decisions across revisions and checks for conflicting implementations and obsolete paths. Existing skill names still work.
