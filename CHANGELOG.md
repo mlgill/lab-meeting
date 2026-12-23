@@ -3,6 +3,7 @@
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
 ## Unreleased
+- The Computational Scientist can check library behavior against the scientific claim, with linked examples for chemistry, protein structure and ML, genomics and expression analyses.
 
 ## 0.14.9
 - Rotate related repositories through full-source architecture reviews with evidence in the shared ledger and separate filing and repair limits.
