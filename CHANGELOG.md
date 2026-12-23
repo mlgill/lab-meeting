@@ -3,6 +3,8 @@
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
 ## Unreleased
+
+## 0.14.11
 - Architecture rotation `finish` now credits verified boundary snapshots and coverage even when group members carry forward unselected open backlog, newly filed issues, or remaining reconciliation work, while still deferring on missing snapshots or reports, head drift, failed declared checks, finish-time provider errors, or failed filing reservations.
 
 ## 0.14.10
