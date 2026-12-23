@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+## 0.14.8
+
 - Keep upstream issue numbers in dependency release notes separate from local repair requests.
 
 ## 0.14.7
