@@ -3,6 +3,8 @@
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
 ## Unreleased
+
+## 0.14.10
 - The Computational Scientist can check library behavior against the scientific claim, with linked examples for chemistry, protein structure and ML, genomics and expression analyses.
 
 ## 0.14.9
