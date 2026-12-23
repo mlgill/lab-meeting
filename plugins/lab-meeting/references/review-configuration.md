@@ -51,7 +51,7 @@ not count as integer budgets.
 | Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, `model_policy`, absolute `priorities` path, and `jobs` table. |
 | `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string, `exclude` string array (may be empty), `model_policy`, explicitly declared `checks`, and `outcome_sources`. |
 | `repositories.ID.outcome_sources` | Required positive integer `window_days` and at least one of `paths`, `commands`. Required together with the `operational-outcome-review` persona; see [outcome sources](#outcome-sources-and-priorities). |
-| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `priorities`, `selection`, `refresh`, `schedule`. |
+| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `priorities`, `selection`, `refresh`, `schedule`, `architecture`. |
 | `jobs.ID.schedule` | Required boolean `enabled`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
 
 Named jobs require root `machine` and their repository's `remote`, even for
@@ -77,7 +77,7 @@ or overrides the new-finding issue ceiling. The helper previews these limits; th
 agent enforces them when selecting work. For a job selecting several repositories,
 `scope`, `delivery`, `max_issues`, `max_prs`, and `final_review` apply once to the
 whole run. A five-issue allowance permits at most five newly discovered underlying fixes
-across all selected repositories, not five in each. Verified startup backlog
+across all selected repositories, not five in each. Outside an architecture rotation, verified startup backlog
 repairs are excluded from `max_issues`, as
 [Repository Improvement](../skills/repository-improvement/SKILL.md) describes.
 `max_issues = 0` disables all implementation, including backlog repairs. There is no quota to fill. Repository entries
@@ -92,6 +92,23 @@ successful configuration resolution is not permission to merge.
 `scope` and `exclude` are instructions to the reviewer; the helper does not
 interpret patterns or filter files. Keep exclusion meaning unambiguous in the
 scope and follow existing repository instructions.
+
+### Optional architecture rotation
+
+A refreshed PR or merge job can enable [snapshot review](review-cycle.md#architecture-rotation) alongside incremental review. Each named group covers a specific boundary in two to four distinct job repositories. Cover every job repository. Multiple groups may share members with different focuses. Complexity is a relative estimate from 1 to 5. Set both ceilings on the job and both additional ceilings here. Zero on the job disables that activity in both lanes.
+
+```toml
+[jobs.weekly.architecture]
+max_filed_issues = 4
+max_issues = 4
+
+[jobs.weekly.architecture.groups.delivery]
+repositories = ["source", "consumer"]
+focus = "Trace retry and delivery from queue to consumer receipt."
+complexity = 4
+```
+
+Run `scripts/review-cycle.py preview-architecture --config FILE --job weekly --host-application NAME` for a read-only projection. One manual or scheduled cycle selects one group. New groups go first. Score by turns since substantive success plus complexity, two for outstanding work, three each for documented impact and unsettled ownership. Break ties by longest wait then name. After a full rotation's wait the oldest attempted group takes priority over the score. A change to membership or focus starts fresh coverage. Intake does not participate.
 
 ### Opt-in executable checks
 

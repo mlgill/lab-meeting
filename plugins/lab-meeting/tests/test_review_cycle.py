@@ -57,6 +57,9 @@ class FakeProvider:
             "open_issues": self.open_issues(repo["values"]["remote"]),
         }
 
+    def source_file(self, repo, path):
+        return path == "entry.py"
+
     def create_worktree(self, repo, prepared):
         Path(prepared["worktree"]).mkdir(parents=True)
 
@@ -327,6 +330,157 @@ class CycleTests(unittest.TestCase):
             if repo["selected"]:
                 self.record(cycle, rid)
         return cycle.finish()
+
+    def rotation(self):
+        self.resolved["values"].update(
+            schedule={"enabled": True},
+            max_filed_issues=5,
+            architecture={
+                "max_issues": 4,
+                "max_filed_issues": 4,
+                "groups": {"delivery": {"repositories": ["a", "b"], "focus": "delivery handoff", "complexity": 5}},
+            },
+        )
+
+    def snapshot(self, cycle):
+        members = cycle.summary()["architecture"]["repositories"]
+        return {
+            "op": "architecture-review",
+            "impact": "duplicate writes in the outcome receipt",
+            "unsettled": "two retry owners",
+            "members": {
+                rid: {
+                    "head": SHA,
+                    "subsystem": "delivery",
+                    "entrypoint": "entry.py",
+                    "callers": "queue.consume",
+                    "contract": "one receipt per request",
+                    "invariant": "replay preserves the original key per ADR 1",
+                    "implementations": "queue retries and outer driver",
+                    "canonical_owner": "delivery adapter",
+                    "peer": members[i - 1],
+                }
+                for i, rid in enumerate(members)
+            },
+        }
+
+    def test_quiet_boundary_gets_full_review_even_when_high_impact_peer_keeps_failing(self):
+        self.rotation()
+        for index, rid in enumerate(("c", "d"), 3):
+            repo = copy.deepcopy(self.resolved["repositories"][0])
+            repo["id"] = rid
+            repo["values"].update(path=str(self.root / rid), remote=f"https://github.com/owner/{rid}.git")
+            self.provider.identities[rid] = {"id": index, "name": "owner/" + rid, "host": "github.com"}
+            self.resolved["repositories"].append(repo)
+        groups = self.resolved["values"]["architecture"]["groups"]
+        groups["assets"] = {"repositories": ["c", "d"], "focus": "generated assets", "complexity": 1}
+        visits = []
+        for turn in range(7):
+            cycle = self.start("scheduled")
+            group = cycle.summary()["architecture"]["group"]
+            visits.append(group)
+            request = self.snapshot(cycle)
+            if turn == 0:
+                with self.assertRaises(CYCLE.CycleError):
+                    cycle.handle({**request, "members": {"a": request["members"]["a"]}})
+                stale = copy.deepcopy(request)
+                stale["members"]["b"]["head"] = "f" * 40
+                with self.assertRaises(CYCLE.CycleError):
+                    cycle.handle(stale)
+            if turn == 1:
+                self.assertEqual({r["id"] for r in cycle.summary()["repositories"] if r["selected"]}, {"c", "d"})
+            cycle.handle(request)
+            self.select(cycle)
+            failed = group == "delivery" and turn > 0
+            for rid, repo in cycle.receipt["repositories"].items():
+                if failed and rid == "a":
+                    self.record(cycle, rid, status="deferred", reason="Unavailable integration check")
+                elif repo["selected"]:
+                    self.record(cycle, rid)
+            result = cycle.finish()
+            if failed:
+                self.assertEqual(result["status"], "completed-with-deferrals")
+                self.assertEqual(
+                    json.loads(cycle.ledger_path.read_text())["architecture"]["groups"]["delivery"]["completed"], 1
+                )
+        self.assertEqual(visits[:3], ["delivery", "assets", "delivery"])
+        self.assertIn("assets", visits[-3:])
+
+    def test_unfiled_snapshot_cause_returns_in_its_lane_without_claiming_coverage(self):
+        self.rotation()
+        cycle = self.start("scheduled")
+        cycle.handle(self.snapshot(cycle))
+        root = {"id": "retry", "lane": "architecture"}
+        cycle.handle({"op": "reserve-filing", "repository": "a", **root})
+        cycle.handle({"op": "select", "issues": [], "filing_numbers": {"retry": None}})
+        with self.assertRaises(CYCLE.CycleError):
+            self.record(cycle, "a")
+        self.record(
+            cycle,
+            "a",
+            "deferred",
+            reason="provider declined filing",
+            deferred_findings=[{**root, "summary": "Duplicate retry across the boundary"}],
+        )
+        self.record(cycle, "b")
+        cycle.finish()
+        retry = self.start("scheduled")
+        self.assertNotIn("completed", retry.summary()["architecture"]["prior"])
+        self.assertEqual(retry.repository("a")["prior_pending"][0]["id"], "retry")
+        with self.assertRaises(CYCLE.CycleError):
+            retry.handle({"op": "reserve-filing", "repository": "a", "id": "retry", "lane": "regular"})
+
+    def test_global_limits_include_backlog_and_do_not_launder_held_or_duplicate_roots(self):
+        self.rotation()
+        self.provider.add_issue(7)
+        self.provider.add_issue(8)
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        cycle = self.start("scheduled")
+        cycle.acquire_repair(["a", "b"])
+
+        def finding(i, lane):
+            return {
+                "id": f"cause-{i}",
+                "repository": "a" if i % 2 else "b",
+                "lane": lane,
+                "summary": "Broken delivery",
+                "acceptance_criteria": [{"id": "safe", "description": "preserve queued write", "scope": "source"}],
+            }
+
+        findings = [finding(i, "regular" if i < 5 else "architecture") for i in range(9)]
+
+        def reserve(item):
+            cycle.handle({"op": "reserve-filing", **{k: item[k] for k in ("id", "repository", "lane")}})
+
+        with self.assertRaises(CYCLE.CycleError):
+            reserve(findings[-1])
+        cycle.handle(self.snapshot(cycle))
+        for item in findings:
+            reserve(item)
+        with self.assertRaises(CYCLE.CycleError):
+            reserve({**findings[0], "lane": "architecture"})
+        for lane in ("regular", "architecture"):
+            with self.assertRaisesRegex(CYCLE.CycleError, "max_filed_issues"):
+                reserve(finding(10, lane))
+        bindings = {}
+        for i, item in enumerate(findings):
+            self.provider.add_issue(10 + i)
+            bindings[item["id"]] = 10 + i
+            item["new_issue_numbers"] = [10 + i]
+        for rid in ("a", "b"):
+            cycle.handle({"op": "refresh-prs", "repository": rid})
+
+        def select(items):
+            return cycle.handle({"op": "select", "issues": copy.deepcopy(items), "filing_numbers": bindings})
+
+        for lane in ("regular", "architecture"):
+            with self.assertRaisesRegex(CYCLE.CycleError, "max_issues"):
+                select([*findings, {**finding(10, lane), "existing_issue_numbers": [7]}])
+        with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+            select([*findings[:-1], {**findings[-1], "existing_issue_numbers": [8]}])
+        with self.assertRaises(CYCLE.CycleError):
+            select([findings[0], {**findings[0], "lane": "architecture"}])
+        self.assertEqual(select(findings)["count"], 9)
 
     def test_switching_manual_and_scheduled_reuses_unchanged_review(self):
         self.resolved["values"]["schedule"]["enabled"] = True
