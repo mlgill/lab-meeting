@@ -68,7 +68,7 @@ every persona.
 
 ### Host application
 
-Start the launcher with `--host-application codex` or `--host-application claude`,
+Start the launcher with `--host-application codex`, `--host-application claude`, or `--host-application antigravity`,
 or set `REVIEW_CYCLE_HOST_APPLICATION`; the argument wins. A stated value selects
 the matching
 [`model_policy` host overrides](review-configuration.md#per-host-application-overrides).

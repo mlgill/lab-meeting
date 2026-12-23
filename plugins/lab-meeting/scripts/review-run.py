@@ -31,7 +31,7 @@ PERSONAS = {
 # Starts from declared outcome sources instead of a diff; requires them in configuration.
 OUTCOME_PERSONA = "operational-outcome-review"
 # Host applications named in references/assistant-adapters.md.
-HOST_APPLICATIONS = {"codex", "claude"}
+HOST_APPLICATIONS = {"codex", "claude", "antigravity"}
 DELIVERIES = {"review", "fix", "commit", "pr", "merge"}
 RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "max_filed_issues", "final_review"}
 CYCLE_KEYS = {"selection", "refresh", "architecture"}

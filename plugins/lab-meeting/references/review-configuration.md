@@ -2,7 +2,7 @@
 
 `scripts/review-run.py` validates one explicitly selected TOML file and prints a
 resolved run as JSON. It does not invoke reviewers, change repositories, contact
-remotes, open or merge PRs, or register schedules. Both hosts use this same helper.
+remotes, open or merge PRs, or register schedules. All supported hosts use this same helper.
 
 Use `uv run --no-project /absolute/plugin/path/scripts/review-run.py ...`.
 The PEP 723 script needs Python 3.11+ and no external Python dependencies. Resolve
@@ -397,7 +397,7 @@ policy syntax; resolution checks effective completeness.
 One job definition can be run by more than one host application (see
 [assistant adapters](assistant-adapters.md)), and model IDs are specific to each.
 Any `model_policy` table may carry an optional `hosts` table keyed by host
-application, `codex` or `claude`; any other key is an error. Each entry is a
+application, `codex`, `claude`, or `antigravity`; any other key is an error. Each entry is a
 policy of the same shape as its parent (`roles` at the root; `roles` and
 `personas` for a repository or job) and cannot nest another `hosts` table.
 
