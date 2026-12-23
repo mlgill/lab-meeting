@@ -97,6 +97,13 @@ def text_links(identity, text):
         re.I | re.ASCII,
     )
     binding, references = set(), set()
+    # Dependabot embeds upstream changelog links whose visible #N belongs to the linked repository.
+    text = re.sub(
+        r'<a href="https://(?:redirect\.)?github\.com/([\w.-]+/[\w.-]+)/(?:[^"/\s]+/)*(?:pull|issues)/([0-9]+)">#\2</a>',
+        r"\1#\2",
+        text,
+        flags=re.I | re.ASCII,
+    )
     for line in text.splitlines():
         if CONTEXT.match(line):
             continue

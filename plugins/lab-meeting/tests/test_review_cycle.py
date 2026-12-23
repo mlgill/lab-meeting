@@ -1515,7 +1515,9 @@ class CycleTests(unittest.TestCase):
         self.provider.prs[0].update(draft=False, body="Refs owner/a#7")
         with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
             cycle.handle(merge)
-        self.provider.prs[0]["body"] = "Context only: #7"
+        self.provider.prs[0]["body"] = (
+            'Context only: #7\n<a href="https://redirect.github.com/actions/checkout/issues/7">#7</a>'
+        )
         self.assertEqual(cycle.handle(merge)["status"], "go")
         # The provider's manual link still binds when no implementation link is in the description.
         with patch.object(self.provider, "pr_links", return_value=("Fixture", "", {("owner/a", 7)})):

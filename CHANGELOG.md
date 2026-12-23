@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Keep upstream issue numbers in dependency release notes separate from local repair requests.
+
 ## 0.14.7
 
 - Scheduled reviews check GitHub issue status before repair and PR delivery. Only `ready` work is eligible. Jobs leave `consideration` and `blocked` issues alone and report missing or conflicting status labels. Intake verifies the status of new filings.
