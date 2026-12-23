@@ -66,7 +66,9 @@ Send each request as one `op` command and inspect its reply. Preserve full repor
 | `{"op":"select","issues":[{"id":"REPO:issue","repository":"REPO","summary":"Concrete failure"}]}` | Freeze one combined selection before implementation; the new-finding issue ceiling is global. |
 | `{"op":"record-template","repository":"REPO"}` | Print one repository's `record` request for the agent to complete. |
 | `{"op":"record",...}` | Record one repository's reviewed/deferred outcome, reports, issue dispositions and PR evidence. |
-| `{"op":"ready-check","repository":"REPO","number":N,"expected_head":"FULL_SHA"}` | Print the command that marks a draft PR ready, or what differs. |
+| `{"op":"repair-check","repository":"REPO","issue_ids":["REPO:issue"]}` | Recheck the selected work before dispatch or a change. For an existing PR add `number` and `expected_head`. |
+| `{"op":"ready-check","repository":"REPO","number":N,"expected_head":"FULL_SHA","issue_ids":["REPO:issue"]}` | Print the command that marks a draft PR ready, or what differs. |
+| `{"op":"reconcile-check","repository":"REPO","number":N}` | Check a frozen issue before each reconciliation write. |
 | `{"op":"merge-check",...}` | Print the [guarded merge command](#explicit-merge-delivery) for a PR, or what differs. |
 | `{"op":"declare-deliveries","deliveries":[...]}` | Declare the complete required delivery set, including missing PRs, after selection and before reconciliation; see the [versioned delivery contract](delivery-contract.md). |
 | `{"op":"settle-deliveries","deliveries":[...]}` | Reconcile inherited obligations completed by another delivery owner, using [external completion evidence](delivery-contract.md#externally-completed-deliveries). |
@@ -77,6 +79,33 @@ The `repositories` list is required and must name the prepared, selected reposit
 
 Winning `acquire-repair` refreshes the owned repositories' current default source and open PR/issue context before selection. A changed default head gets a new isolated repair worktree. The compact packet exposes explicit repair permission and ownership, never infers authorization from configured PR delivery alone. A nonempty implementation selection and PR outcomes require granted ownership. Use an explicit empty selection when no implementation is warranted. Review-only delivery allows no implementation selection and needs no fix allowance. A rejected operation returns an error and leaves the run available for a corrected request; it does not silently accept a partial result.
 
+### Issue checks
+
+Use the run's pinned instructions and launcher for each operation. Inspect
+`issue_status` in the summary or refresh response and all labels in the private
+context. Apply [issue status](issue-preparation.md#issue-status) to every
+duplicate and prior finding. Record held backlog as `not-actionable` for this
+run with the status as reason, or `pending` when coverage is incomplete. Report
+`classification-needed`. Never relabel existing issues during a job. A hold
+seen at startup, acquisition, refresh or a live check lasts through this run,
+including resumption. A later run can use the owner's new classification.
+
+Before delegating implementation, editing, pushing or publishing a PR, require
+a fresh `repair-check` reply of `go`. Use `ready-check` and `merge-check` at
+their respective transitions. Supply all canonical selected IDs as `issue_ids`
+to each check, including companions. [Declare](delivery-contract.md) each
+companion destination before editing, then bind its PR number before further
+changes, promotion or merge. Only a verified startup PR at its original
+head can use an empty array. Include every implementation issue on the PR
+as `Refs owner/repo#N`, including newly filed issues. Explicitly separate
+incidental references on a `Context only:` line. GitHub closing and manual
+links and explicit implementation lines such as `Refs #7` remain binding
+even if the issue closes. Check any additional repair records under the job's
+policy. For reconciliation require `reconcile-check` immediately before
+each write to the frozen issue. An error, hold, stale head or incomplete
+provider result stops that work. Defer it with evidence and continue independent
+work. A positive check confers no additional permission.
+
 ### Repair ownership
 
 Repair ownership lasts across commands and ends when the owning run sends `reconciliation-snapshot`, `finish` or `abort`. While another unfinished run, of any job, owns one of the requested repositories, `acquire-repair` replies `busy` with those run ids in `held_by`.
@@ -85,14 +114,16 @@ An owner that never returns keeps its repositories until someone ends it; no dea
 
 Selection entries require `id`, `repository` and `summary`; `acceptance_criteria`
 is optional and [described below](#issue-acceptance-contract-v1). A verified external
-backlog candidate may additionally include `existing_issue_numbers: [7]` with
+backlog candidate must additionally include `existing_issue_numbers: [7]` with
 one or more positive provider issue numbers from that repository's original
 startup issue snapshot. The launcher validates every reference against that
 snapshot, even after repair acquisition or `refresh-prs` sees newer issues.
 References must be unique within an entry and across entries in the same
 repository. The same number in another repository has a separate identity.
-Missing references count as new; empty, forged or wrong-repository references
-are rejected. IDs and titles grant no exemption.
+For issues arriving later, refresh first and include `new_issue_numbers: [9]`.
+A finding with any such reference counts as new. Omit both fields only for
+independent findings without an issue. A late duplicate after selection still
+requires fresh issue and PR checks. Defer if the frozen scope no longer fits.
 
 The agent must verify that referenced reports describe the same underlying cause
 and retain all origin/contribution evidence in its report and candidate summary.
@@ -155,7 +186,7 @@ and verify dependency order. Then send `merge-check` and run only the `command`
 of a `go` reply:
 
 ```json
-{"op":"merge-check","repository":"REPO","number":12,"expected_head":"FULL_REVIEWED_HEAD","test_evidence":"tests.md","review":"review.md"}
+{"op":"merge-check","repository":"REPO","number":12,"expected_head":"FULL_REVIEWED_HEAD","issue_ids":["REPO:issue"],"test_evidence":"tests.md","review":"review.md"}
 ```
 
 `stop` lists what `differs`; a failing or pending required check appears as

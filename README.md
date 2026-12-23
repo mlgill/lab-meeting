@@ -201,6 +201,8 @@ flowchart TD
 
 A run without `finish` is incomplete, never a success. Details: [cycle protocol](plugins/lab-meeting/references/review-cycle.md), [configuration](plugins/lab-meeting/references/review-configuration.md), [issue closure](plugins/lab-meeting/references/issue-closure.md), [delivery contract](plugins/lab-meeting/references/delivery-contract.md).
 
+**Issue eligibility.** Scheduled work requires one [status label](plugins/lab-meeting/references/issue-preparation.md#issue-status) per managed issue. Only `ready` is eligible within the job's existing authority. `consideration` awaits an owner decision and `blocked` awaits a specific dependency or authorization. The launcher reports missing or conflicting status and checks linked issues again before repair and PR delivery.
+
 ## Development
 
 Run the checks that CI runs from the repository root:

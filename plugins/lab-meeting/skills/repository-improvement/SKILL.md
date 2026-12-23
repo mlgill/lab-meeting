@@ -11,6 +11,15 @@ For a configured recurring job, use the [review cycle](../repository-review-cycl
 
 Use [shared issue preparation](../../references/issue-preparation.md) for semantic deduplication, safe investigation, sanitized repair-plan issues and exact provider readback.
 
+Apply [issue status](../../references/issue-preparation.md#issue-status) before
+selecting repairs, including existing PRs and earlier pending work. In a cycle
+use its pinned [issue checks](../../references/review-cycle.md#issue-checks).
+For scheduled work outside a cycle, run the job's provider checks on every
+linked issue and the exact current PR immediately before dispatch, edits, push,
+PR publication, promotion, merge or closure. Include repair records, GitHub
+links and implementation references. Stop dependent work if a check is missing,
+incomplete or fails. Preserve independently authorized work with no issue.
+
 ## Bound the pass
 
 Record the repository, exact starting commit, chosen personas, bounded scope, issue allowance and authorized stopping point. For a configured run, use the shared [configuration helper](../../references/review-configuration.md) and retain its resolved settings and sources. A fully specified direct request needs no saved configuration. Reuse established authorization; missing merge authorization does not prevent preparing an authorized local patch, commit or PR.

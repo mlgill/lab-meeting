@@ -63,6 +63,18 @@ class FakeProvider:
     def open_prs(self, remote):
         return copy.deepcopy(self.prs)
 
+    def pr_links(self, remote, number, head):
+        for pr in self.prs:
+            if number == pr["number"]:
+                return pr["title"], pr["body"], set()
+        return "Merged fixture", "", set()
+
+    def reference(self, host, slug, number):
+        for item in self.open_issues(f"https://{host}/{slug}"):
+            if item["number"] == number:
+                return {**item, "state": "open"}
+        raise CYCLE.CycleError("missing issue")
+
     def open_issues(self, remote):
         if self.issues_failed:
             raise CYCLE.CycleError("observed issue provider failure")
@@ -77,6 +89,7 @@ class FakeProvider:
                 "number": number,
                 "url": f"https://github.com/owner/a/issues/{number}",
                 "title": "Synthetic failure",
+                "labels": ["bug", "ready"],
                 "body": "Synthetic reproduction",
                 "updated_at": "2026-10-17T00:00:00Z",
                 "comments": [],
@@ -108,6 +121,7 @@ class IssueProviderTests(unittest.TestCase):
             "state": "open",
             "html_url": "https://github.com/owner/a/issues/7",
             "title": "Synthetic trigger",
+            "labels": [{"name": "bug"}, {"name": "blocked"}],
             "body": "Synthetic reproduction",
             "updated_at": "date",
         }
@@ -117,6 +131,7 @@ class IssueProviderTests(unittest.TestCase):
             result = CYCLE.Provider().open_issues("https://github.com/owner/a.git")
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["comments"], [comment])
+        self.assertEqual(result[0]["labels"], ["blocked", "bug"])
         self.assertEqual(command.call_count, 2)
         for call in command.call_args_list:
             argv = call.args[0]
@@ -432,6 +447,17 @@ class CycleTests(unittest.TestCase):
         self.select(cycle)
         with self.assertRaisesRegex(CYCLE.CycleError, "read back"):
             self.record(cycle, filed_issues=[7])
+        self.provider.add_issue()
+        cycle.refresh_prs({"repository": "a"})
+        self.provider.issues[0]["labels"] = ["ready", "blocked"]
+        with self.assertRaisesRegex(CYCLE.CycleError, "classification"):
+            self.record(
+                cycle,
+                filed_issues=[7],
+                status="deferred",
+                reason="Awaiting repair",
+                issue_backlog=[{"number": 7, "status": "pending", "reason": "New filing"}],
+            )
 
     def test_provider_bodies_stay_in_private_artifacts_not_compact_packet(self):
         self.provider.add_issue()
@@ -487,6 +513,78 @@ class CycleTests(unittest.TestCase):
         )
         self.assertEqual(cycle.receipt["records"]["a"]["selection_counts"], expected)
         self.assertEqual(cycle.receipt["records"]["a"]["filed_issue_count"], 0)
+
+    def test_held_backlog_cannot_be_dispatched_as_new_work_or_revived_by_refresh(self):
+        self.provider.add_issue()
+        self.provider.issues[0]["labels"] = ["consideration", "priority"]
+        cycle = self.start()
+        self.provider.add_issue(9)
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        cycle.acquire_repair(["a", "b"])
+        finding = {"id": "existing", "repository": "a", "summary": "Fix #7"}
+        self.provider.add_issue(10)
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        cycle.refresh_prs({"repository": "a"})
+        for item in self.provider.issues:
+            item["labels"] = ["ready"]
+        self.provider.add_issue(8)
+        cycle.refresh_prs({"repository": "a"})
+        for candidate in (finding, {**finding, "existing_issue_numbers": [7]}):
+            with self.assertRaisesRegex(CYCLE.CycleError, "consideration"):
+                cycle.handle({"op": "select", "issues": [candidate]})
+        closed = {"number": 7, "state": "closed", "labels": []}
+        with (
+            patch.object(self.provider, "reference", return_value=closed),
+            self.assertRaisesRegex(CYCLE.CycleError, "consideration"),
+        ):
+            self.select(cycle, [{**finding, "summary": "Refs #7"}])
+
+        def arrival(number):
+            return {"id": "new", "repository": "a", "summary": f"Fix #{number}", "new_issue_numbers": [number]}
+
+        for number in (9, 10):
+            with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+                self.select(cycle, [arrival(number)])
+        for number, labels in enumerate(([], ["priority"], ["ready", "blocked"], None), 11):
+            self.provider.add_issue(number)
+            self.provider.issues[-1]["labels"] = labels
+            cycle.refresh_prs({"repository": "a"})
+            with self.assertRaisesRegex(CYCLE.CycleError, "classification-needed"):
+                self.select(cycle, [arrival(number)])
+        arrived = arrival(8)
+        self.select(cycle, [arrived, {"id": "other", "repository": "a", "summary": "Independent finding"}])
+        request = {"op": "repair-check", "repository": "a", "issue_ids": ["new"]}
+        self.assertEqual(cycle.handle(request)["status"], "go")
+        companion = {**request, "repository": "b"}
+        with self.assertRaisesRegex(CYCLE.CycleError, "declared companion"):
+            cycle.handle(companion)
+        cycle.handle(
+            {
+                "op": "declare-deliveries",
+                "deliveries": [
+                    {
+                        "id": "consumer",
+                        "finding": "new",
+                        "role": "companion",
+                        "repository": "b",
+                        "number": None,
+                        "owner": "review",
+                        "reason": "Consumer must adapt",
+                    }
+                ],
+            }
+        )
+        self.assertEqual(cycle.handle(companion)["status"], "go")
+        late = next(item for item in self.provider.issues if item["number"] == 8)
+        late["labels"] = ["blocked"]
+        with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+            cycle.handle(companion)
+        self.assertEqual(cycle.handle({**request, "issue_ids": ["other"]})["status"], "go")
+        late["labels"] = ["ready"]
+        cycle.detach()
+        code, reply = self.command("op", "--run-id", cycle.run_id, json.dumps(companion))
+        self.assertEqual(code, 2)
+        self.assertIn("blocked", reply["error"])
 
     def test_global_cap_duplicates_and_selection_freeze(self):
         cycle = self.start()
@@ -1269,10 +1367,11 @@ class CycleTests(unittest.TestCase):
     def test_ready_check_prints_the_ready_command_or_what_differs_and_changes_nothing(self):
         self.provider.add_pr(draft=True)
         cycle = self.start()
-        request = {"op": "ready-check", "repository": "a", "number": 1, "expected_head": "b" * 40}
+        request = {"op": "ready-check", "repository": "a", "number": 1, "expected_head": "b" * 40, "issue_ids": []}
         with self.assertRaisesRegex(CYCLE.CycleError, "authorized repair owner"):
             cycle.handle(request)
         cycle.handle({"op": "acquire-repair", "repositories": ["a"]})
+        self.select(cycle)
         before = (json.loads((cycle.run_dir / "receipt.json").read_text()), copy.deepcopy(self.provider.prs))
         self.assertEqual(
             cycle.handle(request),
@@ -1314,8 +1413,10 @@ class CycleTests(unittest.TestCase):
 
     def merge_check_fixture(self):
         self.resolved["values"].update(delivery="merge", final_review=True)
+        self.provider.add_pr()
         cycle = self.start()
         cycle.handle({"op": "acquire-repair", "repositories": ["a"]})
+        self.select(cycle)
         for name in ("tests.md", "review.md"):
             (cycle.run_dir / name).write_text(f"Fixture {name} for head " + "b" * 40)
         live = {
@@ -1335,6 +1436,7 @@ class CycleTests(unittest.TestCase):
         self.provider.checks = [{"name": "unit", "state": "success"}, {"name": "docs", "state": "skipped"}]
         request = {
             "op": "merge-check",
+            "issue_ids": [],
             "repository": "a",
             "number": 1,
             "expected_head": "b" * 40,
@@ -1391,6 +1493,37 @@ class CycleTests(unittest.TestCase):
             {key: value for key, value in after.items() if key != "progress"},
             {key: value for key, value in before.items() if key != "progress"},
         )
+
+    def test_existing_pr_cannot_advance_after_linked_issue_is_put_on_hold(self):
+        self.provider.add_issue()
+        cycle, merge, _ = self.merge_check_fixture()
+        self.provider.prs[0]["draft"] = True
+        ready = {**{k: merge[k] for k in ("repository", "number", "expected_head", "issue_ids")}, "op": "ready-check"}
+        self.provider.prs[0]["body"] = "Refs #7"
+        self.assertEqual(cycle.handle(ready)["status"], "go")
+        closed = {"number": 11, "state": "closed", "labels": []}
+        with patch.object(self.provider, "reference", return_value=closed):
+            self.provider.prs[0]["body"] = "Historical behavior predates #11"
+            self.assertEqual(cycle.handle(merge)["status"], "go")
+            self.provider.prs[0]["body"] = "Refs owner/a#11"
+            with self.assertRaisesRegex(CYCLE.CycleError, "classification-needed"):
+                cycle.handle(merge)
+        self.provider.prs[0]["body"] = "Refs #7"
+        self.provider.issues[0]["labels"] = ["blocked"]
+        with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+            cycle.handle(ready)
+        self.provider.prs[0].update(draft=False, body="Refs owner/a#7")
+        with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+            cycle.handle(merge)
+        self.provider.prs[0]["body"] = "Context only: #7"
+        self.assertEqual(cycle.handle(merge)["status"], "go")
+        # The provider's manual link still binds when no implementation link is in the description.
+        with patch.object(self.provider, "pr_links", return_value=("Fixture", "", {("owner/a", 7)})):
+            with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+                cycle.handle(merge)
+            self.provider.issues_failed = True
+            with self.assertRaisesRegex(CYCLE.CycleError, "provider failure"):
+                cycle.handle(merge)
 
     def test_merge_check_stops_on_each_difference_and_prints_no_command(self):
         cycle, request, live = self.merge_check_fixture()
@@ -1651,7 +1784,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(op({"op": "select", "issues": [issue]})["count"], 1)
         # The fixture PR is already ready: the check stops, exits 0 and prints no command.
         self.assertEqual(
-            op({"op": "ready-check", "repository": "a", "number": 1, "expected_head": "b" * 40}),
+            op({"op": "ready-check", "repository": "a", "number": 1, "expected_head": "b" * 40, "issue_ids": ["fix"]}),
             {"status": "stop", "differs": [{"field": "draft", "expected": True, "actual": False}]},
         )
 

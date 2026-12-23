@@ -9,6 +9,12 @@ The launcher owns repeatable setup, snapshots, overlap prevention and outcome re
 
 Use [shared issue preparation](../../references/issue-preparation.md) for semantic deduplication, safe investigation, sanitized repair-plan issues and exact provider readback.
 
+Apply [issue status](../../references/issue-preparation.md#issue-status) at
+discovery and use the pinned [issue checks](../../references/review-cycle.md#issue-checks)
+before delegation, edits, PR work and reconciliation. Keep held work out of
+implementation even if it appears in prior pending records or existing PRs.
+Include classification gaps in the final report.
+
 ## Start one run
 
 Resolve this installed skill's plugin root once. Values in the commands below come from these sources:
