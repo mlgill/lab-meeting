@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+## 0.14.12
+
 - Review jobs can share approved model profiles across hosts and pin the configured provider, model and effort through resume. Existing literal model policies still work without a registry.
 
 ## 0.14.11
