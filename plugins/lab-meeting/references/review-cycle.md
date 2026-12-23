@@ -72,7 +72,12 @@ Start the launcher with `--host-application codex`, `--host-application claude`,
 or set `REVIEW_CYCLE_HOST_APPLICATION`; the argument wins. A stated value selects
 the matching
 [`model_policy` host overrides](review-configuration.md#per-host-application-overrides).
-Later `op` commands take no host application.
+Jobs using a [shared model registry](review-configuration.md#shared-model-registry)
+require the host at startup and resolve that host's provider choices directly.
+Later `op` commands take no host application. A resumed run retains its original
+assignments, including when the registry has been updated for future runs.
+The current configuration must still validate to locate the run. Compare the
+pinned provider with the current host before continuing.
 
 ## Operations
 

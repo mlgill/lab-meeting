@@ -48,10 +48,10 @@ not count as integer budgets.
 
 | Location | Fields |
 | --- | --- |
-| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, `model_policy`, absolute `priorities` path, and `jobs` table. |
+| Root | Required `schema_version = 1`, nonempty `repositories` table. Optional `machine` string, absolute `state_dir`, `model_policy`, `model_registry`, absolute `priorities` path, and `jobs` table. |
 | `repositories.ID` | Required absolute `path` and nonempty `personas` array. Optional `remote` string, `exclude` string array (may be empty), `model_policy`, explicitly declared `checks`, and `outcome_sources`. |
 | `repositories.ID.outcome_sources` | Required positive integer `window_days` and at least one of `paths`, `commands`. Required together with the `operational-outcome-review` persona; see [outcome sources](#outcome-sources-and-priorities). |
-| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `priorities`, `selection`, `refresh`, `schedule`, `architecture`. |
+| `jobs.ID` | Required exactly one of `repository` ID or nonempty unique `repositories` ID array, plus `scope` string and `delivery`. Optional `personas`, `max_issues`, `max_prs`, `max_filed_issues`, `final_review`, `model_policy`, `repository_model_profiles`, `priorities`, `selection`, `refresh`, `schedule`, `architecture`. |
 | `jobs.ID.schedule` | Required boolean `enabled`. Optional nonempty `cadence` and valid IANA `timezone` strings. |
 
 Named jobs require root `machine` and their repository's `remote`, even for
@@ -392,11 +392,68 @@ configuration. Each effective configured assignment requires both fields after
 inheritance; missing values fail resolution. Schema-only validation checks
 policy syntax; resolution checks effective completeness.
 
+### Shared model registry
+
+For a single source of approved provider choices across jobs, put `model_registry`
+at the TOML root and name an adjacent JSON file. The file must be a regular
+file in the configuration directory. Use profile names for every assignment.
+
+```toml
+model_registry = "scheduled-models.json"
+
+[model_policy.roles]
+reviewer = { profile = "strong" }
+implementer = { profile = "strong" }
+organizer = { profile = "strong" }
+investigator = { profile = "strong" }
+
+[jobs.inspect-package.repository_model_profiles.example]
+testing-integration-review = "strong"
+```
+
+Replace these example identifiers with the exact approved models and efforts
+for each host. The catalog is an explicit allowlist. Its contents need separate
+verification against the installed providers.
+
+```json
+{
+  "version": 1,
+  "shared_host": "codex",
+  "catalog": {
+    "codex": {"A": ["high"]},
+    "claude": {"B": ["high"]},
+    "antigravity": {"C": ["high"]}
+  },
+  "choices": {
+    "a": {"provider": "codex", "model": "A", "reasoning_effort": "high"},
+    "b": {"provider": "claude", "model": "B", "reasoning_effort": "high"},
+    "c": {"provider": "antigravity", "model": "C", "reasoning_effort": "high"}
+  },
+  "profiles": {"strong": {"codex": "a", "claude": "b", "antigravity": "c"}},
+  "jobs": {}
+}
+```
+
+The four root roles above are required in this mode. The optional
+`comprehension-reader` can be scoped to a job. Each layer replaces a whole
+profile. A job may apply one last persona override in
+`repository_model_profiles.REPO` for a repository and persona that job selects.
+Literal assignments, `hosts` tables and invocation model overrides are rejected.
+Profiles referenced by review must name one choice for each of the three hosts.
+Each choice must belong to that host. Other jobs can use single-host profiles.
+Lab Meeting ignores the registry's private `jobs` object.
+
+An unhosted preview uses `shared_host`, which also supplies the common review
+baseline. Every cycle start requires the actual host. Each role and persona
+records its `profile`, `choice`, `provider`, values and source. The run pins
+these assignments and the registry SHA-256. The packet marks this evidence
+as `configured`. Record actual dispatch separately in the review reports.
+
 ### Per-host-application overrides
 
 One job definition can be run by more than one host application (see
 [assistant adapters](assistant-adapters.md)), and model IDs are specific to each.
-Any `model_policy` table may carry an optional `hosts` table keyed by host
+Without a registry, any `model_policy` table may carry an optional `hosts` table keyed by host
 application, `codex`, `claude`, or `antigravity`; any other key is an error. Each entry is a
 policy of the same shape as its parent (`roles` at the root; `roles` and
 `personas` for a repository or job) and cannot nest another `hosts` table.

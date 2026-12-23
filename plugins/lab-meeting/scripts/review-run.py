@@ -5,6 +5,8 @@
 """Validate one explicit review configuration and preview a local run; never execute it."""
 
 import argparse
+import copy
+import hashlib
 import importlib.util
 import json
 import platform
@@ -113,9 +115,83 @@ def validate_outcome_sources(value, label):
                 )
 
 
-def validate_model_policy(policy, label, root=False, host=False):
+def read_registry(config_path, filename):
+    """Validate the declared provider catalog. Never pass unrelated job metadata into a run."""
+    string(filename, "model_registry")
+    require(Path(filename).name == filename and filename.endswith(".json"), "model_registry: expected JSON filename")
+    path = config_path.with_name(filename)
+    require(path.is_file() and not path.is_symlink(), "model_registry: expected adjacent JSON file")
+
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "model_registry: duplicate JSON key")
+        return result
+
+    content = path.read_bytes()
+    try:
+        registry = json.loads(content, object_pairs_hook=unique)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ConfigError("model_registry: invalid JSON file") from error
+    keys = {"version", "shared_host", "catalog", "choices", "profiles", "jobs"}
+    table(registry, keys, keys, "model_registry")
+    require(type(registry["version"]) is int and registry["version"] == 1, "model_registry: unsupported version")
+    host_application(registry["shared_host"], "shared_host")
+    catalog = registry["catalog"]
+    table(catalog, HOST_APPLICATIONS, HOST_APPLICATIONS, "catalog")
+    for provider, models in catalog.items():
+        require(type(models) is dict and models, f"catalog.{provider}: expected model table")
+        for model, efforts in models.items():
+            require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model), "catalog: invalid model identifier")
+            strings(efforts, f"catalog.{provider}.{model}")
+            require(set(efforts) <= REASONING_EFFORTS, f"catalog.{provider}.{model}: invalid effort")
+    for key in ("choices", "profiles", "jobs"):
+        require(type(registry[key]) is dict, f"{key}: expected table")
+    for name, choice in registry["choices"].items():
+        string(name, "choice")
+        keys = MODEL_FIELDS | {"provider"}
+        table(choice, keys, keys, f"choices.{name}")
+        for key in keys:
+            string(choice[key], f"choices.{name}.{key}")
+        host_application(choice["provider"], f"choices.{name}.provider")
+        models = catalog[choice["provider"]]
+        require(
+            choice["model"] in models and choice["reasoning_effort"] in models[choice["model"]],
+            f"choices.{name}: model and effort must be listed for this provider",
+        )
+    for name, routes in registry["profiles"].items():
+        string(name, "profile")
+        table(routes, HOST_APPLICATIONS, set(), f"profiles.{name}")
+        require(bool(routes), f"profiles.{name}: expected at least one route")
+        for provider, choice in routes.items():
+            string(choice, f"profiles.{name}.{provider}")
+            require(
+                choice in registry["choices"] and registry["choices"][choice]["provider"] == provider,
+                f"profiles.{name}.{provider}: missing or cross-provider choice",
+            )
+    return {
+        "path": str(path),
+        "sha256": hashlib.sha256(content).hexdigest(),
+        "shared_host": registry["shared_host"],
+        "choices": registry["choices"],
+        "profiles": registry["profiles"],
+    }
+
+
+def review_profile(registry, name, label):
+    string(name, label)
+    require(
+        name in registry["profiles"] and set(registry["profiles"][name]) == HOST_APPLICATIONS,
+        f"{label}: expected a profile with an explicit route for every review host",
+    )
+
+
+def validate_model_policy(policy, label, root=False, host=False, registry=None):
     allowed = {"roles"} if root else {"roles", "personas"}
-    table(policy, allowed if host else allowed | {"hosts"}, set(), label)
+    table(policy, allowed if host or registry is not None else allowed | {"hosts"}, set(), label)
+    if root and registry is not None:
+        required = MODEL_ROLES - {"comprehension-reader"}
+        require("roles" in policy, f"{label}: missing registry role assignments")
+        table(policy["roles"], MODEL_ROLES, required, f"{label}.roles")
     require(bool(policy), f"{label}: expected nonempty policy")
     for group, assignments in policy.items():
         if group == "hosts":
@@ -129,6 +205,10 @@ def validate_model_policy(policy, label, root=False, host=False):
         require(bool(assignments), f"{label}.{group}: expected nonempty assignments")
         for name, fields in assignments.items():
             location = f"{label}.{group}.{name}"
+            if registry is not None:
+                table(fields, {"profile"}, {"profile"}, location)
+                review_profile(registry, fields["profile"], location)
+                continue
             table(fields, MODEL_FIELDS, set(), location)
             require(bool(fields), f"{location}: expected model or reasoning_effort")
             for key, value in fields.items():
@@ -153,6 +233,10 @@ def resolve_models(config, path, repo_id, job, selected_personas, task_policy=No
     With a host application, each policy's `hosts.HOST` override applies directly after that policy.
     """
     roles, persona_assignments = {}, {}
+    registry = config.get("model_registry")
+    if registry is not None:
+        require(task_policy is None, "registry mode rejects invocation model overrides")
+        provider = host if host is not None else registry["shared_host"]
 
     def with_host(policy, source):
         if host is not None and "hosts" in policy and host in policy["hosts"]:
@@ -160,6 +244,18 @@ def resolve_models(config, path, repo_id, job, selected_personas, task_policy=No
         return [(policy, source)]
 
     def overlay(target, fields, source):
+        if registry is not None:
+            if type(fields) is dict:
+                source += ".profile"
+                profile = fields["profile"]
+            else:
+                # A repository-specific job override names the profile directly.
+                profile = fields
+            choice = registry["profiles"][profile][provider]
+            target.update(profile=profile, choice=choice, provider=provider)
+            target["values"] = {key: registry["choices"][choice][key] for key in MODEL_FIELDS}
+            target["sources"] = {key: source for key in MODEL_FIELDS}
+            return
         for key, value in fields.items():
             target["values"][key] = value
             target["sources"][key] = f"{source}.{key}"
@@ -182,12 +278,7 @@ def resolve_models(config, path, repo_id, job, selected_personas, task_policy=No
                     roles[role] = blank()
                 overlay(roles[role], fields, f"{source}.roles.{role}")
     for persona in selected_personas:
-        persona_assignments[persona] = blank()
-        if "reviewer" in roles:
-            for key in MODEL_FIELDS:
-                if key in roles["reviewer"]["values"]:
-                    persona_assignments[persona]["values"][key] = roles["reviewer"]["values"][key]
-                    persona_assignments[persona]["sources"][key] = roles["reviewer"]["sources"][key]
+        persona_assignments[persona] = copy.deepcopy(roles["reviewer"]) if "reviewer" in roles else blank()
         for policy, source in layers:
             if "personas" in policy and persona in policy["personas"]:
                 overlay(persona_assignments[persona], policy["personas"][persona], f"{source}.personas.{persona}")
@@ -210,6 +301,14 @@ def resolve_models(config, path, repo_id, job, selected_personas, task_policy=No
             for persona in selected_personas:
                 if persona in policy["personas"]:
                     overlay(persona_assignments[persona], policy["personas"][persona], f"{source}.personas.{persona}")
+    if job is not None and "repository_model_profiles" in job[1] and repo_id in job[1]["repository_model_profiles"]:
+        for persona, profile in job[1]["repository_model_profiles"][repo_id].items():
+            if persona in persona_assignments:
+                overlay(
+                    persona_assignments[persona],
+                    profile,
+                    f"{path}:jobs.{job[0]}.repository_model_profiles.{repo_id}.{persona}",
+                )
     persona_assignments = {name: value for name, value in persona_assignments.items() if value["values"]}
     for group, assignments in (("roles", roles), ("personas", persona_assignments)) if complete else ():
         for name, assignment in assignments.items():
@@ -318,7 +417,16 @@ def read_config(path):
         config = tomllib.load(stream)
     table(
         config,
-        {"schema_version", "machine", "state_dir", "repositories", "jobs", "model_policy", "priorities"},
+        {
+            "schema_version",
+            "machine",
+            "state_dir",
+            "repositories",
+            "jobs",
+            "model_policy",
+            "model_registry",
+            "priorities",
+        },
         {"schema_version", "repositories"},
         "config",
     )
@@ -330,8 +438,12 @@ def read_config(path):
     if "state_dir" in config:
         string(config["state_dir"], "state_dir")
         require(Path(config["state_dir"]).is_absolute(), "state_dir: expected absolute path")
+    if "model_registry" in config:
+        config["model_registry"] = read_registry(path, config["model_registry"])
+        require("model_policy" in config, "model_registry requires root model_policy")
+    registry = config.get("model_registry")
     if "model_policy" in config:
-        validate_model_policy(config["model_policy"], "model_policy", root=True)
+        validate_model_policy(config["model_policy"], "model_policy", root=True, registry=registry)
     if "priorities" in config:
         priorities(config["priorities"], "priorities")
     repos = config["repositories"]
@@ -360,7 +472,7 @@ def read_config(path):
                 f"{label}.checks: duplicate check id",
             )
         if "model_policy" in repo:
-            validate_model_policy(repo["model_policy"], f"{label}.model_policy")
+            validate_model_policy(repo["model_policy"], f"{label}.model_policy", registry=registry)
         string(repo["path"], f"{label}.path")
         require(Path(repo["path"]).is_absolute(), f"{label}.path: expected absolute path")
         personas(repo["personas"], f"{label}.personas")
@@ -383,14 +495,22 @@ def read_config(path):
                 job,
                 RUN_KEYS
                 | CYCLE_KEYS
-                | {"repository", "repositories", "schedule", "model_policy", "priorities", "repository_personas"},
+                | {
+                    "repository",
+                    "repositories",
+                    "schedule",
+                    "model_policy",
+                    "priorities",
+                    "repository_personas",
+                    "repository_model_profiles",
+                },
                 {"scope", "delivery"},
                 label,
             )
             if "priorities" in job:
                 priorities(job["priorities"], f"{label}.priorities")
             if "model_policy" in job:
-                validate_model_policy(job["model_policy"], f"{label}.model_policy")
+                validate_model_policy(job["model_policy"], f"{label}.model_policy", registry=registry)
             repo_ids = job_repositories(job, label)
             for repo_id in repo_ids:
                 require(repo_id in repos, f"{label}: unknown repository {repo_id}")
@@ -404,6 +524,23 @@ def read_config(path):
                     outcome_requirements(selected, repos[repo_id], f"{label}: repository {repo_id}")
             require("machine" in config, f"{label}: named jobs require machine binding")
             run_fields(job, label, complete=True)
+            if "repository_model_profiles" in job:
+                section = f"{label}.repository_model_profiles"
+                overrides = job["repository_model_profiles"]
+                require(
+                    registry is not None and overrides, f"{section}: requires model_registry and explicit overrides"
+                )
+                table(overrides, set(repo_ids), set(), section)
+                for repo_id, assignments in overrides.items():
+                    selected = repos[repo_id]["personas"]
+                    if "personas" in job:
+                        selected = job["personas"]
+                    if "repository_personas" in job and repo_id in job["repository_personas"]:
+                        selected = job["repository_personas"][repo_id]
+                    table(assignments, set(selected), set(), f"{section}.{repo_id}")
+                    require(bool(assignments), f"{section}.{repo_id}: expected persona overrides")
+                    for persona, profile in assignments.items():
+                        review_profile(registry, profile, f"{section}.{repo_id}.{persona}")
             if "architecture" in job:
                 architecture_policy(job, repo_ids, f"{label}.architecture")
             if "personas" in job:
@@ -524,8 +661,21 @@ def _resolve_cycle(config, path, job_id, model_policy=None, selected_personas=No
         "repositories": repositories,
         "unspecified": sorted(optional - set(values)),
     }
+    return configured_result(result, config, host)
+
+
+def configured_result(result, config, host):
     if host is not None:
         result["host_application"] = host
+    if "model_registry" in config:
+        registry = config["model_registry"]
+        result["model_registry"] = {
+            "path": registry["path"],
+            "sha256": registry["sha256"],
+            "shared_host": registry["shared_host"],
+            "provider": host if host is not None else registry["shared_host"],
+            "evidence": "configured",
+        }
     return result
 
 
@@ -583,7 +733,7 @@ def resolve(args):
             add(key, value, f"{config_path}:repositories.{repo_id}.{key}")
         if job is not None:
             for key, value in job.items():
-                if key not in {"repository", "repository_personas"}:
+                if key not in {"repository", "repository_personas", "repository_model_profiles"}:
                     add(key, value, f"{config_path}:jobs.{args.job}.{key}")
         if job is not None and "repository_personas" in job and repo_id in job["repository_personas"]:
             add(
@@ -635,9 +785,7 @@ def resolve(args):
         "verification": verification,
         "model_assignments": assignments,
     }
-    if args.host_application is not None:
-        result["host_application"] = args.host_application
-    return result
+    return configured_result(result, config, args.host_application)
 
 
 def main():
