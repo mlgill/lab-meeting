@@ -34,7 +34,7 @@ OUTCOME_PERSONA = "operational-outcome-review"
 HOST_APPLICATIONS = {"codex", "claude"}
 DELIVERIES = {"review", "fix", "commit", "pr", "merge"}
 RUN_KEYS = {"personas", "scope", "delivery", "max_issues", "max_prs", "max_filed_issues", "final_review"}
-CYCLE_KEYS = {"selection", "refresh"}
+CYCLE_KEYS = {"selection", "refresh", "architecture"}
 MODEL_ROLES = {"reviewer", "implementer", "organizer", "investigator", "comprehension-reader"}
 MODEL_FIELDS = {"model", "reasoning_effort"}
 REASONING_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
@@ -273,6 +273,35 @@ def priorities_document(values, sources, config, path, job_id, job):
         )
 
 
+def architecture_policy(job, repo_ids, label):
+    policy = job["architecture"]
+    keys = {"max_issues", "max_filed_issues", "groups"}
+    table(policy, keys, keys, label)
+    require(
+        job["delivery"] in {"pr", "merge"} and job.get("refresh") == "remote-default",
+        f"{label}: requires refreshed PR or merge cycle",
+    )
+    for key in ("max_issues", "max_filed_issues"):
+        require(
+            key in job and type(policy[key]) is int and policy[key] >= 0,
+            f"{label}: explicit nonnegative {key} required in both lanes",
+        )
+        require(job[key] or not policy[key], f"{label}: cannot reopen disabled {key}")
+    groups = policy["groups"]
+    require(type(groups) is dict and groups, f"{label}: missing groups")
+    covered = set()
+    for name, group in groups.items():
+        string(name, label)
+        fields = {"repositories", "focus", "complexity"}
+        table(group, fields, fields, name)
+        string(group["focus"], name)
+        strings(group["repositories"], name)
+        require(2 <= len(group["repositories"]) <= 4, f"{name}: expected 2–4 related repositories")
+        require(type(group["complexity"]) is int and 1 <= group["complexity"] <= 5, f"{name}: complexity must be 1–5")
+        covered.update(group["repositories"])
+    require(covered == set(repo_ids), f"{label}: groups must cover exactly the job repositories")
+
+
 def job_repositories(job, label):
     require(
         ("repository" in job) != ("repositories" in job), f"{label}: provide exactly one of repository or repositories"
@@ -375,6 +404,8 @@ def read_config(path):
                     outcome_requirements(selected, repos[repo_id], f"{label}: repository {repo_id}")
             require("machine" in config, f"{label}: named jobs require machine binding")
             run_fields(job, label, complete=True)
+            if "architecture" in job:
+                architecture_policy(job, repo_ids, f"{label}.architecture")
             if "personas" in job:
                 for repo_id in repo_ids:
                     outcome_requirements(job["personas"], repos[repo_id], f"{label}: repository {repo_id}")

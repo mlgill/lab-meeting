@@ -264,6 +264,30 @@ reasoning_effort = "medium"
         self.assertEqual(output["values"]["max_filed_issues"], 2)
         self.assertNotIn("max_filed_issues", output["repositories"][0]["values"])
 
+    def test_both_review_hosts_require_complete_related_groups_for_extra_slots(self):
+        source, _ = self.cycle_config()
+        policy = (
+            source
+            + """max_filed_issues = 5
+[jobs.inspect.architecture]
+max_filed_issues = 4
+max_issues = 4
+[jobs.inspect.architecture.groups.delivery]
+repositories = ["example", "second"]
+focus = "delivery and replay"
+complexity = 4
+"""
+        )
+        self.config.write_text(policy + self.HOSTED + self.HOST_OVERRIDES)
+        for host in ("codex", "claude"):
+            result = REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application=host)
+            self.assertEqual(
+                result["values"]["architecture"]["groups"]["delivery"]["repositories"], ["example", "second"]
+            )
+        self.config.write_text(policy.replace('["example", "second"]\nfocus', '["example"]\nfocus'))
+        with self.assertRaises(REVIEW_RUN.ConfigError):
+            REVIEW_RUN.resolve_cycle(self.config, "inspect", host_application="claude")
+
     def test_cycle_global_budget_and_repository_personas(self):
         self.cycle_config()
         original = self.config.read_bytes()

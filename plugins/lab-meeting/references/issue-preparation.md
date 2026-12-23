@@ -78,7 +78,7 @@ blocker when useful safe evidence cannot be obtained.
 
 ## File a reviewable repair plan
 
-Enforce the explicit `max_filed_issues` ceiling across all repositories in this
+In a configured [architecture rotation](review-cycle.md#architecture-rotation), reserve one filing in the correct lane before creating each issue. Enforce the explicit `max_filed_issues` ceiling across all repositories in this
 invocation. Missing filing allowance does not authorize a write. Under the
 ceiling, file in the order [proportion](proportion.md) gives; a hypothetical edge
 case that fails its test is not filed. Immediately
