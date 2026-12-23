@@ -1,6 +1,6 @@
 {
   "name": "lab-meeting",
-  "version": "0.14.10",
+  "version": "0.14.11",
   "license": "CC-BY-NC-SA-4.0",
   "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
   "author": {
