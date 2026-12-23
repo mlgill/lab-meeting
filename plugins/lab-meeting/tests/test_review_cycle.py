@@ -537,6 +537,223 @@ class CycleTests(unittest.TestCase):
             select([findings[0], {**findings[0], "lane": "architecture"}])
         self.assertEqual(select(findings)["count"], 9)
 
+    def test_architecture_snapshot_completes_with_backlog_unselected_filing_and_reconciliation(self):
+        self.rotation()
+        self.provider.add_issue(10)
+        cycle = self.start("scheduled")
+        cycle.acquire_repair(["a"])
+        request = self.snapshot(cycle)
+        cycle.handle(request)
+        cycle.handle({"op": "reserve-filing", "repository": "a", "id": "arch-replay", "lane": "architecture"})
+        self.provider.add_issue(11)
+        cycle.handle({"op": "refresh-prs", "repository": "a"})
+        issue = {
+            "id": "a:fix-10",
+            "repository": "a",
+            "lane": "regular",
+            "existing_issue_numbers": [10],
+            "summary": "Fix startup defect",
+            "acceptance_criteria": [{"id": "source", "description": "resolve startup defect", "scope": "source"}],
+        }
+        cycle.handle({"op": "select", "issues": [issue], "filing_numbers": {"arch-replay": 11}})
+        self.provider.add_pr(number=1)
+        self.provider.prs[-1]["body"] = "Refs owner/a#10"
+        self.record(
+            cycle,
+            "a",
+            status="pr-open",
+            issues=[{"id": "a:fix-10", "status": "pr-open"}],
+            prs=[{"number": 1, "expected_head": "b" * 40, "issue_ids": ["a:fix-10"]}],
+            filed_issues=[11],
+            issue_backlog=[
+                {"number": 10, "status": "covered", "reason": "covered by PR #1", "pr_number": 1},
+                {"number": 11, "status": "pending", "reason": "filed for next cycle"},
+            ],
+        )
+        self.record(
+            cycle,
+            "b",
+            status="deferred",
+            reason="unselected startup backlog",
+            issue_backlog=[{"number": 10, "status": "pending", "reason": "unselected in bounded cycle"}],
+        )
+        CYCLE.reconciliation.snapshot(cycle)
+        report = cycle.run_dir / "reconciliation.md"
+        report.write_text("Reconciliation pass: #10 has remaining follow-up; #11 left for next cycle")
+        body_file = cycle.run_dir / "issue-10-body.md"
+        body_file.write_text("Synthetic reproduction")
+        comment_file = cycle.run_dir / "issue-10-comment.md"
+        comment_file.write_text("PR #1 opened; follow-up remains open.")
+        readback = {
+            **self.provider.issues[0],
+            "state": "open",
+            "comments": [{"id": 1, "body": "PR #1 opened; follow-up remains open.", "updated_at": "now"}],
+        }
+        with patch.object(self.provider, "issue", return_value=readback, create=True):
+            CYCLE.reconciliation.record(
+                cycle,
+                {
+                    "repository": "a",
+                    "status": "reviewed",
+                    "report": str(report),
+                    "decisions": [
+                        {
+                            "number": 10,
+                            "status": "remaining",
+                            "reason": "PR #1 is open; follow-up remains",
+                            "write_status": "confirmed",
+                            "body_file": str(body_file),
+                            "comment_file": str(comment_file),
+                            "remaining_work": "Land PR #1 and verify edge case",
+                        },
+                        {
+                            "number": 11,
+                            "status": "deferred",
+                            "reason": "Scheduled for next cycle",
+                            "write_status": "not-attempted",
+                        },
+                    ],
+                },
+            )
+        result = cycle.finish()
+        self.assertEqual(result["status"], "completed-with-deferrals")
+        self.assertEqual(result["architecture"]["result"], "completed")
+        ledger = json.loads(cycle.ledger_path.read_text())
+        group = ledger["architecture"]["groups"]["delivery"]
+        self.assertEqual(group["completed"], 1)
+        self.assertEqual(group["run_id"], cycle.run_id)
+        self.assertEqual(group["impact"], request["impact"])
+        self.assertEqual(group["unsettled"], request["unsettled"])
+        self.assertEqual(group["members"], request["members"])
+        self.assertEqual(set(group["reports"]), {"a", "b"})
+        self.assertEqual({item["repository"] for item in group["coverage"]}, {"a", "b"})
+        self.assertTrue(ledger["repositories"]["a"]["retry_required"])
+        self.assertTrue(ledger["repositories"]["b"]["retry_required"])
+        self.assertEqual(
+            [(item["id"], item["lane"], item["architecture_group"]) for item in ledger["repositories"]["a"]["pending"]],
+            [("arch-replay", "architecture", "delivery")],
+        )
+
+    def test_architecture_snapshot_defers_on_missing_snapshot_reports_head_or_check_failure(self):
+        # 1. Missing snapshot (architecture-review not submitted) -> deferred
+        self.rotation()
+        missing_snapshot = self.start("scheduled")
+        self.complete_clean(missing_snapshot)
+        self.assertEqual(missing_snapshot.summary()["architecture"]["result"], "deferred")
+        self.assertNotIn(
+            "completed", json.loads(missing_snapshot.ledger_path.read_text())["architecture"]["groups"]["delivery"]
+        )
+
+        # 2. Missing reports even when pending backlog exists -> deferred
+        self.provider.add_issue(10)
+        missing_reports = self.start("scheduled")
+        missing_reports.handle(self.snapshot(missing_reports))
+        self.select(missing_reports)
+        self.record(
+            missing_reports,
+            "a",
+            status="deferred",
+            reason="persona report missing",
+            reports={},
+            issue_backlog=[{"number": 10, "status": "pending", "reason": "unselected"}],
+        )
+        self.record(
+            missing_reports,
+            "b",
+            status="deferred",
+            reason="unselected backlog",
+            issue_backlog=[{"number": 10, "status": "pending", "reason": "unselected"}],
+        )
+        self.assertEqual(missing_reports.finish()["architecture"]["result"], "deferred")
+        self.assertNotIn(
+            "completed", json.loads(missing_reports.ledger_path.read_text())["architecture"]["groups"]["delivery"]
+        )
+
+        # 3. Head mismatch on deferred record even when pending backlog exists -> deferred
+        head_drift = self.start("scheduled")
+        head_drift.handle(self.snapshot(head_drift))
+        self.select(head_drift)
+        self.record(
+            head_drift,
+            "a",
+            status="deferred",
+            reason="stale reviewed head",
+            reviewed_head="f" * 40,
+            issue_backlog=[{"number": 10, "status": "pending", "reason": "unselected"}],
+        )
+        self.record(
+            head_drift,
+            "b",
+            status="deferred",
+            reason="unselected backlog",
+            issue_backlog=[{"number": 10, "status": "pending", "reason": "unselected"}],
+        )
+        self.assertEqual(head_drift.finish()["architecture"]["result"], "deferred")
+        self.assertNotIn(
+            "completed", json.loads(head_drift.ledger_path.read_text())["architecture"]["groups"]["delivery"]
+        )
+
+        # 4. Failing declared check even when pending backlog exists -> deferred
+        authority = self.root / "authority.md"
+        authority.write_text("Explicit authorization: isolated fixture check only.")
+        check = {
+            "id": "unit",
+            "cwd": ".",
+            "identity_files": ["entry.py"],
+            "setup": [sys.executable, "-c", "raise SystemExit(1)"],
+            "test": [sys.executable, "-c", "pass"],
+            "authorization": {
+                "disposition": "authorized",
+                "reason": "Verify failing check defers architecture completion",
+                "evidence": str(authority),
+            },
+        }
+        self.resolved["repositories"][0]["values"]["checks"] = [check]
+        failed_check = self.start("scheduled")
+        worktree = Path(failed_check.receipt["repositories"]["a"]["worktree"])
+        (worktree / "entry.py").write_text("ok = True\n")
+        for args in (
+            ["init"],
+            ["config", "user.email", "fixture@example.invalid"],
+            ["config", "user.name", "Fixture"],
+            ["add", "entry.py"],
+            ["commit", "-m", "Fixture commit"],
+        ):
+            subprocess.run(["git", "-C", str(worktree), *args], check=True, capture_output=True)
+        failed_check.handle(self.snapshot(failed_check))
+        self.select(failed_check)
+        self.assertEqual(
+            failed_check.handle({"op": "run-check", "repository": "a", "check": "unit"})["state"], "setup-failed"
+        )
+        self.record(
+            failed_check,
+            "a",
+            status="deferred",
+            reason="declared check failed",
+            issue_backlog=[{"number": 10, "status": "pending", "reason": "unselected"}],
+        )
+        self.record(
+            failed_check,
+            "b",
+            status="deferred",
+            reason="unselected backlog",
+            issue_backlog=[{"number": 10, "status": "pending", "reason": "unselected"}],
+        )
+        self.assertEqual(failed_check.finish()["architecture"]["result"], "deferred")
+        self.assertNotIn(
+            "completed", json.loads(failed_check.ledger_path.read_text())["architecture"]["groups"]["delivery"]
+        )
+
+        # 5. Superseded turn -> superseded
+        del self.resolved["repositories"][0]["values"]["checks"]
+        self.provider.issues.clear()
+        first = self.start("scheduled")
+        second = self.start("scheduled")
+        first.handle(self.snapshot(first))
+        second.handle(self.snapshot(second))
+        self.assertEqual(self.complete_clean(first)["architecture"]["result"], "completed")
+        self.assertEqual(self.complete_clean(second)["architecture"]["result"], "superseded")
+
     def test_switching_manual_and_scheduled_reuses_unchanged_review(self):
         self.resolved["values"]["schedule"]["enabled"] = True
         self.complete_clean(self.start("manual"))

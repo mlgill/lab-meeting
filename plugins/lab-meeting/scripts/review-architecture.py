@@ -4,6 +4,7 @@
 # ///
 """One boundary per configured review, sharing the cycle's pinned receipt and ledger."""
 
+import subprocess
 from pathlib import PurePosixPath
 
 LANES = ("regular", "architecture")
@@ -212,6 +213,38 @@ def carry_forward(cycle, rid, record, pending):
             item["architecture_group"] = rotation["group"]
 
 
+def _has_carryover(record):
+    return (
+        any(item["status"] == "pending" for item in record["issue_backlog"])
+        or bool(record["deferred_findings"])
+        or bool(record["pending"])
+        or any(item["status"] == "deferred" for item in record["issues"])
+    )
+
+
+def _checks_complete(cycle, repo):
+    if "checks" not in repo["configuration"]["values"]:
+        return True
+    try:
+        results = cycle.verify_checks(repo, deferred=False)
+        coverage = cycle.check_coverage(repo, results)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        return False
+    return coverage is not None and all(item["state"] == "passed" for item in coverage)
+
+
+def _member_complete(cycle, rid, record, member):
+    repo = cycle.receipt["repositories"][rid]
+    return (
+        repo["preparation"] == "ready"
+        and "finish_provider_error" not in repo
+        and record.get("reviewed_head") == repo["head"] == member["head"]
+        and set(record["reports"]) == set(cycle.required_reports(repo))
+        and _checks_complete(cycle, repo)
+        and (record["status"] != "deferred" or _has_carryover(record))
+    )
+
+
 def finish(cycle, ledger):
     rotation = cycle.receipt["architecture"]
     history = ledger.setdefault("architecture", {"turn": 0, "groups": {}})
@@ -226,10 +259,20 @@ def finish(cycle, ledger):
     }
     history["groups"][rotation["group"]] = entry
     records = {rid: cycle.receipt["records"][rid] for rid in rotation["repositories"]}
-    # Finish may discover an outage, changed provider state, or incomplete reconciliation after record.
-    complete = "snapshot" in rotation and all(
-        not ledger["repositories"][rid]["retry_required"] and not ledger["repositories"][rid]["pending"]
-        for rid in records
+    # Credit the architecture snapshot when every group member completed verified coverage at its
+    # refreshed HEAD and no group filing failed; ordinary incremental carryover stays separate.
+    filings_complete = all(
+        number is not None
+        for root, number in rotation.get("filing_numbers", {}).items()
+        if rotation["reservations"][root]["repository"] in records
+    )
+    complete = (
+        "snapshot" in rotation
+        and filings_complete
+        and all(
+            _member_complete(cycle, rid, record, rotation["snapshot"]["members"][rid])
+            for rid, record in records.items()
+        )
     )
     rotation["result"] = "completed" if complete else "deferred"
     if complete:

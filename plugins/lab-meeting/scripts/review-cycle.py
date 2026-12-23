@@ -2543,6 +2543,7 @@ class Cycle:
                     if repo["preparation"] == "ready"
                     else None
                 )
+                repo.pop("finish_provider_error", None)
             except (CycleError, OSError, ValueError, KeyError) as error:
                 if record["prs"]:
                     raise  # Exact delivered-PR validation remains mandatory.
