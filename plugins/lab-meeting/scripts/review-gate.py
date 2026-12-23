@@ -17,6 +17,10 @@ CONTEXT = re.compile(
     r"^\s*(?:[-*]\s*)?(?:out[- ]of[- ]scope|background|historical|unrelated|not addressed|context only|see also)\s*:",
     re.I,
 )
+IMPLEMENTATION = re.compile(
+    r"^\s*(?:[-*]\s*)?(?:refs?|fix(?:es|ed)?|close[sd]?|resolve[sd]?|implements?|addresses|depends on)\b\s*:?\s+",
+    re.I,
+)
 
 
 def label_names(issue):
@@ -36,13 +40,52 @@ def status(issue):
     return managed[0] if len(managed) == 1 else UNCLASSIFIED
 
 
-def statuses(issues):
-    return [{"number": item["number"], "status": status(item)} for item in issues]
+def issue_key(host, slug, number):
+    return f"{host}/{slug}#{number}".casefold()
 
 
-def eligible(cycle, issue, slug):
+def remember_snapshots(cycle, rid, repo):
+    """An issue observed on hold stays held for this run, even after refresh or resumption."""
+    identity = repo["repository_identity"]
+    snapshots = [repo["open_issues"]]
+    start = cycle.receipt["repair"].get("start_issues")
+    if start and rid in start:
+        snapshots.append(start[rid])
+    if "latest_open_issues" in repo:
+        snapshots.append(repo["latest_open_issues"])
+    for issues in snapshots:
+        for item in issues:
+            value = status(item)
+            if value != "ready":
+                key = issue_key(identity["host"], identity["name"], item["number"])
+                cycle.receipt["issue_holds"].setdefault(key, value)
+
+
+def statuses(cycle, repo):
+    identity = repo["repository_identity"]
+    issues = repo["latest_open_issues"] if "latest_open_issues" in repo else repo["open_issues"]
+    result = []
+    for item in issues:
+        key = issue_key(identity["host"], identity["name"], item["number"])
+        held = cycle.receipt["issue_holds"].get(key)
+        result.append({"number": item["number"], "status": held if held else status(item)})
+    return result
+
+
+def require_no_hold(cycle, host, slug, number):
+    hold = cycle.receipt["issue_holds"].get(issue_key(host, slug, number))
+    cycle.require(hold is None, f"{slug}#{number} is {hold}; defer work")
+
+
+def eligible(cycle, issue, host, slug):
+    key = issue_key(host, slug, issue["number"])
+    holds = cycle.receipt["issue_holds"]
     value = status(issue)
-    cycle.require(value == "ready", f"{slug}#{issue['number']} is {value}; defer work")
+    if value != "ready" and key not in holds:
+        # The failed request ends this process. Persist a live hold before the caller retries.
+        holds[key] = value
+        cycle.save()
+    require_no_hold(cycle, host, slug, issue["number"])
 
 
 def text_links(identity, text):
@@ -53,13 +96,17 @@ def text_links(identity, text):
         rf"(?<![\w/])(?:(?:https?://)?{host}/([\w.-]+/[\w.-]+)/issues/|(?:([\w.-]+/[\w.-]+))?#)([0-9]+)\b",
         re.I | re.ASCII,
     )
-    return {
-        ((url or qualified or slug).casefold(), int(number))
-        for line in text.splitlines()
-        if not CONTEXT.match(line)
-        for url, qualified, number in expression.findall(line)
-        if (url or qualified or slug).casefold().split("/")[0] == slug.split("/")[0]
-    }
+    binding, references = set(), set()
+    for line in text.splitlines():
+        if CONTEXT.match(line):
+            continue
+        prefix = IMPLEMENTATION.match(line)
+        target = binding if prefix and expression.match(line, prefix.end()) else references
+        for url, qualified, number in expression.findall(line):
+            name = (url or qualified or slug).casefold()
+            if name.split("/")[0] == slug.split("/")[0]:
+                target.add((name, int(number)))
+    return binding, references
 
 
 def check_links(cycle, identity, required, references, *, merged):
@@ -69,25 +116,17 @@ def check_links(cycle, identity, required, references, *, merged):
     for slug, number in sorted(required | references):
         strict = (slug, number) in required
         item = cycle.provider.reference(host, slug, number)
+        require_no_hold(cycle, host, slug, number)
         if item is None:
             cycle.require(not strict, f"{slug}#{number} is a PR, expected an issue")
             continue
         if item["state"] == "closed" and not strict and item["labels"] is not None:
             if not STATUS_LABELS.intersection(label.casefold() for label in item["labels"]):
                 continue
-        eligible(cycle, item, slug)
+        eligible(cycle, item, host, slug)
         if item["state"] == "open":
             active.add((slug, number))
         cycle.require(not strict or merged or item["state"] == "open", f"{slug}#{number} is closed")
-        # A run cannot change an earlier hold into permission, even after refreshing provider context.
-        for repo in cycle.receipt["repositories"].values():
-            source = repo.get("repository_identity")
-            if source and source["host"] == host and source["name"].casefold() == slug:
-                for key in ("open_issues", "latest_open_issues"):
-                    if key in repo:
-                        for prior in repo[key]:
-                            if prior["number"] == number:
-                                eligible(cycle, prior, slug)
     return active
 
 
@@ -101,8 +140,8 @@ def selection(cycle, finding, *, merged):
         if key in finding
         for number in finding[key]
     }
-    references = text_links(identity, finding["id"] + "\n" + finding["summary"])
-    active = check_links(cycle, identity, required, references, merged=merged)
+    binding, references = text_links(identity, finding["id"] + "\n" + finding["summary"])
+    active = check_links(cycle, identity, required | binding, references, merged=merged)
     cycle.require(
         {link for link in active if link[0] == slug} <= required,
         "include referenced open issues in existing_issue_numbers or new_issue_numbers",
@@ -155,10 +194,13 @@ def check_scope(cycle, repo, issue_ids, pr, *, merged):
     cycle.require(declared <= set(issue_ids), "missing declared delivery finding")
     identity = repo["repository_identity"]
     title, body, linked = cycle.provider.pr_links(repo["configuration"]["values"]["remote"], pr["number"], pr["head"])
-    references = text_links(identity, title + "\n" + body)
-    cycle.require(required <= linked | references, "preserve selected issue links on the PR for delivery")
+    binding, references = text_links(identity, title + "\n" + body)
+    linked.update(binding)
+    cycle.require(required <= linked, "preserve selected issue links on the PR for delivery")
     for item in startup:
-        references.update(text_links(identity, item["title"] + "\n" + (item["body"] or "")))
+        prior, incidental = text_links(identity, item["title"] + "\n" + (item["body"] or ""))
+        references.update(incidental)
+        linked.update(prior)
     check_links(cycle, identity, linked - required, references - required, merged=merged)
 
 
@@ -192,7 +234,7 @@ def reconcile(cycle, request):
     cycle.require(type(number) is int and number in {item["number"] for item in frozen}, "not a frozen issue")
     identity = cycle.repository(rid)["repository_identity"]
     slug = identity["name"]
-    eligible(cycle, next(item for item in frozen if item["number"] == number), slug)
+    eligible(cycle, next(item for item in frozen if item["number"] == number), identity["host"], slug)
     check_links(cycle, identity, {(slug.casefold(), number)}, set(), merged=False)
     return {"status": "go", "repository": rid, "number": number}
 

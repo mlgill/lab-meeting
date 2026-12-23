@@ -194,8 +194,9 @@ def record(cycle, request):
             # explanation. Provider readback proves effects rather than trusting a
             # command exit status; whitespace at either end of a file is not content.
             actual = cycle.provider.issue(repo["configuration"]["values"]["remote"], decision["number"])
+            identity = repo["repository_identity"]
             for issue in (source[decision["number"]], actual):
-                cycle.issue_eligible(issue, repo["repository_identity"]["name"])
+                cycle.issue_eligible(issue, identity["host"], identity["name"])
             cycle_require(
                 cycle, decision["write_status"] == "confirmed", "successful disposition requires confirmed write"
             )

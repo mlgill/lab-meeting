@@ -86,7 +86,9 @@ Use the run's pinned instructions and launcher for each operation. Inspect
 context. Apply [issue status](issue-preparation.md#issue-status) to every
 duplicate and prior finding. Record held backlog as `not-actionable` for this
 run with the status as reason, or `pending` when coverage is incomplete. Report
-`classification-needed`. Never relabel existing issues during a job.
+`classification-needed`. Never relabel existing issues during a job. A hold
+seen at startup, acquisition, refresh or a live check lasts through this run,
+including resumption. A later run can use the owner's new classification.
 
 Before delegating implementation, editing, pushing or publishing a PR, require
 a fresh `repair-check` reply of `go`. Use `ready-check` and `merge-check` at
@@ -97,7 +99,8 @@ changes, promotion or merge. Only a verified startup PR at its original
 head can use an empty array. Include every implementation issue on the PR
 as `Refs owner/repo#N`, including newly filed issues. Explicitly separate
 incidental references on a `Context only:` line. GitHub closing and manual
-links remain binding. Check any additional repair records under the job's
+links and explicit implementation lines such as `Refs #7` remain binding
+even if the issue closes. Check any additional repair records under the job's
 policy. For reconciliation require `reconcile-check` immediately before
 each write to the frozen issue. An error, hold, stale head or incomplete
 provider result stops that work. Defer it with evidence and continue independent

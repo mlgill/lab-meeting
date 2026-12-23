@@ -518,21 +518,40 @@ class CycleTests(unittest.TestCase):
         self.provider.add_issue()
         self.provider.issues[0]["labels"] = ["consideration", "priority"]
         cycle = self.start()
+        self.provider.add_issue(9)
+        self.provider.issues[-1]["labels"] = ["blocked"]
         cycle.acquire_repair(["a", "b"])
         finding = {"id": "existing", "repository": "a", "summary": "Fix #7"}
-        self.provider.issues[0]["labels"] = ["ready"]
+        self.provider.add_issue(10)
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        cycle.refresh_prs({"repository": "a"})
+        for item in self.provider.issues:
+            item["labels"] = ["ready"]
         self.provider.add_issue(8)
         cycle.refresh_prs({"repository": "a"})
         for candidate in (finding, {**finding, "existing_issue_numbers": [7]}):
             with self.assertRaisesRegex(CYCLE.CycleError, "consideration"):
                 cycle.handle({"op": "select", "issues": [candidate]})
-        arrived = {"id": "new", "repository": "a", "summary": "Fix #8", "new_issue_numbers": [8]}
-        for labels in ([], ["priority"], ["ready", "blocked"], None):
-            with (
-                patch.dict(self.provider.issues[1], labels=labels),
-                self.assertRaisesRegex(CYCLE.CycleError, "classification-needed"),
-            ):
-                cycle.handle({"op": "select", "issues": [arrived]})
+        closed = {"number": 7, "state": "closed", "labels": []}
+        with (
+            patch.object(self.provider, "reference", return_value=closed),
+            self.assertRaisesRegex(CYCLE.CycleError, "consideration"),
+        ):
+            self.select(cycle, [{**finding, "summary": "Refs #7"}])
+
+        def arrival(number):
+            return {"id": "new", "repository": "a", "summary": f"Fix #{number}", "new_issue_numbers": [number]}
+
+        for number in (9, 10):
+            with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+                self.select(cycle, [arrival(number)])
+        for number, labels in enumerate(([], ["priority"], ["ready", "blocked"], None), 11):
+            self.provider.add_issue(number)
+            self.provider.issues[-1]["labels"] = labels
+            cycle.refresh_prs({"repository": "a"})
+            with self.assertRaisesRegex(CYCLE.CycleError, "classification-needed"):
+                self.select(cycle, [arrival(number)])
+        arrived = arrival(8)
         self.select(cycle, [arrived, {"id": "other", "repository": "a", "summary": "Independent finding"}])
         request = {"op": "repair-check", "repository": "a", "issue_ids": ["new"]}
         self.assertEqual(cycle.handle(request)["status"], "go")
@@ -556,10 +575,16 @@ class CycleTests(unittest.TestCase):
             }
         )
         self.assertEqual(cycle.handle(companion)["status"], "go")
-        self.provider.issues[1]["labels"] = ["blocked"]
+        late = next(item for item in self.provider.issues if item["number"] == 8)
+        late["labels"] = ["blocked"]
         with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
             cycle.handle(companion)
         self.assertEqual(cycle.handle({**request, "issue_ids": ["other"]})["status"], "go")
+        late["labels"] = ["ready"]
+        cycle.detach()
+        code, reply = self.command("op", "--run-id", cycle.run_id, json.dumps(companion))
+        self.assertEqual(code, 2)
+        self.assertIn("blocked", reply["error"])
 
     def test_global_cap_duplicates_and_selection_freeze(self):
         cycle = self.start()
@@ -1476,6 +1501,14 @@ class CycleTests(unittest.TestCase):
         ready = {**{k: merge[k] for k in ("repository", "number", "expected_head", "issue_ids")}, "op": "ready-check"}
         self.provider.prs[0]["body"] = "Refs #7"
         self.assertEqual(cycle.handle(ready)["status"], "go")
+        closed = {"number": 11, "state": "closed", "labels": []}
+        with patch.object(self.provider, "reference", return_value=closed):
+            self.provider.prs[0]["body"] = "Historical behavior predates #11"
+            self.assertEqual(cycle.handle(merge)["status"], "go")
+            self.provider.prs[0]["body"] = "Refs owner/a#11"
+            with self.assertRaisesRegex(CYCLE.CycleError, "classification-needed"):
+                cycle.handle(merge)
+        self.provider.prs[0]["body"] = "Refs #7"
         self.provider.issues[0]["labels"] = ["blocked"]
         with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
             cycle.handle(ready)
