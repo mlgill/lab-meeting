@@ -19,6 +19,10 @@ Identify the claim, target population or estimand, independent experimental unit
 
 ## Trace the claim
 
+Follow the result, including upstream artifacts. Read only the relevant sections when it depends on [identity, selection, calculation status or provenance](references/invariants.md), [molecules or assays](references/cheminformatics.md), [protein structures or models](references/proteins.md), or [genomes, bulk or single-cell data](references/genomics.md). Apply the principle across tools. An import alone triggers neither a check nor a finding.
+
+Distinguish what must stay true (each label follows its observation) from what the task defines (which observations count as equivalent). Check the producing version, options and wrappers against primary sources. Treat rolling docs, historical issues and anecdotes as leads until verified for this path. Use existing evidence or a tiny read-only example. Trace the discrepancy to a material change in the estimate, population or support for the claim. Drop resolved concerns.
+
 - Check separation at the actual unit of generalization: subject, molecule, scaffold, family, batch or time, as justified by the claim. Follow preprocessing, imputation, feature selection and tuning across that separation. Shared identifiers are evidence to investigate, not automatic leakage.
 - Check denominators, excluded failures, missingness, censoring and selection. Determine whether the reported population matches the evaluated subset and whether exclusions change the claim.
 - Verify units, shapes, transformations, indexing and numerical stability against the documented method. Distinguish a software mistake from a scientifically contestable modeling choice.
@@ -42,8 +46,10 @@ Close with the resolved comparison, inspected claims, checks performed, unavaila
  "findings": [{"file": "relative/path", "line": 42, "severity": "blocker|major|follow-up", "summary": "<=120 characters"}]}
 ```
 
-Use null for a file-level line and an empty array when no finding survives. Overlapping reproducibility or correctness issues with `research-code-review` should be one root-cause finding, not two votes for severity.
+Use null for a file-level line and an empty array when no finding survives.
 
 ## Responsibility and handoff
 
 Use **Computational Scientist** in human summaries and `scientific-validity-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.
+
+Lead on demonstrated scientific consequences, including biased results from dropped rows. The Research Scientist (`research-code-review`) leads when the demonstrated harm is maintenance or recovery cost alone. For overlap, the other reviewer verifies the shared cause. Count severity once.
