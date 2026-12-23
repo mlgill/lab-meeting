@@ -14,7 +14,7 @@ For depth or allele fractions reconcile one locus from [pysam count, count_cover
 
 For isoforms and annotations, compare [FASTA](https://biopython.org/docs/latest/api/Bio.SeqIO.FastaIO.html) full titles with parsed IDs. A first-word key works if unique. Two descriptions sharing that key can collide in downstream maps. For transcript or coding claims compare a joined reverse-strand [feature](https://biopython.org/docs/latest/api/Bio.SeqFeature.html) with its component lengths and order. A bounding span is appropriate for genomic extent but can add introns to a transcript.
 
-For translated or aligned identity, check starting offset, partial ends, genetic code and stop handling against [Biopython translation](https://biopython.org/docs/latest/api/Bio.Seq.html). Complete-CDS validation need not apply to fragments. Compare a known boundary residue and inspect actual gap penalties and identity denominator. [PairwiseAligner defaults have changed](https://biopython.org/docs/latest/Tutorial/chapter_pairwise.html). A shifted frame or altered gap placement can move a sequence across an inclusion threshold.
+For translated or aligned identity, check starting offset, partial ends, genetic code and stop handling against [Biopython translation](https://biopython.org/docs/latest/api/Bio.Seq.html). Complete-CDS validation need not apply to fragments. Compare a known boundary residue and inspect actual gap penalties and identity denominator. [Biopython 1.86](https://biopython.org/docs/1.86/Tutorial/chapter_pairwise.html) changed the PairwiseAligner default gap score from 0 to −1. A shifted frame or altered gap placement can move a sequence across an inclusion threshold.
 
 ## Which features were available?
 

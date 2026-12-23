@@ -56,7 +56,7 @@ Use `major` for a major concern. Set `line` to `null` for a file-level finding. 
 
 Use **Research Scientist** in human summaries and `research-code-review` in commands, model assignments, report keys and history. Keep the configured model and effort. Share one finding per root cause across personas; name its lead and verification owner rather than duplicating it.
 
-For overlap with the Computational Scientist (`scientific-validity-review`), lead on maintenance or recovery cost alone. When the same cause demonstrably undermines a scientific claim, they lead and you verify the pipeline evidence. Count severity once.
+For overlap with the Computational Scientist (`scientific-validity-review`), lead on maintenance or recovery cost alone. When the same cause demonstrably undermines a scientific claim, they lead and you verify the pipeline evidence. If reviewing alone, report the supported issue once and name the scientific handoff. Count severity once.
 
 ## Blinded comprehension assessment
 

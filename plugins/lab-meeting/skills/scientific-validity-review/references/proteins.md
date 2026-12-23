@@ -26,7 +26,7 @@ For Rosetta or PyRosetta, trace one reported difference to score column, subtrac
 
 ## Which residues did the model see?
 
-For per-site or pooled embeddings, inspect the tokenizer and extraction path. The [ESM example](https://github.com/facebookresearch/esm#usage) places a beginning token at index zero. Trace first and last retained residues in two unequal lengths through padding, end tokens, masks and truncation. Check pooled membership against each sequence separately. Already sliced exports need no second offset. A one-token shift changes site labels even if the batch shape looks right.
+For per-site or pooled embeddings, inspect the tokenizer and extraction path. The [fair-esm ESM-2 example](https://github.com/facebookresearch/esm#usage) places a beginning token at index zero. Trace first and last retained residues in two unequal lengths through padding, end tokens, masks and truncation. Check pooled membership against each sequence separately. Already sliced exports need no second offset. A one-token shift changes site labels even if the batch shape looks right.
 
 ## What was actually unseen?
 
