@@ -248,7 +248,7 @@ def bookkeeping(state):
 
 
 def read_ledger(path):
-    """Read only under the bookkeeping lock."""
+    """Hold the bookkeeping lock for any read used to update state."""
     current = json.loads(path.read_text()) if path.exists() else {"schema_version": 1, "repositories": {}}
     require(current["schema_version"] == 1, "unsupported ledger schema")
     return current
@@ -586,6 +586,12 @@ class Provider:
             "open_issues": self.open_issues(remote),
         }
 
+    def source_file(self, repo, path):
+        return (
+            command(["git", "-C", repo["configuration"]["values"]["path"], "cat-file", "-t", f"{repo['head']}:{path}"])
+            == "blob"
+        )
+
     def create_worktree(self, repo, prepared):
         command(
             [
@@ -619,6 +625,11 @@ _spec.loader.exec_module(checks)
 _spec = importlib.util.spec_from_file_location("review_gate", Path(__file__).with_name("review-gate.py"))
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
+_spec = importlib.util.spec_from_file_location(
+    "review_architecture", Path(__file__).with_name("review-architecture.py")
+)
+architecture = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(architecture)
 
 
 class DetachedProcess(subprocess.Popen):
@@ -827,6 +838,8 @@ class Cycle:
             self.save()
             with bookkeeping(self.state):
                 write_json(self.last_cycle_path, {"run_id": self.run_id})
+            if mode != "intake" and "architecture" in self.values:
+                self.receipt["architecture"] = architecture.plan(self.values["architecture"], self.ledger)
             pinned = self.run_dir / "plugin"
             shutil.copytree(self.plugin_root, pinned, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"))
             require(self.config_path.read_bytes() == config_bytes, "configuration changed before pinning")
@@ -855,6 +868,8 @@ class Cycle:
                     "prior_awaiting_prs": previous["awaiting_prs"] if previous is not None else [],
                     "incomplete_prior_cycle": rid in interrupted_repositories,
                 }
+                if "architecture" in self.receipt and rid in self.receipt["architecture"]["repositories"]:
+                    state["architecture_group"] = self.receipt["architecture"]["group"]
                 self.receipt["repositories"][rid] = state
                 if previous is not None and "delivery_requirements" in previous:
                     known = {delivery_key(item) for item in self.receipt["delivery_requirements"]}
@@ -877,6 +892,9 @@ class Cycle:
                     state["selection_reason"] = (
                         "review-required" if state["selected"] else "unchanged-without-pending-work"
                     )
+                    if "architecture_group" in state and not state["selected"]:
+                        state["selected"] = True
+                        state["selection_reason"] = "architecture-snapshot"
                     if not state["selected"] and "lab-technician" in repo["values"]["personas"]:
                         state["selected"] = True
                         state["selection_reason"] = HISTORICAL_ONLY
@@ -1010,7 +1028,7 @@ class Cycle:
             repo["model_assignments_shared"] if "model_assignments_shared" in repo else repo["model_assignments"]
         )
         # Where the owner's priorities document lives is not review policy: naming or moving it reselects no repository.
-        policy = {key: value for key, value in self.values.items() if key != "priorities"}
+        policy = {key: value for key, value in self.values.items() if key not in {"priorities", "architecture"}}
         value = {
             "repository": repo["values"],
             "model_assignments": assignments,
@@ -1148,6 +1166,7 @@ class Cycle:
                     "preparation",
                     "selected",
                     "selection_reason",
+                    "architecture_group",
                     "reason",
                     "pr_context_path",
                     "issue_context_path",
@@ -1198,6 +1217,7 @@ class Cycle:
             "receipt_path": str(self.run_dir / "receipt.json"),
             "pinned_skill_paths": self.receipt["pin"]["skills"],
             "settings": self.values,
+            **({"architecture": self.receipt["architecture"]} if "architecture" in self.receipt else {}),
             "repair": {key: value for key, value in self.receipt["repair"].items() if key != "start_issues"},
             "reconciliation": {
                 "status": self.receipt["reconciliation"]["status"],
@@ -1280,6 +1300,8 @@ class Cycle:
                 # A review may have waited behind another repair. Refresh both
                 # source and PR reality after winning ownership, before selection.
                 if prepared["head"] != repo["head"]:
+                    if "architecture_group" in repo:
+                        self.receipt["architecture"].pop("snapshot", None)
                     self.provider.create_worktree(repo["configuration"], prepared)
                     repo.update(
                         head=prepared["head"],
@@ -1368,6 +1390,8 @@ class Cycle:
         referenced = set()
         for issue in issues:
             required = {"id", "repository", "summary"}
+            if "architecture" in self.receipt:
+                required.add("lane")
             require(
                 type(issue) is dict
                 and required <= set(issue)
@@ -1410,7 +1434,11 @@ class Cycle:
         counts = self.selection_counts(issues)
         if self.mode != "intake" and self.values["delivery"] != "review":
             require(not issues or self.values["max_issues"] > 0, "repair requires a positive max_issues allowance")
-            require(counts["new_findings"] <= self.values["max_issues"], "global max_issues exceeded")
+            if "architecture" in self.receipt:
+                counts["lanes"] = architecture.account(self, issues, "max_issues")
+                filings = architecture.bind_filings(self, request)
+            else:
+                require(counts["new_findings"] <= self.values["max_issues"], "global max_issues exceeded")
         require(
             not issues or self.receipt["repair"]["owner"],
             "implementation selection requires authorized repair ownership",
@@ -1419,6 +1447,8 @@ class Cycle:
             self.require_repair_repository(issue["repository"])
             gate.selection(self, issue, merged=False)
             completion.select_criteria(issue)
+        if "architecture" in self.receipt:
+            self.receipt["architecture"].update(filing_numbers=filings, repairs=counts["lanes"])
         self.receipt["selected_issues"] = issues
         self.receipt["selection_frozen"] = True
         self.save()
@@ -1949,7 +1979,7 @@ class Cycle:
             type(deferred_findings) is list
             and all(
                 type(item) is dict
-                and set(item) == {"id", "summary"}
+                and set(item) == ({"id", "summary", "lane"} if "architecture" in self.receipt else {"id", "summary"})
                 and all(type(value) is str and value.strip() for value in item.values())
                 for item in deferred_findings
             ),
@@ -1965,6 +1995,9 @@ class Cycle:
                 for item in record["deferred_findings"]
             }
         )
+        if "architecture" in self.receipt:
+            for item in deferred_findings:
+                architecture.validate_root(self, {**item, "repository": rid})
         new_ids = [item["id"] for item in deferred_findings]
         require(
             len(set(new_ids)) == len(new_ids) and not set(new_ids) & reserved,
@@ -2051,12 +2084,15 @@ class Cycle:
             type(filed) is list and all(type(number) is int for number in filed) and len(set(filed)) == len(filed),
             "filed_issues requires unique provider issue numbers",
         )
+        if "architecture" in self.receipt:
+            architecture.verify_filings(self, request)
         if filed:
             require("max_filed_issues" in self.values, "issue filing requires explicit max_filed_issues")
             other_filed = sum(
                 len(record["filed_issues"]) for key, record in self.receipt["records"].items() if key != rid
             )
-            require(other_filed + len(filed) <= self.values["max_filed_issues"], "global max_filed_issues exceeded")
+            if "architecture" not in self.receipt:
+                require(other_filed + len(filed) <= self.values["max_filed_issues"], "global max_filed_issues exceeded")
             require(
                 set(filed) <= {issue["number"] for issue in source_issues},
                 "filed issue must be read back in refreshed provider snapshot",
@@ -2602,7 +2638,9 @@ class Cycle:
                 if pr["delivery_state"] not in {"merged-primary", "merged", "merged-existing"}
             ]
             backlog = [{**item, "repository": rid} for item in record["deferred_findings"]]
-            pending = {item["id"]: item for item in pending + new_issues + backlog}
+            pending = {item["id"]: dict(item) for item in pending + new_issues + backlog}
+            if "architecture" in self.receipt:
+                architecture.carry_forward(self, rid, record, pending)
             if repo.get("selection_reason") in {OUTCOME_ONLY, HISTORICAL_ONLY}:
                 # The code review baseline belongs to the run that reviewed the code: its fingerprint,
                 # retry state and run stay as they are. Only work this run produced is added.
@@ -2705,6 +2743,8 @@ class Cycle:
                     proposed["retry_required"] = True
                     has_deferred = True
                 current["repositories"][rid] = proposed
+            if "architecture" in self.receipt:
+                has_deferred |= not architecture.finish(self, current)
             write_json(self.ledger_path, current)
             self.close("completed-with-deferrals" if has_deferred else "completed", "explicit finish")
         return self.summary()
@@ -2753,6 +2793,13 @@ class Cycle:
             return self.declare_deliveries(request)
         if op == "settle-deliveries":
             return self.settle_deliveries(request)
+        if op in {"architecture-review", "reserve-filing"}:
+            require("architecture" in self.receipt, "requires configured architecture cycle")
+            return (
+                architecture.snapshot(self, request)
+                if op == "architecture-review"
+                else architecture.reserve(self, request)
+            )
         if op == "refresh-prs":
             return self.refresh_prs(request)
         if op == "ready-check":
@@ -2798,6 +2845,8 @@ REQUEST_FIELDS = {
     "run-check": {"repository": str, "check": None},
     "declare-deliveries": {"deliveries": list},
     "settle-deliveries": {"deliveries": list},
+    "architecture-review": {"members": dict, "impact": None, "unsettled": None},
+    "reserve-filing": {"id": str, "repository": str, "lane": str},
     "refresh-prs": {"repository": str},
     "repair-check": {"repository": str, "issue_ids": list},
     "reconcile-check": {"repository": str, "number": int},
@@ -2846,7 +2895,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "mode",
-        choices=["manual", "scheduled", "intake", "op", "status"],
+        choices=["manual", "scheduled", "intake", "op", "status", "preview-architecture"],
         help="manual, scheduled or intake starts a run; op performs one request on a run; status reads",
     )
     parser.add_argument("request", nargs="?", help="With op: the JSON request, unless --request-file gives it")
@@ -2872,7 +2921,28 @@ def main():
             args.mode == "op" or (args.request is None and args.request_file is None and not args.take_over),
             "a request, --request-file and --take-over apply to op only",
         )
-        if args.mode == "status":
+        if args.mode == "preview-architecture":
+            require(args.run_id is None and args.repository is None, "preview takes the entire configured job")
+            host = host_identity(args.host_application, os.environ)
+            require(host["value"] != "unknown", "preview requires explicit host application")
+            resolver = load_resolver(Path(__file__).resolve().parents[1])
+            resolved = resolver(args.config, args.job, host_application=host["value"])
+            values = resolved["values"]
+            require("architecture" in values, "no architecture policy for this job")
+            state = job_state(args.config, args.job, resolver=lambda *_: resolved, missing_ok=True)
+            # Atomic ledger replacement makes an advisory, read-only snapshot sufficient for preview.
+            ledger = read_ledger(state / f"ledger-v2-{digest(args.job)[:20]}.json") if state else {"repositories": {}}
+            emit(
+                {
+                    "host_application": host["value"],
+                    "architecture": architecture.plan(values["architecture"], ledger),
+                    "limits": {
+                        lane: {key: settings[key] for key in ("max_issues", "max_filed_issues")}
+                        for lane, settings in (("regular", values), ("architecture", values["architecture"]))
+                    },
+                }
+            )
+        elif args.mode == "status":
             emit(run_status(args.config, args.job, args.run_id))
         elif args.mode == "op":
             require(args.run_id is not None, "op requires --run-id")

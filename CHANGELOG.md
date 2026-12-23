@@ -3,6 +3,7 @@
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
 ## Unreleased
+- Rotate related repositories through full-source architecture reviews with evidence in the shared ledger and separate filing and repair limits.
 
 - Support `antigravity` as a host application identifier (`--host-application antigravity`, `REVIEW_CYCLE_HOST_APPLICATION=antigravity`, and `model_policy.hosts.antigravity`) and document Antigravity in `references/assistant-adapters.md` and the configuration, cycle, graph, and README guides.
 

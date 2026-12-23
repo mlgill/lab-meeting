@@ -18,6 +18,29 @@ Checkout hooks and submodule setup do not run in prepared worktrees; repository 
 
 Reviews and filing proceed concurrently, including same-job runs. [Repair ownership](#repair-ownership) excludes only repairs; a busy request makes that run issue-only.
 
+### Architecture rotation
+
+When the packet contains `architecture`, run this protocol before freezing selection. Other jobs retain their existing limits. The cycle still selects changed and pending work across the whole job. Members marked `architecture_group` additionally get all configured reviews even when unchanged. A member chosen by both paths has one worktree and one set of reports.
+
+1. Follow the group's focus at **each full refreshed HEAD**. Use the oldest-first `prior.coverage` index and its run references to choose an unexamined or overdue caller or subsystem. Use [Lab Technician](../skills/lab-technician/SKILL.md) history, earlier decisions and competing implementations alongside the configured reviewer reports and permitted outcome evidence. Trace a request or artifact from entrypoint through caller, peer contract, failure and recovery. Cite the older decision or invariant, competing owners and evidence for the canonical owner. Report gaps explicitly. Mark snapshot discoveries separately in the report. Attribute a regression to a diff only with evidence against the earlier revision.
+2. Submit one `architecture-review` operation. Its `members` object maps every chosen ID to a record like the one below. The peer links must connect the group. Include top-level `impact` and `unsettled` with concrete observed consequences and unresolved ownership evidence, respectively, or explicit JSON null for each when absent. The launcher checks each source path at its recorded head. The reviewer verifies the substance. A changed repair head invalidates the snapshot. Review again before using architecture slots. If evidence is missing, defer the affected coverage and continue independent regular work.
+3. Deduplicate by underlying cause across both lanes, pending items, existing tickets and all repositories. Preserve a single stable `id`, owner and `lane` (`regular` or `architecture`) through filing, selection, companion work and `deferred_findings`. Use regular for overlapping incremental work. Only independent full-snapshot discoveries within this boundary qualify for architecture. The launcher checks IDs and provider links. Reviewers must also detect semantic duplicates, respect holds and avoid relabeling.
+4. Immediately before each authorized issue creation, require a successful `{"op":"reserve-filing","repository":"source","id":"retry-replay","lane":"architecture"}`. Inspect prior reservations on resume. A reservation consumes one filing slot without granting write or repair authority. Reconcile ambiguous writes with the provider before continuing. Refresh via `refresh-prs` after filing. Pass `filing_numbers` on `select` mapping every reserved ID to its new provider number, including unselected filings. Use null only for confirmed failed writes and retain those roots as pending. Include `new_issue_numbers` on each selected filing. Record each actual filing in its owner's `filed_issues`.
+5. Select once across both lanes. For rotating jobs every selected repair root, including startup backlog, consumes one of its lane's global `max_issues` slots. Existing PR review alone remains separate. Each lane has its own global `max_filed_issues`. Neither ceiling transfers. Leave unused slots empty. Retain unselected provider work in the backlog and excess discoveries in `deferred_findings` with `id`, `summary` and `lane`. Retain previous unresolved IDs in `pending`. For previously filed work reuse its original ID, lane, group and now-startup provider number in `existing_issue_numbers`. Unselected pending filings carry their identifying details automatically. The regular eligibility, ownership, independent review and delivery checks still apply.
+6. Only a verified `finish` credits the group's evidence. Deferred attempts retain the prior successful review. Inspect `architecture.result` and report incomplete coverage and outstanding roots.
+
+Example member within `members` (replace the head and references with source evidence):
+
+```json
+{
+  "head": "FULL_COMMIT_ID", "subsystem": "queue recovery", "entrypoint": "src/retry.py",
+  "callers": "worker.consume invokes retry after a send failure", "peer": "consumer",
+  "contract": "consumer accepts one receipt per key", "invariant": "ADR 6 requires reusing the original key",
+  "implementations": "driver retry and worker retry both resubmit the message",
+  "canonical_owner": "worker persists the key before sending"
+}
+```
+
 ### Outcome-only selection
 
 A repository whose personas include
@@ -29,7 +52,7 @@ commit, so no fingerprint decides this. Under `changed-or-pending`:
   issues or policy, pending work, required retry, or an interrupted code review),
   `selection_reason` is `review-required` and `required_reports` lists every
   configured persona, as before.
-- When the existing comparison would not select it, `selection_reason` is
+- Outside the architecture group, when the existing comparison would not select it, `selection_reason` is
   `outcome-review-only` and `required_reports` is exactly
   `["operational-outcome-review"]`. The other personas neither run nor report.
 
