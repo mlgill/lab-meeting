@@ -41,30 +41,16 @@ Example member within `members` (replace the head and references with source evi
 }
 ```
 
-### Outcome-only selection
+### Outcome-only and pending-only selection
 
-A repository whose personas include
-[`operational-outcome-review`](../skills/operational-outcome-review/SKILL.md) is
-selected on every manual or scheduled run. Operational records accrue without a
-commit, so no fingerprint decides this. Under `changed-or-pending`:
+Under `selection = "changed-or-pending"`, once a repository completes a full review of its reviewed HEAD (all required reports present and no check, provider, delivery or completion deferral), `finish` records that reviewed fingerprint even when the repository carries pending findings or actionable pending backlog forward. On a later run whose fingerprint is unchanged:
 
-- When the existing comparison selects the repository (changed source, PRs,
-  issues or policy, pending work, required retry, or an interrupted code review),
-  `selection_reason` is `review-required` and `required_reports` lists every
-  configured persona, as before.
-- Outside the architecture group, when the existing comparison would not select it, `selection_reason` is
-  `outcome-review-only` and `required_reports` is exactly
-  `["operational-outcome-review"]`. The other personas neither run nor report.
+- When source, PRs, issues or policy changed, or the prior run requires retry (coverage, check, provider, delivery, completion or reconciliation deferral, or an interrupted code review), `selection_reason` is `review-required` and `required_reports` lists every configured persona.
+- Outside `review-required`, an `architecture_group` member still receives every configured persona and declared check (`selection_reason` is `architecture-snapshot`).
+- Outside the architecture group, when only carried pending findings or actionable pending backlog select the repository, `selection_reason` is `pending-work-only`, declared checks are not required, and `required_reports` is `[]` (or `["operational-outcome-review"]` when configured). Held `consideration` and `blocked` backlog entries do not keep an unchanged repository selected.
+- Outside the architecture group, a repository configuring [`operational-outcome-review`](../skills/operational-outcome-review/SKILL.md) with no carried pending work is selected as `outcome-review-only` with `required_reports` equal to `["operational-outcome-review"]` and no declared check requirement.
 
-An outcome-only result leaves the repository's code review baseline as it was:
-`finish` keeps the ledger entry's `fingerprint`, `retry_required` and `last_run`,
-and adds only pending findings and unmerged PRs that this run produced. An
-interrupted outcome-only run does not force a code review on the next run.
-Whatever the outcome review leaves pending, an issue it files, or a PR it opens
-is a change the existing rule already recognizes, so the next run reviews that
-repository with every persona. A repository without the outcome persona is
-selected exactly as before. `selection = "all"` selects every repository with
-every persona.
+An `outcome-review-only` or `pending-work-only` run preserves the code review baseline's `fingerprint` and `last_run`, updating only carried pending work and awaiting PRs (and setting `retry_required` on `pending-work-only` only if that run hits a coverage, provider, delivery or completion deferral). An interrupted outcome-only or pending-only run does not force a code review on the next run. Whatever such a run changes on the provider (a filed issue, new PR or updated label) changes the fingerprint so the next run reviews with every configured persona. `selection = "all"` selects every repository with every persona.
 
 ### Host application
 
@@ -175,7 +161,7 @@ After selection, `{"op":"record-template","repository":"REPO"}` prints a reposit
 - `status`: `no-op`, `deferred`, `pr-open` or `merged`. `no-op` means no worthwhile finding at all: every issue is `not-actionable` and `deferred_findings` is empty. A repository with findings left unselected, as in every review-only run that found something, records `deferred` with a `reason` and lists them in `deferred_findings`. Deferred coverage or delivery needs a concrete `reason`.
 - `reports`: each persona's nonempty report file inside this run directory. Missing reports can be recorded only as deferred coverage: with none, send `"reports": {}` (or leave the key out), and drop the `null` entries. The launcher hashes those files and checks them again at finish.
 - `issues`: `pr-open` for a verified delivery or `deferred` for pending work. A candidate disproved during implementation is `not-actionable` with a concrete `reason` rather than a manufactured fix.
-- `issue_backlog`: `pending`, `not-actionable`, or `covered` with the `pr_number` of a currently open PR whose patch covers the issue. Every reason must explain source evidence or the concrete blocker. Non-pending dispositions require the exact reviewed source and all persona reports, so a record without them takes `pending` for every entry. Pending backlog keeps unchanged HEAD eligible; covered/disproved issues need not repeat while source/provider state is unchanged. These discovery dispositions do not authorize provider issue closure; only the explicit final reconciliation pass may close verified fully redundant issues. Read relevant comments and revalidate against source; matching titles or a PR link alone do not prove coverage.
+- `issue_backlog`: `pending`, `not-actionable`, or `covered` with the `pr_number` of a currently open PR whose patch covers the issue. Every reason must explain source evidence or the concrete blocker. Non-pending dispositions require the exact reviewed source and all required reports, so a record without them takes `pending` for every entry. Actionable pending backlog keeps an unchanged HEAD selected for repair (`pending-work-only`) without repeating persona reviews or declared checks; held (`consideration` or `blocked`) and covered/disproved issues do not re-select an unchanged repository. These discovery dispositions do not authorize provider issue closure; only the explicit final reconciliation pass may close verified fully redundant issues. Read relevant comments and revalidate against source; matching titles or a PR link alone do not prove coverage.
 - `prs`, each with `number`, `expected_head` and selected `issue_ids`. Completed deliveries require fresh provider `draft: false` and are recorded as `delivery_state: "ready-awaiting-release"`. A completed temporary draft is first marked ready with the `command` a `ready-check` reply of `go` prints; `stop` lists what `differs` instead, and `draft` alone means it is already ready. Missing merge authority does not defer this handoff. When final review is explicitly required, include `final_review` with the approved `head`, `approved: true` and report path. The agent remains responsible for real independent review and required test evidence; the runtime verifies the artifact and matching provider head, not the quality or independence of its author.
 - A separately reviewed source or consumer companion uses `companion_issue_ids` instead of `issue_ids`, referencing one or more canonical IDs in the globally frozen selection. The fields are mutually exclusive and nonempty. Companions may share canonical IDs, including multiple PRs in one destination, without adding findings or destination-local issue outcomes. The destination must belong to the resolved job and be selected and prepared; its configured persona reports, repair ownership, positive repair allowance, provider repository identity, exact head/base and required final review all remain mandatory. Every primary and companion PR counts toward the global PR ceiling. Record order is independent: finish requires each referenced canonical finding to have a verified primary PR in its origin repository. A companion alone cannot establish delivery or revive a disproved finding.
 - To retain an unfinished open PR, use repository `status: "pr-open"` with PR `delivery_state: "deferred-draft"`, a concrete `reason`, and only `deferred` issue outcomes for its `issue_ids`. Provider readback must confirm it is draft. Such entries count against any PR allowance, remain in `awaiting_prs` with their reasons, retain selected findings in `pending`, and finish with deferrals/retry eligibility. Required final approval is not claimed for unfinished drafts. A repository can contain ready and deferred draft PRs, with each selected finding assigned at most once. The launcher never promotes PRs itself.
@@ -303,8 +289,8 @@ for an authorized source operation invoking the
 scheduler invocation. It does not activate the intake job's schedule.
 
 The packet's `required_reports` is `["investigator"]` in intake mode and the
-configured personas in manual/scheduled review mode, or the outcome persona alone
-for an [outcome-only selection](#outcome-only-selection). The report uses the resolved
+configured personas in manual/scheduled review mode, or the reduced list for an
+[outcome-only or pending-only selection](#outcome-only-and-pending-only-selection). The report uses the resolved
 investigator role and targets the observed defect; configured personas do not
 force a whole-repository audit. The intake packet reports `repair_allowed: false`
 and repair permission `report-only`; resolved settings remain visible as

@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Skip repeating persona reviews and declared checks for repositories unchanged since their last complete review: `finish` advances the reviewed fingerprint even when carrying pending findings or backlog forward, unchanged carryover stays selected as `pending-work-only` without persona or check requirements, held (`consideration`/`blocked`) backlog no longer keeps an unchanged repository pending, and `lab-technician` now runs only when a repository is selected for review instead of forcing a sweep on every unchanged run.
+
 ## 0.14.12
 
 - Review jobs can share approved model profiles across hosts and pin the configured provider, model and effort through resume. Existing literal model policies still work without a registry.

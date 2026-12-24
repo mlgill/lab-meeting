@@ -212,7 +212,7 @@ document does not reselect any repository for code review.
 
 In a lifecycle job with `selection = "changed-or-pending"`, a repository with the
 outcome persona is reviewed on every run; see
-[outcome-only selection](review-cycle.md#outcome-only-selection).
+[outcome-only and pending-only selection](review-cycle.md#outcome-only-and-pending-only-selection).
 
 Schedule metadata does not register or synchronize a schedule. Both boolean
 values validate, but the runtime must reject scheduled invocation unless
@@ -563,11 +563,3 @@ model/effort and host inheritance rules as other roles; it never inherits the
 reviewer role. If absent, skip only the blinded check and report that limitation.
 Use only an explicitly authorized source excerpt, without author explanations,
 findings, history or proposed answers. Keep provider choices in private policy.
-
-
-With `selection = "changed-or-pending"`, an otherwise unchanged repository that
-selects `lab-technician` still receives a historical review on each eligible job
-run. Its required reports cover the Lab Technician and, when selected, the
-operational outcome reviewer. This narrow sweep preserves the last full code
-review baseline; changed or pending repositories still receive every configured
-persona. It does not change schedules or select the persona for other jobs.
