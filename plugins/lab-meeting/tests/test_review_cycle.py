@@ -2162,6 +2162,84 @@ class CycleTests(unittest.TestCase):
             with self.assertRaisesRegex(CYCLE.CycleError, "provider failure"):
                 cycle.handle(merge)
 
+    def test_refs_to_pull_request_do_not_hold_repair_ready_or_merge_checks(self):
+        pr_response = json.dumps(
+            {
+                "number": 44,
+                "state": "closed",
+                "html_url": "https://github.com/owner/a/pull/44",
+                "pull_request": {"url": "https://api.github.com/repos/owner/a/pulls/44"},
+            }
+        )
+        with patch.object(CYCLE, "command", return_value=pr_response):
+            self.assertIsNone(CYCLE.Provider().reference("github.com", "owner/a", 44))
+
+        self.resolved["values"].update(delivery="merge", final_review=True)
+        self.provider.add_issue(7)
+        self.provider.add_issue(9)
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        self.provider.add_pr(number=1, head="b" * 40, draft=True)
+        self.provider.prs[0]["body"] = "Refs #7\nRefs #44\nDepends on owner/a#45"
+        real_reference = self.provider.reference
+
+        def reference(host, slug, number):
+            if number in (44, 45):
+                return None
+            return real_reference(host, slug, number)
+
+        with patch.object(self.provider, "reference", side_effect=reference):
+            cycle = self.start()
+            cycle.handle({"op": "acquire-repair", "repositories": ["a"]})
+            with self.assertRaisesRegex(CYCLE.CycleError, "owner/a#44 is a PR, expected an issue"):
+                CYCLE.gate.selection(
+                    cycle,
+                    {"id": "bad-pr-issue", "repository": "a", "summary": "Fix #44", "existing_issue_numbers": [44]},
+                    merged=False,
+                )
+            self.select(
+                cycle,
+                [
+                    {
+                        "id": "fix-7",
+                        "repository": "a",
+                        "summary": "Refs #44",
+                        "existing_issue_numbers": [7],
+                    }
+                ],
+            )
+            for name in ("tests.md", "review.md"):
+                (cycle.run_dir / name).write_text(f"Fixture {name} for head " + "b" * 40)
+            live = {
+                "number": 1,
+                "head": "b" * 40,
+                "base_ref": "main",
+                "base_repository": "owner/a",
+                "url": "https://github.com/owner/a/pull/1",
+                "state": "open",
+                "draft": False,
+                "merged": False,
+                "merge_commit": None,
+                "mergeable": True,
+                "mergeable_state": "clean",
+            }
+            self.provider.merged_pr = lambda remote, number: copy.deepcopy(live)
+            base = {"repository": "a", "number": 1, "expected_head": "b" * 40, "issue_ids": ["fix-7"]}
+            self.assertEqual(cycle.handle({**base, "op": "repair-check"})["status"], "go")
+            self.assertEqual(cycle.handle({**base, "op": "ready-check"})["status"], "go")
+            self.provider.prs[0].update(draft=False, body="Refs #7\nRefs #44\nFixes #45")
+            merge = {**base, "op": "merge-check", "test_evidence": "tests.md", "review": "review.md"}
+            self.assertEqual(cycle.handle(merge)["status"], "go")
+            # Explicit GitHub closing links still require real issues.
+            with patch.object(
+                self.provider, "pr_links", return_value=("Fixture", "Refs #7", {("owner/a", 7), ("owner/a", 44)})
+            ):
+                with self.assertRaisesRegex(CYCLE.CycleError, "owner/a#44 is a PR, expected an issue"):
+                    cycle.handle(merge)
+            # Held issues on a Refs line alongside a PR reference still hold delivery.
+            self.provider.prs[0]["body"] = "Refs #7\nRefs #44\nRefs #9"
+            with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+                cycle.handle(merge)
+
     def test_merge_check_stops_on_each_difference_and_prints_no_command(self):
         cycle, request, live = self.merge_check_fixture()
         for field, value, differs in [

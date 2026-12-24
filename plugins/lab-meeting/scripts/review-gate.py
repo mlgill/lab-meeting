@@ -116,16 +116,17 @@ def text_links(identity, text):
     return binding, references
 
 
-def check_links(cycle, identity, required, references, *, merged):
-    """Explicit and provider links are binding. Text can also refer to a PR or historical issue."""
+def check_links(cycle, identity, explicit, binding, references, *, merged):
+    """Explicit and provider links require issues. Text lines can also name a PR or historical issue."""
     host = identity["host"]
     active = set()
-    for slug, number in sorted(required | references):
-        strict = (slug, number) in required
+    for slug, number in sorted(explicit | binding | references):
+        must_be_issue = (slug, number) in explicit
+        strict = must_be_issue or (slug, number) in binding
         item = cycle.provider.reference(host, slug, number)
         require_no_hold(cycle, host, slug, number)
         if item is None:
-            cycle.require(not strict, f"{slug}#{number} is a PR, expected an issue")
+            cycle.require(not must_be_issue, f"{slug}#{number} is a PR, expected an issue")
             continue
         if item["state"] == "closed" and not strict and item["labels"] is not None:
             if not STATUS_LABELS.intersection(label.casefold() for label in item["labels"]):
@@ -148,7 +149,7 @@ def selection(cycle, finding, *, merged):
         for number in finding[key]
     }
     binding, references = text_links(identity, finding["id"] + "\n" + finding["summary"])
-    active = check_links(cycle, identity, required | binding, references, merged=merged)
+    active = check_links(cycle, identity, required, binding, references, merged=merged)
     cycle.require(
         {link for link in active if link[0] == slug} <= required,
         "include referenced open issues in existing_issue_numbers or new_issue_numbers",
@@ -200,15 +201,14 @@ def check_scope(cycle, repo, issue_ids, pr, *, merged):
     }
     cycle.require(declared <= set(issue_ids), "missing declared delivery finding")
     identity = repo["repository_identity"]
-    title, body, linked = cycle.provider.pr_links(repo["configuration"]["values"]["remote"], pr["number"], pr["head"])
+    title, body, closing = cycle.provider.pr_links(repo["configuration"]["values"]["remote"], pr["number"], pr["head"])
     binding, references = text_links(identity, title + "\n" + body)
-    linked.update(binding)
-    cycle.require(required <= linked, "preserve selected issue links on the PR for delivery")
+    cycle.require(required <= closing | binding, "preserve selected issue links on the PR for delivery")
     for item in startup:
         prior, incidental = text_links(identity, item["title"] + "\n" + (item["body"] or ""))
         references.update(incidental)
-        linked.update(prior)
-    check_links(cycle, identity, linked - required, references - required, merged=merged)
+        binding.update(prior)
+    check_links(cycle, identity, closing - required, binding - required, references - required, merged=merged)
 
 
 def repair(cycle, request):
@@ -242,7 +242,7 @@ def reconcile(cycle, request):
     identity = cycle.repository(rid)["repository_identity"]
     slug = identity["name"]
     eligible(cycle, next(item for item in frozen if item["number"] == number), identity["host"], slug)
-    check_links(cycle, identity, {(slug.casefold(), number)}, set(), merged=False)
+    check_links(cycle, identity, {(slug.casefold(), number)}, set(), set(), merged=False)
     return {"status": "go", "repository": rid, "number": number}
 
 
