@@ -41,7 +41,8 @@ class OutcomeSelectionTests(unittest.TestCase):
         self.f.complete_clean(first)
         return first
 
-    def test_unchanged_code_still_gets_technician_and_outcome_review(self):
+    def test_unchanged_code_with_lab_technician_skips_code_review(self):
+        self.assertFalse(hasattr(CYCLE, "HISTORICAL_ONLY"))
         for repo in self.f.resolved["repositories"]:
             repo["values"]["personas"].append("lab-technician")
         first = self.f.start()
@@ -50,11 +51,34 @@ class OutcomeSelectionTests(unittest.TestCase):
         for _ in range(2):
             cycle = self.f.start()
             a, b = (cycle.receipt["repositories"][rid] for rid in ("a", "b"))
-            self.assertEqual(cycle.required_reports(a), [OUTCOME, "lab-technician"])
-            self.assertEqual(cycle.required_reports(b), ["lab-technician"])
-            self.assertTrue(all(repo["selected"] and repo["worktree"] for repo in (a, b)))
+            self.assertTrue(a["selected"] and bool(a["worktree"]))
+            self.assertEqual(a["selection_reason"], CYCLE.OUTCOME_ONLY)
+            self.assertEqual(cycle.required_reports(a), [OUTCOME])
+            self.assertFalse(b["selected"])
+            self.assertEqual(b["selection_reason"], "unchanged-without-pending-work")
+            self.assertIsNone(b["worktree"])
             self.f.complete_clean(cycle)
             self.assertEqual(self.ledger(cycle), before)
+
+    def test_unchanged_carryover_with_outcome_persona_still_requires_outcome_report(self):
+        first = self.f.start()
+        self.f.select(first)
+        self.f.record(
+            first,
+            "a",
+            status="deferred",
+            reason="Worthwhile finding left unselected",
+            deferred_findings=[{"id": "a:carry", "summary": "Carry forward"}],
+        )
+        self.f.record(first, "b")
+        first.finish()
+        second = self.f.start()
+        a = second.receipt["repositories"]["a"]
+        self.assertEqual(a["selection_reason"], CYCLE.PENDING_ONLY)
+        self.assertEqual(second.required_reports(a), [OUTCOME])
+        self.f.select(second)
+        self.f.record(second, "a", status="deferred", reason="Still carried", pending=["a:carry"])
+        self.assertEqual(second.finish()["status"], "completed-with-deferrals")
 
     def test_unchanged_code_with_outcome_sources_selects_only_the_outcome_persona(self):
         first = self.baseline()

@@ -4,7 +4,6 @@
 # ///
 """One boundary per configured review, sharing the cycle's pinned receipt and ledger."""
 
-import subprocess
 from pathlib import PurePosixPath
 
 LANES = ("regular", "architecture")
@@ -26,7 +25,9 @@ def plan(policy, ledger):
         if prior.get("coverage"):
             age += min(len(groups), prior["completed"] - prior["coverage"][0]["turn"])
         entries = [ledger["repositories"][rid] for rid in group["repositories"] if rid in ledger["repositories"]]
-        pending = any(r["pending"] or r["retry_required"] or r["awaiting_prs"] for r in entries)
+        pending = any(
+            r["pending"] or r.get("backlog_pending") or r["retry_required"] or r["awaiting_prs"] for r in entries
+        )
         # Bounded bonuses. Oldest overdue attempt always wins, even after repeated failures elsewhere.
         score = (
             age + group["complexity"] + 2 * pending + 3 * bool(prior.get("impact")) + 3 * bool(prior.get("unsettled"))
@@ -222,17 +223,6 @@ def _has_carryover(record):
     )
 
 
-def _checks_complete(cycle, repo):
-    if "checks" not in repo["configuration"]["values"]:
-        return True
-    try:
-        results = cycle.verify_checks(repo, deferred=False)
-        coverage = cycle.check_coverage(repo, results)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
-        return False
-    return coverage is not None and all(item["state"] == "passed" for item in coverage)
-
-
 def _member_complete(cycle, rid, record, member):
     repo = cycle.receipt["repositories"][rid]
     return (
@@ -240,7 +230,7 @@ def _member_complete(cycle, rid, record, member):
         and "finish_provider_error" not in repo
         and record.get("reviewed_head") == repo["head"] == member["head"]
         and set(record["reports"]) == set(cycle.required_reports(repo))
-        and _checks_complete(cycle, repo)
+        and cycle.checks_complete(repo)
         and (record["status"] != "deferred" or _has_carryover(record))
     )
 

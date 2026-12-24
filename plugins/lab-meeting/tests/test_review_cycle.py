@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -629,6 +630,8 @@ class CycleTests(unittest.TestCase):
         self.assertEqual({item["repository"] for item in group["coverage"]}, {"a", "b"})
         self.assertTrue(ledger["repositories"]["a"]["retry_required"])
         self.assertTrue(ledger["repositories"]["b"]["retry_required"])
+        self.assertTrue(ledger["repositories"]["b"]["backlog_pending"])
+        self.assertIsNotNone(ledger["repositories"]["b"]["fingerprint"])
         self.assertEqual(
             [(item["id"], item["lane"], item["architecture_group"]) for item in ledger["repositories"]["a"]["pending"]],
             [("arch-replay", "architecture", "delivery")],
@@ -1349,6 +1352,212 @@ class CycleTests(unittest.TestCase):
         self.select(second)
         self.record(second, "a", pending=["backlog"])
         self.assertEqual(second.finish()["status"], "completed-with-deferrals")
+
+    def test_unchanged_carryover_skips_personas_and_checks_and_excludes_held_backlog(self):
+        authority = self.root / "authority.md"
+        authority.write_text("Explicit authorization: isolated fixture check only.")
+        check = {
+            "id": "unit",
+            "cwd": ".",
+            "identity_files": ["entry.py"],
+            "setup": [sys.executable, "-c", "pass"],
+            "test": [sys.executable, "-c", "pass"],
+            "authorization": {
+                "disposition": "authorized",
+                "reason": "Verify unchanged carryover skips declared checks",
+                "evidence": str(authority),
+            },
+        }
+        self.resolved["repositories"][0]["values"]["checks"] = [check]
+
+        def init_worktree(path):
+            (path / "entry.py").write_text("ok = True\n")
+            for args in (
+                ["init"],
+                ["config", "user.email", "fixture@example.invalid"],
+                ["config", "user.name", "Fixture"],
+                ["add", "entry.py"],
+                ["commit", "-m", "Fixture commit"],
+            ):
+                subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True)
+
+        # 1. Complete review on both repos: `a` carries a pending finding; `b` has only held backlog.
+        self.provider.add_issue(20)
+        self.provider.issues[-1]["labels"] = ["consideration"]
+        self.provider.add_issue(21)
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        first = self.start()
+        init_worktree(Path(first.receipt["repositories"]["a"]["worktree"]))
+        self.assertEqual(first.handle({"op": "run-check", "repository": "a", "check": "unit"})["state"], "passed")
+        self.select(first)
+        held_backlog = [
+            {"number": 20, "status": "pending", "reason": "consideration"},
+            {"number": 21, "status": "pending", "reason": "blocked"},
+        ]
+        self.record(
+            first,
+            "a",
+            status="deferred",
+            reason="Worthwhile finding left unselected",
+            deferred_findings=[{"id": "a:carry", "summary": "Carry forward"}],
+            issue_backlog=held_backlog,
+        )
+        self.record(
+            first,
+            "b",
+            status="deferred",
+            reason="Only held backlog remains",
+            issue_backlog=held_backlog,
+        )
+        self.assertEqual(first.finish()["status"], "completed-with-deferrals")
+        ledger = json.loads(first.ledger_path.read_text())["repositories"]
+        self.assertIsNotNone(ledger["a"]["fingerprint"])
+        self.assertFalse(ledger["a"]["retry_required"])
+        self.assertFalse(ledger["a"]["backlog_pending"])
+        self.assertIsNotNone(ledger["b"]["fingerprint"])
+        self.assertFalse(ledger["b"]["retry_required"])
+        self.assertFalse(ledger["b"]["backlog_pending"])
+
+        # 2. Second start on unchanged state: `a` is pending-work-only (no reports, no checks); `b` is skipped.
+        second = self.start()
+        a2, b2 = second.receipt["repositories"]["a"], second.receipt["repositories"]["b"]
+        self.assertTrue(a2["selected"])
+        self.assertEqual(a2["selection_reason"], CYCLE.PENDING_ONLY)
+        self.assertEqual(second.required_reports(a2), [])
+        self.assertFalse(second.checks_required(a2))
+        summary_a2 = next(item for item in second.summary()["repositories"] if item["id"] == "a")
+        self.assertEqual(summary_a2["required_reports"], [])
+        self.assertNotIn("checks", summary_a2)
+        self.assertFalse(b2["selected"])
+        self.assertEqual(b2["selection_reason"], "unchanged-without-pending-work")
+        # Carried pending item can still be selected for repair and recorded without persona reports or run-check.
+        second.acquire_repair(["a"])
+        second.select(
+            {
+                "issues": [
+                    {
+                        "id": "a:carry",
+                        "repository": "a",
+                        "summary": "Carry forward",
+                        "acceptance_criteria": [{"id": "source", "description": "Fix carry", "scope": "source"}],
+                    }
+                ]
+            }
+        )
+        self.record(
+            second,
+            "a",
+            status="deferred",
+            reason="Still waiting on owner decision",
+            reports={},
+            issues=[{"id": "a:carry", "status": "deferred"}],
+            pending=["a:carry"],
+            issue_backlog=held_backlog,
+        )
+        self.reconcile_deferred(second)
+        # Reconciliation marked issues deferred, so clear via a non-repair carryover pass to test unchanged persistence.
+        self.assertEqual(second.finish()["status"], "completed-with-deferrals")
+        ledger_after_reconcile = json.loads(second.ledger_path.read_text())["repositories"]
+        self.assertEqual(ledger_after_reconcile["a"]["fingerprint"], ledger["a"]["fingerprint"])
+        self.assertTrue(ledger_after_reconcile["a"]["retry_required"])
+
+        # 3. Clean complete review carrying `a:carry`, then verify non-repair carryover keeps retry_required False.
+        third = self.start()
+        self.assertEqual(third.receipt["repositories"]["a"]["selection_reason"], "review-required")
+        init_worktree(Path(third.receipt["repositories"]["a"]["worktree"]))
+        self.assertEqual(third.handle({"op": "run-check", "repository": "a", "check": "unit"})["state"], "passed")
+        self.select(third)
+        self.record(
+            third,
+            "a",
+            status="deferred",
+            reason="Still waiting on owner decision",
+            pending=["a:carry"],
+            issue_backlog=held_backlog,
+        )
+        self.assertEqual(third.finish()["status"], "completed-with-deferrals")
+        fourth = self.start()
+        self.assertEqual(fourth.receipt["repositories"]["a"]["selection_reason"], CYCLE.PENDING_ONLY)
+        self.select(fourth)
+        self.record(
+            fourth,
+            "a",
+            status="deferred",
+            reason="Still waiting on owner decision",
+            reports={},
+            pending=["a:carry"],
+            issue_backlog=held_backlog,
+        )
+        self.assertEqual(fourth.finish()["status"], "completed-with-deferrals")
+        ledger_fourth = json.loads(fourth.ledger_path.read_text())["repositories"]
+        self.assertFalse(ledger_fourth["a"]["retry_required"])
+        self.assertEqual(ledger_fourth["a"]["fingerprint"], ledger["a"]["fingerprint"])
+
+        def discard_probe(probe):
+            probe.close("incomplete", "probe cleanup")
+            shutil.rmtree(probe.run_dir)
+            CYCLE.write_json(fourth.last_cycle_path, {"run_id": fourth.run_id})
+
+        # 4. Architecture rotation member still receives all configured personas and checks even when unchanged.
+        self.resolved["values"]["architecture"] = {
+            "max_issues": 4,
+            "max_filed_issues": 4,
+            "groups": {"delivery": {"repositories": ["a", "b"], "focus": "delivery handoff", "complexity": 5}},
+        }
+        arch = self.start()
+        a_arch, b_arch = arch.receipt["repositories"]["a"], arch.receipt["repositories"]["b"]
+        self.assertFalse(a_arch["incomplete_prior_cycle"])
+        self.assertFalse(b_arch["incomplete_prior_cycle"])
+        self.assertEqual(a_arch["selection_reason"], "architecture-snapshot")
+        self.assertEqual(arch.required_reports(a_arch), [PERSONA])
+        self.assertTrue(arch.checks_required(a_arch))
+        self.assertEqual(b_arch["selection_reason"], "architecture-snapshot")
+        self.assertEqual(arch.required_reports(b_arch), [PERSONA])
+        discard_probe(arch)
+        del self.resolved["values"]["architecture"]
+
+        # 5. Any change (held -> ready, new PR, policy, or HEAD) triggers full review-required.
+        self.provider.issues[0]["labels"] = ["ready"]
+        changed_issue = self.start()
+        for rid in ("a", "b"):
+            repo = changed_issue.receipt["repositories"][rid]
+            self.assertFalse(repo["incomplete_prior_cycle"])
+            self.assertEqual(repo["selection_reason"], "review-required")
+            self.assertEqual(changed_issue.required_reports(repo), [PERSONA])
+        self.assertTrue(changed_issue.checks_required(changed_issue.receipt["repositories"]["a"]))
+        discard_probe(changed_issue)
+        self.provider.issues[0]["labels"] = ["consideration"]
+
+        self.provider.add_pr()
+        changed_pr = self.start()
+        self.assertFalse(changed_pr.receipt["repositories"]["a"]["incomplete_prior_cycle"])
+        self.assertEqual(changed_pr.receipt["repositories"]["a"]["selection_reason"], "review-required")
+        self.assertTrue(changed_pr.checks_required(changed_pr.receipt["repositories"]["a"]))
+        discard_probe(changed_pr)
+        self.provider.prs.clear()
+
+        self.resolved["values"]["max_issues"] = 9
+        changed_policy = self.start()
+        self.assertFalse(changed_policy.receipt["repositories"]["a"]["incomplete_prior_cycle"])
+        self.assertEqual(changed_policy.receipt["repositories"]["a"]["selection_reason"], "review-required")
+        self.assertTrue(changed_policy.checks_required(changed_policy.receipt["repositories"]["a"]))
+        discard_probe(changed_policy)
+        self.resolved["values"]["max_issues"] = 5
+
+        with patch.object(
+            self.provider,
+            "prepare",
+            side_effect=lambda repo, run_id, wt: {
+                **FakeProvider.prepare(self.provider, repo, run_id, wt),
+                "head": "c" * 40,
+            },
+        ):
+            changed_head = self.start()
+            self.assertFalse(changed_head.receipt["repositories"]["a"]["incomplete_prior_cycle"])
+            self.assertEqual(changed_head.receipt["repositories"]["a"]["selection_reason"], "review-required")
+            self.assertEqual(changed_head.required_reports(changed_head.receipt["repositories"]["a"]), [PERSONA])
+            self.assertTrue(changed_head.checks_required(changed_head.receipt["repositories"]["a"]))
+            discard_probe(changed_head)
 
     def test_review_only_without_fix_cap_and_compact_output(self):
         self.resolved["values"]["delivery"] = "review"

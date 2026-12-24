@@ -94,7 +94,10 @@ STATE_FORMAT = 1
 OUTCOME_PERSONA = "operational-outcome-review"
 # Selection reason of a repository whose code review is current and which is reviewed for outcomes alone.
 OUTCOME_ONLY = "outcome-review-only"
-HISTORICAL_ONLY = "historical-review-only"
+# Selection reason of a repository whose code review is current and which stays selected only for carried pending work.
+PENDING_ONLY = "pending-work-only"
+# Owner-held issue statuses do not keep an unchanged repository pending for re-review or repair.
+HELD_ISSUE_STATUSES = frozenset({"consideration", "blocked"})
 HOST_ENVIRONMENT = "REVIEW_CYCLE_HOST_APPLICATION"
 # The judgments a record request states; record validates against these and record-template names them.
 RECORD_STATUSES = ("no-op", "deferred", "pr-open", "merged")
@@ -115,8 +118,8 @@ def host_identity(argument, environment):
 
 
 def code_review_selected(state):
-    """Whether a run selected this repository for its code review personas, not for outcomes alone."""
-    return state["selected"] and state.get("selection_reason") not in {OUTCOME_ONLY, HISTORICAL_ONLY}
+    """Whether a run selected this repository for code review personas, not outcomes or carried pending alone."""
+    return state["selected"] and state.get("selection_reason") not in {OUTCOME_ONLY, PENDING_ONLY}
 
 
 def unended(receipt):
@@ -905,26 +908,31 @@ class Cycle:
                     state["fingerprint"] = self.fingerprint(repo, prepared)
                     state["preparation"] = "ready"
                     if mode != "intake" and self.values["selection"] == "changed-or-pending" and previous is not None:
-                        state["selected"] = (
+                        review_needed = (
                             previous["fingerprint"] != state["fingerprint"]
-                            or bool(previous["pending"])
                             or previous["retry_required"]
                             or rid in unsettled
                             or rid in interrupted_repositories
                         )
-                    state["selection_reason"] = (
-                        "review-required" if state["selected"] else "unchanged-without-pending-work"
-                    )
-                    if "architecture_group" in state and not state["selected"]:
-                        state["selected"] = True
-                        state["selection_reason"] = "architecture-snapshot"
-                    if not state["selected"] and "lab-technician" in repo["values"]["personas"]:
-                        state["selected"] = True
-                        state["selection_reason"] = HISTORICAL_ONLY
-                    if not state["selected"] and OUTCOME_PERSONA in repo["values"]["personas"]:
-                        # Outcomes accrue without a commit: this persona alone reviews an otherwise current repository.
-                        state["selected"] = True
-                        state["selection_reason"] = OUTCOME_ONLY
+                        pending_carried = bool(previous["pending"]) or bool(previous.get("backlog_pending"))
+                        if review_needed:
+                            state["selected"] = True
+                            state["selection_reason"] = "review-required"
+                        elif "architecture_group" in state:
+                            state["selected"] = True
+                            state["selection_reason"] = "architecture-snapshot"
+                        elif pending_carried:
+                            state["selected"] = True
+                            state["selection_reason"] = PENDING_ONLY
+                        elif OUTCOME_PERSONA in repo["values"]["personas"]:
+                            # Outcomes accrue without a commit: this persona alone reviews a current repository.
+                            state["selected"] = True
+                            state["selection_reason"] = OUTCOME_ONLY
+                        else:
+                            state["selected"] = False
+                            state["selection_reason"] = "unchanged-without-pending-work"
+                    else:
+                        state["selection_reason"] = "review-required"
                     if state["selected"]:
                         self.provider.create_worktree(repo, prepared)
                     else:
@@ -1216,7 +1224,7 @@ class Cycle:
             item["model_assignments"] = repo["configuration"]["model_assignments"]
             if rid in self.receipt["records"]:
                 item["result"] = self.receipt["records"][rid]["status"]
-            if "checks" in repo["configuration"]["values"]:
+            if "checks" in repo["configuration"]["values"] and (self.checks_required(repo) or "check_results" in repo):
                 item["checks"] = []
                 for check in repo["configuration"]["values"]["checks"]:
                     entry = {"id": check["id"], "state": "not-run", "setup": "not-attempted", "test": "not-run"}
@@ -1527,15 +1535,28 @@ class Cycle:
     def required_reports(self, repo):
         if self.mode == "intake":
             return ["investigator"]
-        if repo.get("selection_reason") == HISTORICAL_ONLY:
-            return [
-                persona
-                for persona in repo["configuration"]["values"]["personas"]
-                if persona in {"lab-technician", OUTCOME_PERSONA}
-            ]
+        if repo.get("selection_reason") == PENDING_ONLY:
+            return [OUTCOME_PERSONA] if OUTCOME_PERSONA in repo["configuration"]["values"]["personas"] else []
         if repo.get("selection_reason") == OUTCOME_ONLY:
             return [OUTCOME_PERSONA]
         return repo["configuration"]["values"]["personas"]
+
+    def checks_required(self, repo):
+        return (
+            "checks" in repo["configuration"]["values"]
+            and repo["preparation"] == "ready"
+            and repo.get("selection_reason") not in {OUTCOME_ONLY, PENDING_ONLY}
+        )
+
+    def checks_complete(self, repo):
+        if not self.checks_required(repo):
+            return True
+        try:
+            results = self.verify_checks(repo, deferred=False)
+            coverage = self.check_coverage(repo, results)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+            return False
+        return coverage is not None and all(item["state"] == "passed" for item in coverage)
 
     def check_result(self, repo, check):
         atom = repo["check_results"][check["id"]]
@@ -1543,7 +1564,7 @@ class Cycle:
         return checks.validate(self.run_dir / atom["path"], repo["worktree"], check)
 
     def verify_checks(self, repo, deferred):
-        if deferred or "checks" not in repo["configuration"]["values"] or repo["preparation"] != "ready":
+        if deferred or not self.checks_required(repo):
             return None
         declared = repo["configuration"]["values"]["checks"]
         require(
@@ -2621,7 +2642,25 @@ class Cycle:
                     if "final_review" in pr:
                         report = pr["final_review"]["report"]
                         require(self.artifact(report["path"]) == report, "final review report changed after recording")
-            backlog_pending = any(item["status"] == "pending" for item in record["issue_backlog"])
+            issue_statuses = (
+                {
+                    item["number"]: self.receipt["issue_holds"].get(
+                        gate.issue_key(
+                            repo["repository_identity"]["host"],
+                            repo["repository_identity"]["name"],
+                            item["number"],
+                        )
+                    )
+                    or gate.status(item)
+                    for item in record["issue_snapshot"]
+                }
+                if record["issue_snapshot"]
+                else {}
+            )
+            backlog_pending = any(
+                item["status"] == "pending" and issue_statuses.get(item["number"]) not in HELD_ISSUE_STATUSES
+                for item in record["issue_backlog"]
+            )
             has_deferred |= backlog_pending
             has_deferred |= (
                 record["status"] == "deferred"
@@ -2673,31 +2712,56 @@ class Cycle:
             pending = {item["id"]: dict(item) for item in pending + new_issues + backlog}
             if "architecture" in self.receipt:
                 architecture.carry_forward(self, rid, record, pending)
-            if repo.get("selection_reason") in {OUTCOME_ONLY, HISTORICAL_ONLY}:
-                # The code review baseline belongs to the run that reviewed the code: its fingerprint,
-                # retry state and run stay as they are. Only work this run produced is added.
+            has_carryover = (
+                any(item["status"] == "pending" for item in record["issue_backlog"])
+                or bool(record["deferred_findings"])
+                or bool(record["pending"])
+                or any(item["status"] == "deferred" for item in record["issues"])
+            )
+            head_matches = repo["preparation"] == "ready" and (
+                record.get("reviewed_head", repo["head"]) == repo["head"]
+                if repo.get("selection_reason") == PENDING_ONLY
+                else record.get("reviewed_head") == repo["head"]
+            )
+            review_complete = (
+                head_matches
+                and set(record["reports"]) == set(self.required_reports(repo))
+                and not checks_deferred
+                and self.checks_complete(repo)
+                and not provider_failed
+                and not delivery_deferred
+                and not completion_pending
+                and (record["status"] != "deferred" or has_carryover)
+            )
+            if repo.get("selection_reason") in {OUTCOME_ONLY, PENDING_ONLY}:
+                # The code review baseline belongs to the run that reviewed the code: its fingerprint
+                # and last_run stay as they are. Only work this run produced or retained updates here.
                 prior = ledger["repositories"][rid]
                 kept = {pr["number"]: pr for pr in prior["awaiting_prs"]}
                 kept.update({pr["number"]: pr for pr in awaiting_prs})
-                ledger["repositories"][rid] = {
-                    **prior,
-                    "pending": list(pending.values()),
-                    "awaiting_prs": list(kept.values()),
-                }
-            elif (
-                checks_deferred
-                or completion_pending
-                or delivery_deferred
-                or provider_failed
-                or backlog_pending
-                or record["status"] == "deferred"
-                or record["deferred_findings"]
-                or any(item["status"] == "deferred" for item in record["issues"])
-            ):
+                if repo.get("selection_reason") == PENDING_ONLY:
+                    if latest is not None:
+                        open_numbers = {pr["number"] for pr in latest}
+                        kept = {number: pr for number, pr in kept.items() if number in open_numbers}
+                    ledger["repositories"][rid] = {
+                        **prior,
+                        "pending": list(pending.values()),
+                        "backlog_pending": backlog_pending,
+                        "awaiting_prs": list(kept.values()),
+                        "retry_required": prior["retry_required"] or not review_complete,
+                    }
+                else:
+                    ledger["repositories"][rid] = {
+                        **prior,
+                        "pending": list(pending.values()),
+                        "awaiting_prs": list(kept.values()),
+                    }
+            elif not review_complete:
                 prior = ledger["repositories"].get(rid)
                 ledger["repositories"][rid] = {
                     "fingerprint": prior["fingerprint"] if prior is not None else None,
                     "pending": list(pending.values()),
+                    "backlog_pending": backlog_pending,
                     "awaiting_prs": awaiting_prs,
                     "retry_required": True,
                     "last_run": self.run_id,
@@ -2718,6 +2782,7 @@ class Cycle:
                 ledger["repositories"][rid] = {
                     "fingerprint": self.fingerprint(repo["configuration"], expected),
                     "pending": list(pending.values()),
+                    "backlog_pending": backlog_pending,
                     "awaiting_prs": awaiting_prs,
                     "retry_required": changed_during_review,
                     "last_run": self.run_id,
@@ -2772,6 +2837,8 @@ class Cycle:
                         if key not in observed_requirements or item != observed_requirements[key]:
                             requirements[key] = item
                     proposed["delivery_requirements"] = list(requirements.values())
+                    if live.get("backlog_pending") and not (observed and observed.get("backlog_pending")):
+                        proposed["backlog_pending"] = True
                     proposed["retry_required"] = True
                     has_deferred = True
                 current["repositories"][rid] = proposed
