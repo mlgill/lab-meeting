@@ -56,7 +56,7 @@ def main():
         prefix = f"lab_meeting-{version}/"
         source_info = BytesParser().parsebytes(archive.extractfile(prefix + "PKG-INFO").read())
         source_payload = payload | {
-            name: (root / name).read_bytes() for name in ("pyproject.toml", "src/lab_meeting/__init__.py")
+            name: (root / name).read_bytes() for name in ("pyproject.toml", "src/lab_meeting/__init__.py", ".gitignore")
         }
         expected = {prefix + name for name in source_payload} | {prefix + "PKG-INFO"}
         actual = {member.name for member in archive if member.isfile()}

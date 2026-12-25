@@ -2,11 +2,13 @@
 
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
+## Unreleased
+
 ## 0.14.14
 
 - Correct verified pending issue locators after repository recuts without changing completed receipts or held work.
-- Distribute the complete plugin on PyPI with native host installation routes and deliberate version-release publishing.
-- Run evaluation tests from installation paths containing spaces.
+- Distribute the complete plugin on PyPI (`lab-meeting`, zero runtime dependencies, no CLI) with native Claude Code, Codex, and Antigravity installation routes and verification-gated publishing on stable `vX.Y.Z` GitHub releases.
+- Decode the plugin root URL with `fileURLToPath` in the behavioral evaluation harness test (`plugins/lab-meeting/evals/behavior/runner.test.mjs`) so it runs from installation paths containing spaces.
 
 ## 0.14.13
 

@@ -18,7 +18,7 @@ Repository = "https://github.com/mlgill/lab-meeting"
 Issues = "https://github.com/mlgill/lab-meeting/issues"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/plugins", "/.agents", "/.claude-plugin", "/docs", "/tools", "/README.md", "/CHANGELOG.md", "/LICENSE", "/ruff.toml", "/pyproject.toml"]
+include = ["/src", "/plugins", "/.agents", "/.claude-plugin", "/docs", "/tools", "/README.md", "/CHANGELOG.md", "/LICENSE", "/ruff.toml", "/pyproject.toml", "/.gitignore"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lab_meeting"]
