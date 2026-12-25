@@ -55,7 +55,14 @@ def main():
     with tarfile.open(source) as archive:
         prefix = f"lab_meeting-{version}/"
         source_info = BytesParser().parsebytes(archive.extractfile(prefix + "PKG-INFO").read())
-        for name, content in payload.items():
+        source_payload = payload | {
+            name: (root / name).read_bytes() for name in ("pyproject.toml", "src/lab_meeting/__init__.py")
+        }
+        expected = {prefix + name for name in source_payload} | {prefix + "PKG-INFO"}
+        actual = {member.name for member in archive if member.isfile()}
+        if actual != expected or any(not member.isfile() for member in archive):
+            raise SystemExit(f"Source files differ: missing={expected - actual}, extra={actual - expected}")
+        for name, content in source_payload.items():
             if archive.extractfile(prefix + name).read() != content:
                 raise SystemExit(f"Source distribution content differs: {name}")
     for info in (wheel_info, source_info):
@@ -63,6 +70,12 @@ def main():
             raise SystemExit("Unexpected distribution metadata or dependencies")
         if info["License-Expression"] != "CC-BY-NC-SA-4.0":
             raise SystemExit("Unexpected distribution license")
+        if set(info.get_all("License-File", [])) != {
+            "LICENSE",
+            "plugins/lab-meeting/LICENSE",
+            "plugins/lab-meeting/THIRD_PARTY_NOTICES.md",
+        }:
+            raise SystemExit("Missing distribution license or credit metadata")
     print(f"Verified lab-meeting {version}: {len(payload)} preserved files in wheel and source distribution")
 
 

@@ -71,7 +71,7 @@ codex plugin add lab-meeting@lab-meeting
 agy plugin install "$LAB_MEETING_ROOT/plugins/lab-meeting"
 ```
 
-Keep the virtual environment while the host uses its installed plugin files. Start a new host session after installation.
+Keep the virtual environment while your host points to that local marketplace or its files. Start a new session afterward.
 
 ## Requirements
 

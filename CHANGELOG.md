@@ -2,9 +2,11 @@
 
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
-## Unreleased
+## 0.14.14
 
 - Correct verified pending issue locators after repository recuts without changing completed receipts or held work.
+- Distribute the complete plugin on PyPI with native host installation routes and deliberate version-release publishing.
+- Run evaluation tests from installation paths containing spaces.
 
 ## 0.14.13
 

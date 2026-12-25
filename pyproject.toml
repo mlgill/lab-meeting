@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lab-meeting"
-version = "0.14.13"
+version = "0.14.14"
 description = "Code review personas and bounded review cycles for Claude Code, Codex, and Antigravity"
 readme = "README.md"
 requires-python = ">=3.11"

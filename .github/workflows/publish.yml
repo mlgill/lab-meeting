@@ -45,10 +45,10 @@ jobs:
           fi
       - name: Test the installed distribution
         run: |
-          uv venv --python 3.11 "$RUNNER_TEMP/lab-meeting-install"
-          uv pip install --python "$RUNNER_TEMP/lab-meeting-install/bin/python" --no-deps dist/*.whl
-          ROOT=$("$RUNNER_TEMP/lab-meeting-install/bin/python" -c 'from importlib.resources import files; print(files("lab_meeting"))')
-          "$RUNNER_TEMP/lab-meeting-install/bin/python" -m unittest discover -s "$ROOT/plugins/lab-meeting/tests" -v
+          uv venv --python 3.11 "$RUNNER_TEMP/lab meeting install"
+          uv pip install --python "$RUNNER_TEMP/lab meeting install/bin/python" --no-deps dist/*.whl
+          ROOT=$("$RUNNER_TEMP/lab meeting install/bin/python" -c 'from importlib.resources import files; print(files("lab_meeting"))')
+          "$RUNNER_TEMP/lab meeting install/bin/python" -m unittest discover -s "$ROOT/plugins/lab-meeting/tests" -v
           node --test "$ROOT/plugins/lab-meeting/evals/behavior/runner.test.mjs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
