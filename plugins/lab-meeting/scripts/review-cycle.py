@@ -2986,16 +2986,19 @@ def check_request(request):
     require(not problems, f"{op} request " + "; ".join(problems))
 
 
-
 def reconcile_locator(config, job, request):
     """Correct one pending provider locator; completed run receipts remain immutable."""
-    require(set(request) == {"repository", "root", "from_url", "to_url", "repository_id", "evidence"},
-            "locator request requires repository/root/from_url/to_url/repository_id/evidence")
+    require(
+        set(request) == {"repository", "root", "from_url", "to_url", "repository_id", "evidence"},
+        "locator request requires repository/root/from_url/to_url/repository_id/evidence",
+    )
     require(type(request["evidence"]) is str and request["evidence"].strip(), "give mapping evidence")
+
     def locator(url):
         match = re.fullmatch(r"https://([^/]+)/([^/]+/[^/]+)/issues/([1-9][0-9]*)", url)
         require(match is not None, "give fully qualified issue URLs")
         return match[1].lower(), match[2], int(match[3])
+
     old = locator(request["from_url"])
     new = locator(request["to_url"])
     resolved = load_resolver(Path(__file__).resolve().parents[1])(Path(config), job)
@@ -3004,11 +3007,17 @@ def reconcile_locator(config, job, request):
     remote = matches[0]["values"]["remote"]
     provider = Provider()
     identity = provider.repository_identity(remote)
-    require(type(request["repository_id"]) is int and identity["id"] == request["repository_id"]
-            and (identity["host"], identity["name"]) == new[:2], "current repository identity mismatch")
+    require(
+        type(request["repository_id"]) is int
+        and identity["id"] == request["repository_id"]
+        and (identity["host"], identity["name"]) == new[:2],
+        "current repository identity mismatch",
+    )
     target = provider.reference(*new)
-    require(target is not None and target["state"] == "open" and gate.status(target) == "ready",
-            "current issue must be open and ready")
+    require(
+        target is not None and target["state"] == "open" and gate.status(target) == "ready",
+        "current issue must be open and ready",
+    )
     state = job_state(config, job, resolver=lambda *_: resolved)
     path = state / f"ledger-v2-{digest(job)[:20]}.json"
     with bookkeeping(state):
@@ -3027,8 +3036,14 @@ def reconcile_locator(config, job, request):
             pending[field] = list(dict.fromkeys(new[2] if n == old[2] else n for n in pending[field]))
         pending["locator_history"] = [*history, {**request, "at": now()}]
         write_json(path, ledger)
-    return {"status": "reconciled", "root": request["root"], "from_url": request["from_url"],
-            "to_url": request["to_url"], "repository_identity": identity}
+    return {
+        "status": "reconciled",
+        "root": request["root"],
+        "from_url": request["from_url"],
+        "to_url": request["to_url"],
+        "repository_identity": identity,
+    }
+
 
 def emit(value):
     print(json.dumps(value, sort_keys=True), flush=True)
@@ -3061,13 +3076,20 @@ def main():
     cycle = None
     try:
         require(
-            args.mode in {"op", "reconcile-locator"} or (args.request is None and args.request_file is None and not args.take_over),
+            args.mode in {"op", "reconcile-locator"}
+            or (args.request is None and args.request_file is None and not args.take_over),
             "a request, --request-file and --take-over apply to op only",
         )
         if args.mode == "reconcile-locator":
-            require(args.run_id is None and args.request is None and args.request_file is not None
-                    and args.repository is None and args.host_application is None and not args.take_over,
-                    "reconcile-locator takes only config/job/request-file")
+            require(
+                args.run_id is None
+                and args.request is None
+                and args.request_file is not None
+                and args.repository is None
+                and args.host_application is None
+                and not args.take_over,
+                "reconcile-locator takes only config/job/request-file",
+            )
             emit(reconcile_locator(args.config, args.job, json.loads(Path(args.request_file).read_text())))
         elif args.mode == "preview-architecture":
             require(args.run_id is None and args.repository is None, "preview takes the entire configured job")

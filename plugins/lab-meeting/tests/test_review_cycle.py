@@ -1020,17 +1020,20 @@ class CycleTests(unittest.TestCase):
 
     def test_migrated_ticket_can_be_selected_without_changing_receipts_or_held_work(self):
         cycle = self.start()
-        state = cycle.state
         receipt = (cycle.run_dir / "receipt.json").read_bytes()
         root = {"id": "backup-lock", "repository": "a", "lane": "regular", "new_issue_numbers": [54]}
         held = {"id": "vendor", "new_issue_numbers": [99]}
         ledger = {"schema_version": 1, "repositories": {"a": {"pending": [root, held]}}}
         CYCLE.write_json(cycle.ledger_path, ledger)
         self.provider.add_issue(30)
-        request = {"repository": "a", "root": "backup-lock",
-                   "from_url": "https://github.com/owner/archive/issues/54",
-                   "to_url": "https://github.com/owner/a/issues/30", "repository_id": 1,
-                   "evidence": "Owner verified the archive-to-current mapping"}
+        request = {
+            "repository": "a",
+            "root": "backup-lock",
+            "from_url": "https://github.com/owner/archive/issues/54",
+            "to_url": "https://github.com/owner/a/issues/30",
+            "repository_id": 1,
+            "evidence": "Owner verified the archive-to-current mapping",
+        }
         path = self.root / "locator.json"
         path.write_text(json.dumps(request))
         self.provider.issues[0]["labels"] = ["blocked"]
@@ -1048,8 +1051,9 @@ class CycleTests(unittest.TestCase):
         self.assertEqual((cycle.run_dir / "receipt.json").read_bytes(), receipt)
         cycle.receipt["architecture"] = {"group": "fixture", "reservations": {}}
         cycle.receipt["repositories"]["a"]["prior_pending"] = corrected
-        CYCLE.architecture.validate_root(cycle, {"id": "backup-lock", "repository": "a", "lane": "regular",
-                                                 "existing_issue_numbers": [30]})
+        CYCLE.architecture.validate_root(
+            cycle, {"id": "backup-lock", "repository": "a", "lane": "regular", "existing_issue_numbers": [30]}
+        )
         code, reply = self.command("reconcile-locator", "--request-file", str(path))
         self.assertEqual((code, reply["status"]), (0, "already-reconciled"))
 
