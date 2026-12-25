@@ -3027,6 +3027,14 @@ def reconcile_locator(config, job, request):
         require(len(roots) == 1, "pending root is missing or ambiguous")
         pending = roots[0]
         require("primary_delivery" not in pending, "delivery references require delivery reconciliation")
+        require(
+            not any(
+                other["id"] != request["root"]
+                and new[2] in (*other.get("new_issue_numbers", []), *other.get("existing_issue_numbers", []))
+                for other in entry["pending"]
+            ),
+            "new locator is already retained by another pending root",
+        )
         history = pending.get("locator_history", [])
         if history and all(history[-1][k] == request[k] for k in request):
             return {"status": "already-reconciled", "root": request["root"]}
@@ -3061,7 +3069,7 @@ def main():
     parser.add_argument("--job", required=True)
     parser.add_argument("--repository", help="Explicit configured owner repository for intake mode only")
     parser.add_argument("--run-id", help="Run to operate on (op, required) or inspect (status, optional)")
-    parser.add_argument("--request-file", help="With op: file holding the JSON request")
+    parser.add_argument("--request-file", help="With op or reconcile-locator: file holding the JSON request")
     parser.add_argument(
         "--host-application",
         help=f"Host application starting this run (see assistant adapters); "
@@ -3078,7 +3086,7 @@ def main():
         require(
             args.mode in {"op", "reconcile-locator"}
             or (args.request is None and args.request_file is None and not args.take_over),
-            "a request, --request-file and --take-over apply to op only",
+            "requests apply to op or reconcile-locator; --take-over applies to op only",
         )
         if args.mode == "reconcile-locator":
             require(

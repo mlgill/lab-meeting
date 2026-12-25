@@ -1077,11 +1077,29 @@ class CycleTests(unittest.TestCase):
         path = self.root / "locator.json"
         path.write_text(json.dumps(request))
         self.provider.issues[-1]["labels"] = ["blocked"]
-        self.provider.issues[-1]["labels"] = ["blocked"]
         code, _ = self.command("reconcile-locator", "--request-file", str(path))
         self.assertEqual(code, 2)
         self.assertEqual(CYCLE.read_ledger(first.ledger_path), ledger_before)
         self.provider.issues[-1]["labels"] = ["ready"]
+        # An eligible destination already owned by another root cannot be rebound.
+        self.provider.issues[0]["labels"] = ["ready"]
+        path.write_text(json.dumps({**request, "to_url": "https://github.com/owner/a/issues/99"}))
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 2)
+        self.assertIn("already retained by another pending root", reply["error"])
+        self.assertEqual(CYCLE.read_ledger(first.ledger_path), ledger_before)
+        self.provider.issues[0]["labels"] = ["blocked"]
+        path.write_text(json.dumps(request))
+        # Existing delivery provenance must not be rewritten by locator correction.
+        delivery_ledger = copy.deepcopy(ledger_before)
+        delivery_root = next(p for p in delivery_ledger["repositories"]["a"]["pending"] if p["id"] == "backup-lock")
+        delivery_root["primary_delivery"] = {"number": 1, "head": "b" * 40}
+        CYCLE.write_json(first.ledger_path, delivery_ledger)
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 2)
+        self.assertIn("delivery references require delivery reconciliation", reply["error"])
+        self.assertEqual(CYCLE.read_ledger(first.ledger_path), delivery_ledger)
+        CYCLE.write_json(first.ledger_path, ledger_before)
         code, reply = self.command("reconcile-locator", "--request-file", str(path))
         self.assertEqual(code, 0, reply)
         corrected = CYCLE.read_ledger(first.ledger_path)["repositories"]["a"]["pending"]
