@@ -44,6 +44,9 @@ class FakeProvider:
         self.checks = []
         self.default_head = SHA
 
+    def repository_identity(self, remote):
+        return copy.deepcopy(self.identities[remote.removesuffix(".git").rsplit("/", 1)[1]])
+
     def prepare(self, repo, run_id, worktree):
         self.prepared.append(repo["id"])
         if repo["id"] in self.failed:
@@ -1014,6 +1017,41 @@ class CycleTests(unittest.TestCase):
         code, reply = self.command("op", "--run-id", cycle.run_id, json.dumps(companion))
         self.assertEqual(code, 2)
         self.assertIn("blocked", reply["error"])
+
+    def test_migrated_ticket_can_be_selected_without_changing_receipts_or_held_work(self):
+        cycle = self.start()
+        state = cycle.state
+        receipt = (cycle.run_dir / "receipt.json").read_bytes()
+        root = {"id": "backup-lock", "repository": "a", "lane": "regular", "new_issue_numbers": [54]}
+        held = {"id": "vendor", "new_issue_numbers": [99]}
+        ledger = {"schema_version": 1, "repositories": {"a": {"pending": [root, held]}}}
+        CYCLE.write_json(cycle.ledger_path, ledger)
+        self.provider.add_issue(30)
+        request = {"repository": "a", "root": "backup-lock",
+                   "from_url": "https://github.com/owner/archive/issues/54",
+                   "to_url": "https://github.com/owner/a/issues/30", "repository_id": 1,
+                   "evidence": "Owner verified the archive-to-current mapping"}
+        path = self.root / "locator.json"
+        path.write_text(json.dumps(request))
+        self.provider.issues[0]["labels"] = ["blocked"]
+        code, _ = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 2)
+        self.assertEqual(CYCLE.read_ledger(cycle.ledger_path), ledger)
+        self.provider.issues[0]["labels"] = ["ready"]
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 0, reply)
+        corrected = CYCLE.read_ledger(cycle.ledger_path)["repositories"]["a"]["pending"]
+        self.assertEqual(corrected[0]["id"], root["id"])
+        self.assertEqual(corrected[0]["new_issue_numbers"], [30])
+        self.assertEqual(corrected[0]["locator_history"][0]["from_url"], request["from_url"])
+        self.assertEqual(corrected[1], held)
+        self.assertEqual((cycle.run_dir / "receipt.json").read_bytes(), receipt)
+        cycle.receipt["architecture"] = {"group": "fixture", "reservations": {}}
+        cycle.receipt["repositories"]["a"]["prior_pending"] = corrected
+        CYCLE.architecture.validate_root(cycle, {"id": "backup-lock", "repository": "a", "lane": "regular",
+                                                 "existing_issue_numbers": [30]})
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual((code, reply["status"]), (0, "already-reconciled"))
 
     def test_global_cap_duplicates_and_selection_freeze(self):
         cycle = self.start()
