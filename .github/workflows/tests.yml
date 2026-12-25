@@ -26,3 +26,7 @@ jobs:
         run: |
           node --version
           node --test plugins/lab-meeting/evals/behavior/runner.test.mjs
+      - name: Build and verify distributions
+        run: |
+          uv build
+          uv run --no-project tools/verify-distribution.py dist

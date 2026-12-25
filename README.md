@@ -46,6 +46,33 @@ codex plugin add lab-meeting@lab-meeting
 agy plugin install ./plugins/lab-meeting
 ```
 
+### From PyPI
+
+The Python distribution contains the same complete plugin, documentation, and evaluation fixtures. It adds no command-line tool or Python dependencies. Install it into a virtual environment and register it with your host:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install lab-meeting
+LAB_MEETING_ROOT="$(.venv/bin/python -c 'from importlib.resources import files; print(files("lab_meeting"))')"
+```
+
+Then use the commands for your host:
+
+```bash
+# Claude Code
+claude plugin marketplace add "$LAB_MEETING_ROOT"
+claude plugin install lab-meeting@lab-meeting
+
+# Codex
+codex plugin marketplace add "$LAB_MEETING_ROOT"
+codex plugin add lab-meeting@lab-meeting
+
+# Antigravity
+agy plugin install "$LAB_MEETING_ROOT/plugins/lab-meeting"
+```
+
+Keep the virtual environment while the host uses its installed plugin files. Start a new host session after installation.
+
 ## Requirements
 
 | Tool | Version | Used for |

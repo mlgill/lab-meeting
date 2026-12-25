@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling==1.30.1"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lab-meeting"
+version = "0.14.13"
+description = "Code review personas and bounded review cycles for Claude Code, Codex, and Antigravity"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "CC-BY-NC-SA-4.0"
+license-files = ["LICENSE", "plugins/lab-meeting/LICENSE", "plugins/lab-meeting/THIRD_PARTY_NOTICES.md"]
+authors = [{name = "Michelle Gill"}]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/mlgill/lab-meeting"
+Issues = "https://github.com/mlgill/lab-meeting/issues"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/plugins", "/.agents", "/.claude-plugin", "/docs", "/tools", "/README.md", "/CHANGELOG.md", "/LICENSE", "/ruff.toml", "/pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lab_meeting"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"plugins" = "lab_meeting/plugins"
+".agents" = "lab_meeting/.agents"
+".claude-plugin" = "lab_meeting/.claude-plugin"
+"docs" = "lab_meeting/docs"
+"tools" = "lab_meeting/tools"
+"README.md" = "lab_meeting/README.md"
+"CHANGELOG.md" = "lab_meeting/CHANGELOG.md"
+"LICENSE" = "lab_meeting/LICENSE"
+"ruff.toml" = "lab_meeting/ruff.toml"

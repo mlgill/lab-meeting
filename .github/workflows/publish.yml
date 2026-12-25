@@ -1,0 +1,75 @@
+name: Distribution rehearsal and PyPI publishing
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency: pypi-${{ github.ref }}
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'mlgill/lab-meeting' &&
+      (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the exact main commit and a stable release tag
+        if: github.event_name == 'release'
+        run: |
+          [[ "$GITHUB_REF_TYPE" == tag ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uvx ruff@0.17.7 check . && uvx ruff@0.17.7 format --check .
+      - run: uv build
+      - name: Verify package contents and release version
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.ref_name || '' }}
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            uv run --no-project tools/verify-distribution.py dist --tag "$RELEASE_TAG"
+          else
+            uv run --no-project tools/verify-distribution.py dist
+          fi
+      - name: Test the installed distribution
+        run: |
+          uv venv --python 3.11 "$RUNNER_TEMP/lab-meeting-install"
+          uv pip install --python "$RUNNER_TEMP/lab-meeting-install/bin/python" --no-deps dist/*.whl
+          ROOT=$("$RUNNER_TEMP/lab-meeting-install/bin/python" -c 'from importlib.resources import files; print(files("lab_meeting"))')
+          "$RUNNER_TEMP/lab-meeting-install/bin/python" -m unittest discover -s "$ROOT/plugins/lab-meeting/tests" -v
+          node --test "$ROOT/plugins/lab-meeting/evals/behavior/runner.test.mjs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: >-
+      github.event_name == 'release' && github.event.action == 'published' &&
+      !github.event.release.prerelease && github.repository == 'mlgill/lab-meeting'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
