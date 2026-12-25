@@ -2986,6 +2986,73 @@ def check_request(request):
     require(not problems, f"{op} request " + "; ".join(problems))
 
 
+def reconcile_locator(config, job, request):
+    """Correct one pending provider locator; completed run receipts remain immutable."""
+    require(
+        set(request) == {"repository", "root", "from_url", "to_url", "repository_id", "evidence"},
+        "locator request requires repository/root/from_url/to_url/repository_id/evidence",
+    )
+    require(type(request["evidence"]) is str and request["evidence"].strip(), "give mapping evidence")
+
+    def locator(url):
+        match = re.fullmatch(r"https://([^/]+)/([^/]+/[^/]+)/issues/([1-9][0-9]*)", url)
+        require(match is not None, "give fully qualified issue URLs")
+        return match[1].lower(), match[2], int(match[3])
+
+    old = locator(request["from_url"])
+    new = locator(request["to_url"])
+    resolved = load_resolver(Path(__file__).resolve().parents[1])(Path(config), job)
+    matches = [r for r in resolved["repositories"] if r["id"] == request["repository"]]
+    require(len(matches) == 1, "unknown configured repository")
+    remote = matches[0]["values"]["remote"]
+    provider = Provider()
+    identity = provider.repository_identity(remote)
+    require(
+        type(request["repository_id"]) is int
+        and identity["id"] == request["repository_id"]
+        and (identity["host"], identity["name"]) == new[:2],
+        "current repository identity mismatch",
+    )
+    target = provider.reference(*new)
+    require(
+        target is not None and target["state"] == "open" and gate.status(target) == "ready",
+        "current issue must be open and ready",
+    )
+    state = job_state(config, job, resolver=lambda *_: resolved)
+    path = state / f"ledger-v2-{digest(job)[:20]}.json"
+    with bookkeeping(state):
+        ledger = read_ledger(path)
+        entry = ledger["repositories"][request["repository"]]
+        roots = [p for p in entry["pending"] if p["id"] == request["root"]]
+        require(len(roots) == 1, "pending root is missing or ambiguous")
+        pending = roots[0]
+        require("primary_delivery" not in pending, "delivery references require delivery reconciliation")
+        require(
+            not any(
+                other["id"] != request["root"]
+                and new[2] in (*other.get("new_issue_numbers", []), *other.get("existing_issue_numbers", []))
+                for other in entry["pending"]
+            ),
+            "new locator is already retained by another pending root",
+        )
+        history = pending.get("locator_history", [])
+        if history and all(history[-1][k] == request[k] for k in request):
+            return {"status": "already-reconciled", "root": request["root"]}
+        fields = [k for k in ("new_issue_numbers", "existing_issue_numbers") if old[2] in pending.get(k, [])]
+        require(fields, "old locator is not retained by this pending root")
+        for field in fields:
+            pending[field] = list(dict.fromkeys(new[2] if n == old[2] else n for n in pending[field]))
+        pending["locator_history"] = [*history, {**request, "at": now()}]
+        write_json(path, ledger)
+    return {
+        "status": "reconciled",
+        "root": request["root"],
+        "from_url": request["from_url"],
+        "to_url": request["to_url"],
+        "repository_identity": identity,
+    }
+
+
 def emit(value):
     print(json.dumps(value, sort_keys=True), flush=True)
 
@@ -2994,7 +3061,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "mode",
-        choices=["manual", "scheduled", "intake", "op", "status", "preview-architecture"],
+        choices=["manual", "scheduled", "intake", "op", "status", "preview-architecture", "reconcile-locator"],
         help="manual, scheduled or intake starts a run; op performs one request on a run; status reads",
     )
     parser.add_argument("request", nargs="?", help="With op: the JSON request, unless --request-file gives it")
@@ -3002,7 +3069,7 @@ def main():
     parser.add_argument("--job", required=True)
     parser.add_argument("--repository", help="Explicit configured owner repository for intake mode only")
     parser.add_argument("--run-id", help="Run to operate on (op, required) or inspect (status, optional)")
-    parser.add_argument("--request-file", help="With op: file holding the JSON request")
+    parser.add_argument("--request-file", help="With op or reconcile-locator: file holding the JSON request")
     parser.add_argument(
         "--host-application",
         help=f"Host application starting this run (see assistant adapters); "
@@ -3017,10 +3084,22 @@ def main():
     cycle = None
     try:
         require(
-            args.mode == "op" or (args.request is None and args.request_file is None and not args.take_over),
-            "a request, --request-file and --take-over apply to op only",
+            args.mode in {"op", "reconcile-locator"}
+            or (args.request is None and args.request_file is None and not args.take_over),
+            "requests apply to op or reconcile-locator; --take-over applies to op only",
         )
-        if args.mode == "preview-architecture":
+        if args.mode == "reconcile-locator":
+            require(
+                args.run_id is None
+                and args.request is None
+                and args.request_file is not None
+                and args.repository is None
+                and args.host_application is None
+                and not args.take_over,
+                "reconcile-locator takes only config/job/request-file",
+            )
+            emit(reconcile_locator(args.config, args.job, json.loads(Path(args.request_file).read_text())))
+        elif args.mode == "preview-architecture":
             require(args.run_id is None and args.repository is None, "preview takes the entire configured job")
             host = host_identity(args.host_application, os.environ)
             require(host["value"] != "unknown", "preview requires explicit host application")

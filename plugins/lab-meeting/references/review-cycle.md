@@ -417,3 +417,11 @@ as a separate deferral; it alone does not retry source repair. Document withdraw
 or forbidden operations as unresolved, never passed, and require fresh authority
 before considering them again. Abort and
 interruption stay incomplete; busy/empty-selection paths require no assessments.
+
+## Correct a pending issue locator
+
+For an owner-supplied or explicitly owner-approved archive-to-current mapping, use `review-cycle.py reconcile-locator --config CONFIG --job JOB --request-file FILE`. Scheduled and unattended runs must not invent or derive mappings. The request contains `repository` (configured alias), `root`, fully qualified `from_url` and `to_url`, current numeric `repository_id`, and `evidence` explaining the mapping.
+
+The command verifies the current repository identity and open/ready issue. It refuses roots carrying `primary_delivery` and target numbers retained by another pending root. It corrects only that root's locator in the current ledger and retains the mapping in `locator_history`; repeating the exact request returns `already-reconciled` without rewriting it. Completed receipts, delivery records, other roots and issue statuses stay unchanged.
+
+This corrects bookkeeping; it does not select, complete or authorize a repair, or reopen an ended run. Verify the corrected root through ordinary selection and issue checks. A subsequent selection uses the current startup issue under `existing_issue_numbers` (for example, `[30]`), even when the ledger retains its historical `new_issue_numbers` field. Resolve verified locator bookkeeping rather than leaving an otherwise authorized repair deferred.

@@ -44,6 +44,9 @@ class FakeProvider:
         self.checks = []
         self.default_head = SHA
 
+    def repository_identity(self, remote):
+        return copy.deepcopy(self.identities[remote.removesuffix(".git").rsplit("/", 1)[1]])
+
     def prepare(self, repo, run_id, worktree):
         self.prepared.append(repo["id"])
         if repo["id"] in self.failed:
@@ -1014,6 +1017,107 @@ class CycleTests(unittest.TestCase):
         code, reply = self.command("op", "--run-id", cycle.run_id, json.dumps(companion))
         self.assertEqual(code, 2)
         self.assertIn("blocked", reply["error"])
+
+    def test_migrated_ticket_can_be_selected_without_changing_receipts_or_held_work(self):
+        self.rotation()
+        first = self.start("scheduled")
+        first.handle(self.snapshot(first))
+        for root in ("backup-lock", "vendor"):
+            first.handle({"op": "reserve-filing", "repository": "a", "id": root, "lane": "regular"})
+        self.provider.add_issue(54)
+        self.provider.add_issue(99)
+        first.handle({"op": "refresh-prs", "repository": "a"})
+        first.handle({"op": "select", "issues": [], "filing_numbers": {"backup-lock": 54, "vendor": 99}})
+        self.record(
+            first,
+            "a",
+            status="deferred",
+            reason="repair remains",
+            filed_issues=[54, 99],
+            issue_backlog=[
+                {"number": 54, "status": "pending", "reason": "repair remains"},
+                {"number": 99, "status": "pending", "reason": "awaiting owner decision"},
+            ],
+        )
+        self.record(first, "b")
+        first.finish()
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        receipt_path = first.run_dir / "receipt.json"
+        receipt = receipt_path.read_bytes()
+        self.provider.issues = [i for i in self.provider.issues if i["number"] != 54]
+        self.provider.add_issue(30)
+        selection = {
+            "op": "select",
+            "issues": [
+                {
+                    "id": "backup-lock",
+                    "repository": "a",
+                    "lane": "regular",
+                    "existing_issue_numbers": [30],
+                    "summary": "Repair backup lock",
+                }
+            ],
+        }
+        before = self.start("scheduled")
+        before.acquire_repair(["a"])
+        before.handle(self.snapshot(before))
+        with self.assertRaisesRegex(CYCLE.CycleError, "retain pending provider issue references"):
+            before.handle(selection)
+        before.close("incomplete", "fixture before correction")
+        ledger_before = CYCLE.read_ledger(first.ledger_path)
+        held = next(p for p in ledger_before["repositories"]["a"]["pending"] if p["id"] == "vendor")
+        request = {
+            "repository": "a",
+            "root": "backup-lock",
+            "from_url": "https://github.com/owner/archive/issues/54",
+            "to_url": "https://github.com/owner/a/issues/30",
+            "repository_id": 1,
+            "evidence": "Owner supplied the verified archive-to-current mapping",
+        }
+        path = self.root / "locator.json"
+        path.write_text(json.dumps(request))
+        self.provider.issues[-1]["labels"] = ["blocked"]
+        code, _ = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 2)
+        self.assertEqual(CYCLE.read_ledger(first.ledger_path), ledger_before)
+        self.provider.issues[-1]["labels"] = ["ready"]
+        # An eligible destination already owned by another root cannot be rebound.
+        self.provider.issues[0]["labels"] = ["ready"]
+        path.write_text(json.dumps({**request, "to_url": "https://github.com/owner/a/issues/99"}))
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 2)
+        self.assertIn("already retained by another pending root", reply["error"])
+        self.assertEqual(CYCLE.read_ledger(first.ledger_path), ledger_before)
+        self.provider.issues[0]["labels"] = ["blocked"]
+        path.write_text(json.dumps(request))
+        # Existing delivery provenance must not be rewritten by locator correction.
+        delivery_ledger = copy.deepcopy(ledger_before)
+        delivery_root = next(p for p in delivery_ledger["repositories"]["a"]["pending"] if p["id"] == "backup-lock")
+        delivery_root["primary_delivery"] = {"number": 1, "head": "b" * 40}
+        CYCLE.write_json(first.ledger_path, delivery_ledger)
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 2)
+        self.assertIn("delivery references require delivery reconciliation", reply["error"])
+        self.assertEqual(CYCLE.read_ledger(first.ledger_path), delivery_ledger)
+        CYCLE.write_json(first.ledger_path, ledger_before)
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual(code, 0, reply)
+        corrected = CYCLE.read_ledger(first.ledger_path)["repositories"]["a"]["pending"]
+        root = next(p for p in corrected if p["id"] == "backup-lock")
+        self.assertEqual(root["new_issue_numbers"], [30])
+        self.assertEqual(root["locator_history"][0]["from_url"], request["from_url"])
+        self.assertEqual(next(p for p in corrected if p["id"] == "vendor"), held)
+        after = self.start("scheduled")
+        after.acquire_repair(["a"])
+        after.handle(self.snapshot(after))
+        with self.assertRaisesRegex(CYCLE.CycleError, "blocked"):
+            after.handle(
+                {"op": "select", "issues": [{**selection["issues"][0], "id": "vendor", "existing_issue_numbers": [99]}]}
+            )
+        self.assertEqual(after.handle(selection)["count"], 1)
+        self.assertEqual(receipt_path.read_bytes(), receipt)
+        code, reply = self.command("reconcile-locator", "--request-file", str(path))
+        self.assertEqual((code, reply["status"]), (0, "already-reconciled"))
 
     def test_global_cap_duplicates_and_selection_freeze(self):
         cycle = self.start()
