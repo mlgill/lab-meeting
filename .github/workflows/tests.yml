@@ -22,6 +22,7 @@ jobs:
           uvx ruff@0.17.7 format --check .
       - name: Build and verify distributions
         run: |
+          uv run --no-project --python 3.11 python -m unittest discover -s plugins/lab-meeting/tests -p test_no_private_material.py -v
           uv build
           uv run --no-project tools/verify-distribution.py dist
       - name: Test the installed distribution
