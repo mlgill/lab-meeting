@@ -4,10 +4,11 @@ import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {cases} from './cases.mjs';
 import {prepare,freeze,adjudicate,compare} from './runner.mjs';
 
-const pluginRoot=resolve(new URL('../..',import.meta.url).pathname);
+const pluginRoot=resolve(fileURLToPath(new URL('../..',import.meta.url)));
 const settings={model:'fixture-model',reasoning:'explicit',tools:['exec_command'],graph:'unavailable',verification:'disposable-local-only',reviewer_id:'reviewer'};
 const observation={started_at:'2026-01-01T00:00:00Z',finished_at:'2026-01-01T00:01:00Z',elapsed_ms:60000,usage:null,usage_unavailable_reason:'deterministic fixture; no model executed',settings,hindsight_contaminated:false};
 const revision='a'.repeat(40);
