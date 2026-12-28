@@ -6,7 +6,7 @@
 [![Git 2.29+](https://img.shields.io/badge/Git-2.29%2B-F05032?logo=git&logoColor=white)](https://git-scm.com/)
 [![Hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-6E56CF)](#install)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555555)](#requirements)
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)](./LICENSE)
+[![License: Apache License 2.0 subject to the Commons Clause v1.0](https://img.shields.io/badge/license-Apache%202.0%20%2B%20Commons%20Clause%201.0-lightgrey)](./LICENSE)
 
 Six specialized code-review personas and a bounded, recurring review-and-repair cycle for **Claude Code**, **Codex**, and **Antigravity**.
 
@@ -253,6 +253,6 @@ A release updates `version` in [`pyproject.toml`](pyproject.toml), [`.claude-plu
 
 ## License and origin
 
-This repository is source-available under [CC BY-NC-SA 4.0](LICENSE): you may use, adapt and share it for noncommercial purposes, with attribution, under the same license. It is not open source, because the license forbids commercial use.
+This repository is source-available under the [Apache License 2.0 subject to the Commons Clause v1.0](LICENSE).
 
 The `structural-review` persona and its rubric are adapted from Cursor's MIT-licensed [Thermo-Nuclear Code Quality Review](https://github.com/cursor/plugins/tree/main/cursor-team-kit/skills/thermo-nuclear-code-quality-review) skill; [`THIRD_PARTY_NOTICES.md`](plugins/lab-meeting/THIRD_PARTY_NOTICES.md) reproduces its copyright and permission notice. Until version 0.14.0 the plugin was named `thermonuclear-code-review`, after that persona; the [changelog](CHANGELOG.md) describes the rename.

@@ -8,7 +8,7 @@ version = "0.14.14"
 description = "Code review personas and bounded review cycles for Claude Code, Codex, and Antigravity"
 readme = "README.md"
 requires-python = ">=3.11"
-license = "CC-BY-NC-SA-4.0"
+license = "LicenseRef-Apache-2.0-Commons-Clause-1.0"
 license-files = ["LICENSE", "plugins/lab-meeting/LICENSE", "plugins/lab-meeting/THIRD_PARTY_NOTICES.md"]
 authors = [{name = "Michelle Gill"}]
 dependencies = []
