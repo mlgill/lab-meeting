@@ -1,5 +1,7 @@
 # lab-meeting
 
+*Bikeshedding code for agents.*
+
 <img align="right" src="docs/assets/mascot.png" width="160" alt="Three little researchers reviewing a figure around a table">
 
 [![Python 3.11+ stdlib](https://img.shields.io/badge/Python-3.11%2B%20stdlib-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -14,11 +16,7 @@ Six specialized code-review personas and a bounded, recurring review-and-repair 
 - **Bounded multi-repo repair cycles:** A pure Python 3.11 standard-library launcher (`uv run --no-project`) prepares isolated detached Git worktrees with hooks disabled, enforces single-repairer POSIX `fcntl` locks and strict issue/PR ceilings (`max_filed_issues`, `max_issues`, `max_prs`), and gates merges on independent head-commit approval (`--match-head-commit`).
 - **Behavioral evaluation harness:** Includes offline Python/Node test suites and fixture-based agent calibration benchmarks under [`plugins/lab-meeting/evals/`](./plugins/lab-meeting/evals/README.md).
 
-**Companion projects:** Part of a suite of research and engineering agent plugins alongside **[readcube-mcp](https://github.com/mlgill/readcube-mcp)** (guarded MCP server for Papers by ReadCube) and **[literature-scout](https://github.com/mlgill/literature-scout)** (literature screening, metadata repair, and printable evidence briefs).
-
 ## Why "lab-meeting"
-
-We scientists can spend an entire lab meeting bikeshedding the colors in Figure 2. Naming this plugin took considerably less time.
 
 At a lab meeting, several people question your work, and each looks for a different kind of problem: one asks about the controls, another about the statistics, a third whether anyone could reproduce the result. You go away, fix what they found, and the group meets again the next week. The personas are the people around the table. The review cycle is the standing meeting: it reconvenes on a schedule, remembers what was left open last time, and limits how much gets fixed between meetings.
 
