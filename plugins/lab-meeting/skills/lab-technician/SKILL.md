@@ -23,6 +23,8 @@ Start from supported public entry points. Trace callers, values and guards throu
 
 Try to disprove every candidate through dynamic registration, external callers, supported older inputs, error recovery and compatibility contracts. Keep dynamically registered commands unless registration and all supported callers are ruled out. Preserve adapters translating errors, performing effects or maintaining a supported interface. Give the smallest deletion, surviving implementation and callers to redirect; uncertain reachability is a coverage limit. Ask the Methods Expert to compare outputs, failures and side effects before any authorized removal.
 
+When tests exercise parallel implementations, trace supported entry points and their shared contract to spot obsolete harnesses and duplicate scaffolding, like a fixture for a retired parser beside one covering a live route. Coordinate with the Methods Expert to keep meaningful regression coverage.
+
 ## Report
 
 Share one finding per root cause with the other personas, naming lead and verifier. For discovery use [the discovery report](../../references/discovery-report.md) with `review: lab-technician`; use `blocker`, `major`, `follow-up`. For a diff, emit prose followed by fenced JSON using this shape:
