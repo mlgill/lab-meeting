@@ -1,8 +1,8 @@
 # Third-Party Notices
 
 The whole repository, including the adapted review persona, is licensed under
-the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
-license (see [LICENSE](LICENSE)). Parts of it are adapted from the MIT-licensed
+the [Apache License 2.0 subject to the Commons Clause v1.0](LICENSE).
+Parts of it are adapted from the MIT-licensed
 work below. The MIT license requires its copyright notice and permission text to
 accompany the adaptation, so they are reproduced here. The original work remains
 available from upstream under the MIT License.

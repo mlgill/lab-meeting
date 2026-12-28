@@ -68,7 +68,7 @@ def main():
     for info in (wheel_info, source_info):
         if info["Name"] != "lab-meeting" or info["Version"] != version or info.get_all("Requires-Dist"):
             raise SystemExit("Unexpected distribution metadata or dependencies")
-        if info["License-Expression"] != "CC-BY-NC-SA-4.0":
+        if info["License-Expression"] != "LicenseRef-Apache-2.0-Commons-Clause-1.0":
             raise SystemExit("Unexpected distribution license")
         if set(info.get_all("License-File", [])) != {
             "LICENSE",
