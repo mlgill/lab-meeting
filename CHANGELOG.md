@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Reviewers now flag business rules that are hard to test in isolation and check which failures would go undetected before recommending that tests or fixtures be removed or combined.
+
 ## 0.14.14
 
 - Correct verified pending issue locators after repository recuts without changing completed receipts or held work.
