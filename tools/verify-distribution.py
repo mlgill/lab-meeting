@@ -8,7 +8,6 @@ import argparse
 import json
 import re
 import tarfile
-import tomllib
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
@@ -20,12 +19,13 @@ def main():
     parser.add_argument("--tag")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    # pyproject.toml takes the package version from the Codex manifest at build time.
+    version = json.loads((root / "plugins/lab-meeting/.codex-plugin/plugin.json").read_text())["version"]
     if args.tag is not None and (
         not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.tag) or args.tag != f"v{version}"
     ):
         raise SystemExit("Release tag must match the stable package version")
-    for host in ("claude", "codex", "antigravity"):
+    for host in ("claude", "antigravity"):
         manifest = root / f"plugins/lab-meeting/.{host}-plugin/plugin.json"
         if json.loads(manifest.read_text())["version"] != version:
             raise SystemExit(f"Plugin version mismatch: {host}")
