@@ -1,21 +1,38 @@
 # Optional static analysis
 
-Run from a checkout or the installed lab_meeting directory. Work in a fresh copy outside the package tree so dependencies never enter a build. The controller needs Node 22+. This installation was tested with Node 26.15.1, npm 11.21.3, uv 0.14.0 and CPython 3.11.15 on macOS. The local CLI is the repository version (private package 0.0.0). No client login or model call is involved.
+## Python without Node
+
+From this branch's checkout, use a fresh Python 3.11+ environment. The extra is unreleased. Install from this checkout or its wheel so pip cannot select an older package with the same version.
+
+```sh
+venv=$(mktemp -d)
+python3 -m venv "$venv"
+"$venv/bin/python" -m pip install '.[eval]'
+"$venv/bin/python" -I -m lab_meeting.eval tools/verify-distribution.py
+```
+
+The Python API is `from lab_meeting.eval import measure` followed by `measure(source_text)`. The module prints JSON for one Python file. The [eval] extra pins Radon 6.0.1, colorama 0.4.6, mando 0.7.1 and six 1.17.0. A plain install has zero runtime dependencies and creates no scripts. Neither install uses npm. For a local wheel and fully hashed dependencies, use the following in a fresh venv after building into an empty dist directory.
+
+```sh
+wheelhouse=$(mktemp -d)
+python -m pip download --only-binary=:all: --require-hashes -r tools/eval/analyzers/requirements.txt -d "$wheelhouse"
+python -m pip install --no-index --find-links=dist --find-links="$wheelhouse" 'lab-meeting[eval]'
+```
+
+## Optional JavaScript analysis
+
+Use Node 22+ for native JavaScript analysis and the existing evaluation controller. This procedure was tested with Node 26.15.1, npm 11.21.3 and CPython 3.11.15 on macOS. The local CLI is the repository version (private package 0.0.0). From the checkout or installed lab_meeting directory, work in a fresh copy outside the package tree so dependencies never enter a build.
 
 ```sh
 dest=$(mktemp -d)
 cp -R tools/eval "$dest/eval"
 npm ci --prefix "$dest/eval/analyzers" --ignore-scripts --no-audit --no-fund
-uv venv --python 3.11 "$dest/python"
-uv pip sync --python "$dest/python/bin/python" --require-hashes "$dest/eval/analyzers/requirements.txt"
 npm install --offline --prefix "$dest/bin" --ignore-scripts --no-audit --no-fund "$dest/eval"
-export PATH="$dest/python/bin:$dest/bin/node_modules/.bin:$PATH"
-node --test "$dest/eval/analyzers/metrics.test.mjs"
+export PATH="$dest/bin/node_modules/.bin:$PATH"
 lab-meeting-eval metrics js tools/eval/protocol.mjs
-lab-meeting-eval metrics py tools/verify-distribution.py
 ```
 
-Only JS analysis needs npm ci. Only Python analysis needs the venv and sync steps. The CLI uses python3 from PATH in isolated mode. The base plugin and other evaluation commands need neither analyzer. Keep the npm local directory link and copied files together. Input files are read as UTF-8 text, never imported or executed. Run against bounded, reviewed inputs from a trusted working directory. This parser is not a sandbox.
+For both languages, activate the Python extra environment first. With its python3 on PATH, run `lab-meeting-eval metrics py tools/verify-distribution.py` and `node --test "$dest/eval/analyzers/metrics.test.mjs"`. The Node CLI invokes the same installed Python module in isolated mode. Keep the npm directory link and copied files together. The other evaluation commands need neither analyzer. Scoring stays with the controller to share one formula with sealed reports. No command installs missing tools at runtime. Inputs are read as UTF-8 text, never imported or executed. Use bounded, reviewed files in a trusted working directory. This parser is not a sandbox.
 
 ## Definitions
 

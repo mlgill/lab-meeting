@@ -16,7 +16,7 @@ Six specialized code-review personas and a bounded, recurring review-and-repair 
 - **Bounded multi-repo repair cycles:** A pure Python 3.11 standard-library launcher (`uv run --no-project`) prepares isolated detached Git worktrees with hooks disabled, enforces single-repairer POSIX `fcntl` locks and strict issue/PR ceilings (`max_filed_issues`, `max_issues`, `max_prs`), and gates merges on independent head-commit approval (`--match-head-commit`).
 - **Behavioral evaluation harness:** Includes offline Python/Node test suites and fixture-based agent calibration benchmarks under [`plugins/lab-meeting/evals/`](./plugins/lab-meeting/evals/README.md).
 - **Optional model-only evaluations:** [Freeze synthetic tasks, seal forecasts and report offline checks](./tools/eval/README.md) with Node.js 22 or newer.
-- **Optional offline measurements:** [Install pinned JavaScript and Python analyzers](./tools/eval/METRICS.md) separately to measure source and static JavaScript module graphs without a model.
+- **Optional offline measurements:** Install the [Python eval extra](./tools/eval/METRICS.md) from this checkout with `python -m pip install ".[eval]"`. Run `python -I -m lab_meeting.eval FILE.py` without Node. JavaScript analysis has its own optional npm lockfile.
 
 ## Why "lab-meeting"
 
@@ -48,7 +48,7 @@ agy plugin install ./plugins/lab-meeting
 
 ### From PyPI
 
-The Python distribution contains the same complete plugin, documentation, and evaluation fixtures. It adds no command-line tool or Python dependencies. Install it into a virtual environment and register it with your host:
+The Python distribution contains the same complete plugin, documentation, and evaluation fixtures. The base install adds no console scripts or runtime dependencies. Install it into a virtual environment and register it with your host:
 
 ```bash
 python3 -m venv .venv
@@ -78,7 +78,7 @@ Keep the virtual environment while your host points to that local marketplace or
 | Tool | Version | Used for |
 | --- | --- | --- |
 | Claude Code, Codex, or Antigravity | Claude Code [2.1.292 or later](https://code.claude.com/docs/en/discover-plugins#add-and-install-from-your-shell) for the install command below; Antigravity App or `agy` CLI | The host application that runs the skills. |
-| Python | 3.11 or later, as `python3` on `PATH` | Every script. They use only the standard library. |
+| Python | 3.11 or later, as `python3` on `PATH` | The plugin scripts use the standard library. Optional Python metrics require the eval extra. |
 | [uv](https://docs.astral.sh/uv/) | | Runs each script with `uv run --no-project`; nothing is installed into your Python. |
 | Git | 2.29 or later | Checkout verification, and the review cycle's isolated worktrees (`git fetch --no-write-fetch-head` first appeared in 2.29). |
 | [GitHub CLI](https://cli.github.com/) (`gh`), signed in | | The review cycle only. The launcher reads repositories, issues, pull requests and check status with `gh api`; the agent uses `gh` to file issues and to open, ready and merge pull requests. |
@@ -87,7 +87,7 @@ Keep the virtual environment while your host points to that local marketplace or
 
 Supported platforms are macOS and Linux; Windows is not supported. The scripts take POSIX file locks through `fcntl`, and the graph launcher refuses any other platform. Nothing in the plugin requires macOS. The plugin is developed and fully tested on macOS. CI runs the test suite on Linux (Ubuntu), where the plugin should run but has had no use beyond the tests.
 
-The plugin depends on no other repository. The scripts declare no third-party Python packages, and the only package fetched at run time is the pinned graph server.
+The plugin depends on no other repository. The plugin scripts declare no third-party Python packages. Only the pinned graph server is fetched at run time. Install evaluation dependencies separately before measuring source.
 
 ## Quick start: one persona on a branch
 
