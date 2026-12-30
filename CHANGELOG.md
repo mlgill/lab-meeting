@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Add isolated, locked JavaScript and Python source metrics and static JavaScript dependency graphs to the optional evaluation CLI.
+
 - Extend optional synthetic evaluations to test simplification, fault-family reliability and simulated flat versus on-demand reference delivery.
 
 - Add an opt-in, dependency-free Node evaluation controller under `tools/eval` for synthetic model-only trials, sealed forecasts and separate offline evidence reports.

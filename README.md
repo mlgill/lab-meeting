@@ -16,6 +16,7 @@ Six specialized code-review personas and a bounded, recurring review-and-repair 
 - **Bounded multi-repo repair cycles:** A pure Python 3.11 standard-library launcher (`uv run --no-project`) prepares isolated detached Git worktrees with hooks disabled, enforces single-repairer POSIX `fcntl` locks and strict issue/PR ceilings (`max_filed_issues`, `max_issues`, `max_prs`), and gates merges on independent head-commit approval (`--match-head-commit`).
 - **Behavioral evaluation harness:** Includes offline Python/Node test suites and fixture-based agent calibration benchmarks under [`plugins/lab-meeting/evals/`](./plugins/lab-meeting/evals/README.md).
 - **Optional model-only evaluations:** [Freeze synthetic tasks, seal forecasts and report offline checks](./tools/eval/README.md) with Node.js 22 or newer.
+- **Optional offline measurements:** [Install pinned JavaScript and Python analyzers](./tools/eval/METRICS.md) separately to measure source and static JavaScript module graphs without a model.
 
 ## Why "lab-meeting"
 

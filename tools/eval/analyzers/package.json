@@ -1,0 +1,10 @@
+{
+  "name": "lab-meeting-static-analysis",
+  "private": true,
+  "dependencies": {
+    "acorn": "8.19.2",
+    "eslint": "9.39.2",
+    "eslint-plugin-sonarjs": "3.0.5",
+    "typescript": "5.9.3"
+  }
+}
