@@ -90,6 +90,7 @@ async function astra(ctx, prompt, m) {
       "features.computer_use=false",
       "features.hooks=false",
       "mcp_servers={}",
+      "project_doc_max_bytes=0",
     ].flatMap((x) => ["-c", x]),
   ];
   let answer;
@@ -131,7 +132,7 @@ async function astra(ctx, prompt, m) {
         sent: true,
         route: r.model,
         ephemeral: true,
-        tools: "isolated-empty",
+        toolsRequested: 0,
         auth: "chatgpt",
       });
       rpc(
@@ -148,7 +149,10 @@ async function astra(ctx, prompt, m) {
     if (e.method === "thread/tokenUsage/updated") usage(m, p.tokenUsage?.total);
     if (["item/started", "item/completed"].includes(e.method)) {
       requireState(["userMessage", "reasoning", "agentMessage"].includes(p.item.type), "unexpected-item");
-      if (e.method === "item/completed" && p.item.type === "agentMessage") answer = p.item.text;
+      if (e.method === "item/completed" && p.item.type === "agentMessage") {
+        requireState(answer === undefined, "multiple-answers");
+        answer = p.item.text;
+      }
     }
     if (e.method === "turn/completed") {
       requireState(m.sent && p.turn.status === "completed", "turn");
@@ -201,7 +205,8 @@ async function fable(ctx, prompt, m) {
     "--verbose",
   ];
   m.sent = true;
-  let matched = false;
+  let matched = false,
+    stopReason;
   for await (const [e] of events(ctx, args, prompt)) {
     if (e.type === "system" && e.subtype === "init") {
       requireState(
@@ -217,18 +222,22 @@ async function fable(ctx, prompt, m) {
       Object.assign(m, { route: e.model, auth: "claude.ai", tools: 0, ephemeral: true });
     }
     requireState(
-      !/tool|retry/.test(e.type) && !e.message?.content?.some?.((b) => /tool/.test(b.type)),
+      !/tool|retry|hook|subagent/i.test([e.type, e.subtype].join(" ")) &&
+        !e.message?.content?.some?.((b) => /tool|grounding|search|url_context/i.test(b.type)),
       "tool-or-retry",
     );
     if (e.type === "assistant") {
       requireState(m.route && e.message.model === m.model, "assistant-route");
       matched = true;
+      stopReason = e.message.stop_reason;
     }
     if (e.type === "result") {
       const hosted = e.usage?.server_tool_use;
       requireState(
         matched &&
-          !e.is_error &&
+          e.subtype === "success" &&
+          (e.stop_reason ?? stopReason) === "end_turn" &&
+          e.is_error === false &&
           e.num_turns === 1 &&
           Object.keys(e.modelUsage).join() === m.model &&
           hosted?.web_search_requests === 0 &&
@@ -363,6 +372,8 @@ telemetry:
       });
       send(child, { type: "prompt", id: "single", message: prompt });
     }
+    if (e.type === "message_end")
+      requireState(["user", "assistant"].includes(e.message?.role), "unexpected-role");
     if (e.type === "message_end" && e.message?.role === "assistant") {
       const a = e.message;
       requireState(
@@ -373,7 +384,7 @@ telemetry:
           a.api === api &&
           a.stopReason === "stop" &&
           a.usage?.totalTokens > 0 &&
-          !a.content.some((b) => /tool/i.test(b.type)),
+          a.content.every((b) => ["text", "thinking"].includes(b.type)),
         "assistant",
       );
       usage(m, a.usage);
