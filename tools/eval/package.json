@@ -5,5 +5,5 @@
   "version": "0.0.0",
   "bin": {"lab-meeting-eval": "cli.mjs"},
   "engines": {"node": ">=22"},
-  "scripts": {"test": "node --test smoke.test.mjs"}
+  "scripts": {"test": "node --test *.test.mjs"}
 }
