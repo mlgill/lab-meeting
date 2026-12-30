@@ -19,12 +19,15 @@ else if ((cmd === "run" && args.length === 4) || (cmd === "layout" && args.lengt
       process.exitCode = 1;
     }
   }
+} else if (cmd === "assess" && args.length === 1) {
+  const { assess } = await import("./assess.mjs");
+  console.log(JSON.stringify(assess(read(args[0])), null, 2));
 } else if (cmd === "report" && args.length === 4) {
   const [file, dir, checks, out] = args;
   save(out, report(file, dir, checks === "-" ? null : read(checks)));
 } else {
   console.error(
-    "layout SPEC CLIENT PINS NEW_DIR SHA256 flat|menu | freeze INPUT FROZEN | run FROZEN CLIENT PINS NEW_DIR | report FROZEN DIR CHECKS_OR_- OUT",
+    "assess INPUT | layout SPEC CLIENT PINS NEW_DIR SHA256 flat|menu | freeze INPUT FROZEN | run FROZEN CLIENT PINS NEW_DIR | report FROZEN DIR CHECKS_OR_- OUT",
   );
   process.exitCode = 2;
 }

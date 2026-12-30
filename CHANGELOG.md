@@ -6,6 +6,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 - Extend optional synthetic evaluations to test simplification, fault-family reliability and simulated flat versus on-demand reference delivery.
 
+- Aggregate trusted behavior, owner, coverage, seeded fault and reliability evidence with the offline assess command.
+
 - Add an opt-in, dependency-free Node evaluation controller under `tools/eval` for synthetic model-only trials, sealed forecasts and separate offline evidence reports.
 
 - Reviewers now flag business rules that are hard to test in isolation and check which failures would go undetected before recommending that tests or fixtures be removed or combined.
