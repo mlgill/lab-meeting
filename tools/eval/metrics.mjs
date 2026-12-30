@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 
 // Only explicitly supplied files are read. Never resolve or execute imports.
 function graph(files) {
@@ -38,6 +37,11 @@ function graph(files) {
 export async function metrics(language, paths) {
   if (language !== "js" && !(language === "py" && paths.length === 1))
     throw Error("Expected js FILE... or py FILE");
+  if (language === "py") {
+    const args = ["-I", "-B", "-m", "lab_meeting.eval", "--", paths[0]];
+    return JSON.parse(execFileSync("python3", args, { encoding: "utf8" }));
+  }
+  const { measure } = await import("./analyzers/javascript.mjs");
   const files = [];
   for (const file of paths) {
     const source = readFileSync(file, "utf8");
@@ -47,14 +51,7 @@ export async function metrics(language, paths) {
       lines: source ? lines.length - Number(!lines.at(-1)) : 0,
       nonblank: lines.filter((line) => line.trim()).length,
     };
-    if (language === "py") {
-      const script = fileURLToPath(new URL("./analyzers/python.py", import.meta.url));
-      const result = execFileSync("python3", ["-I", "-B", script], { input: source, encoding: "utf8" });
-      files.push({ ...common, ...JSON.parse(result) });
-    } else {
-      const { measure } = await import("./analyzers/javascript.mjs");
-      files.push({ ...common, ...measure(source) });
-    }
+    files.push({ ...common, ...measure(source) });
   }
   return { language, files, architecture: files.length > 1 ? graph(files) : null };
 }

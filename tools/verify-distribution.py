@@ -43,10 +43,13 @@ def main():
         names = archive.namelist()
         (metadata,) = (name for name in names if name.endswith(".dist-info/METADATA"))
         wheel_info = BytesParser().parsebytes(archive.read(metadata))
-        expected = {f"lab_meeting/{name}" for name in payload} | {"lab_meeting/__init__.py"}
+        expected = {f"lab_meeting/{name}" for name in payload} | {"lab_meeting/__init__.py", "lab_meeting/eval.py"}
         actual = {name for name in names if ".dist-info/" not in name}
         if actual != expected:
             raise SystemExit(f"Wheel files differ: missing={expected - actual}, extra={actual - expected}")
+        for name in ("__init__.py", "eval.py"):
+            if archive.read(f"lab_meeting/{name}") != (root / "src/lab_meeting" / name).read_bytes():
+                raise SystemExit(f"Wheel module differs: {name}")
         for name, content in payload.items():
             if archive.read(f"lab_meeting/{name}") != content:
                 raise SystemExit(f"Wheel content differs: {name}")
@@ -56,7 +59,8 @@ def main():
         prefix = f"lab_meeting-{version}/"
         source_info = BytesParser().parsebytes(archive.extractfile(prefix + "PKG-INFO").read())
         source_payload = payload | {
-            name: (root / name).read_bytes() for name in ("pyproject.toml", "src/lab_meeting/__init__.py", ".gitignore")
+            name: (root / name).read_bytes()
+            for name in ("pyproject.toml", "src/lab_meeting/__init__.py", "src/lab_meeting/eval.py", ".gitignore")
         }
         expected = {prefix + name for name in source_payload} | {prefix + "PKG-INFO"}
         actual = {member.name for member in archive if member.isfile()}
@@ -65,8 +69,15 @@ def main():
         for name, content in source_payload.items():
             if archive.extractfile(prefix + name).read() != content:
                 raise SystemExit(f"Source distribution content differs: {name}")
+    lock = (root / "tools/eval/analyzers/requirements.txt").read_text()
+    pins = re.findall(r"^([a-z0-9-]+==[0-9.]+) ", lock, re.MULTILINE)
+    if not pins:
+        raise SystemExit("Empty eval dependency lock")
+    expected_deps = sorted(f"{pin}; extra == 'eval'" for pin in pins)
     for info in (wheel_info, source_info):
-        if info["Name"] != "lab-meeting" or info["Version"] != version or info.get_all("Requires-Dist"):
+        if info.get_all("Provides-Extra") != ["eval"] or sorted(info.get_all("Requires-Dist", [])) != expected_deps:
+            raise SystemExit("Expected only the locked eval extra dependencies")
+        if info["Name"] != "lab-meeting" or info["Version"] != version:
             raise SystemExit("Unexpected distribution metadata or dependencies")
         if info["License-Expression"] != "LicenseRef-Apache-2.0-Commons-Clause-1.0":
             raise SystemExit("Unexpected distribution license")

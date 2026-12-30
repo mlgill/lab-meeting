@@ -2,9 +2,9 @@
 
 See [optional static analysis](METRICS.md) for isolated installation, pinned versions, Python and JavaScript measurements and module graphs.
 
-Use synthetic, nonconfidential inputs only. No plugin configuration or Python dependency changes. The controller needs Node 22+ and live runs require a reviewed native client on macOS. This is a trusted-host experiment, with no support for giving an agent a shell. Never run a returned patch on the controller.
+Use synthetic, nonconfidential inputs only. The base plugin needs no configuration changes or dependencies. The controller needs Node 22+ and live runs require a reviewed native client on macOS. This is a trusted-host experiment, with no support for giving an agent a shell. Never run a returned patch on the controller.
 
-From a checkout or the installed lab_meeting directory, run `node tools/eval/cli.mjs` with the arguments below. Alternatively use `npm install --prefix /path/to/empty-directory --offline --ignore-scripts "$PWD/tools/eval"` and the local node_modules/.bin/lab-meeting-eval command. The package has no dependencies. Run all offline checks with `npm --prefix tools/eval test`. See [simulated reference disclosure](LAYOUT.md) for the optional flat and menu conditions.
+From a checkout or the installed lab_meeting directory, run `node tools/eval/cli.mjs` with the arguments below. Alternatively use `npm install --prefix /path/to/empty-directory --offline --ignore-scripts "$PWD/tools/eval"` and the local node_modules/.bin/lab-meeting-eval command. The package has no dependencies. Run the dependency-free offline checks with `npm --prefix tools/eval test`. See [simulated reference disclosure](LAYOUT.md) for the optional flat and menu conditions.
 
 ## Procedure
 

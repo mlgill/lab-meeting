@@ -16,7 +16,7 @@ Six specialized code-review personas and a bounded, recurring review-and-repair 
 - **Bounded multi-repo repair cycles:** A pure Python 3.11 standard-library launcher (`uv run --no-project`) prepares isolated detached Git worktrees with hooks disabled, enforces single-repairer POSIX `fcntl` locks and strict issue/PR ceilings (`max_filed_issues`, `max_issues`, `max_prs`), and gates merges on independent head-commit approval (`--match-head-commit`).
 - **Behavioral evaluation harness:** Includes offline Python/Node test suites and fixture-based agent calibration benchmarks under [`plugins/lab-meeting/evals/`](./plugins/lab-meeting/evals/README.md).
 - **Optional model-only evaluations:** [Freeze synthetic tasks, seal forecasts and report offline checks](./tools/eval/README.md) with Node.js 22 or newer.
-- **Optional offline measurements:** [Install pinned JavaScript and Python analyzers](./tools/eval/METRICS.md) separately to measure source and static JavaScript module graphs without a model.
+- **Optional offline measurements:** Install the [Python eval extra](./tools/eval/METRICS.md) from this checkout with `python -m pip install ".[eval]"`. Run `python -I -m lab_meeting.eval FILE.py` without Node. JavaScript analysis has its own optional npm lockfile.
 
 ## Why "lab-meeting"
 
@@ -48,7 +48,7 @@ agy plugin install ./plugins/lab-meeting
 
 ### From PyPI
 
-The Python distribution contains the same complete plugin, documentation, and evaluation fixtures. It adds no command-line tool or Python dependencies. Install it into a virtual environment and register it with your host:
+The Python distribution contains the same complete plugin, documentation, and evaluation fixtures. The base install adds no console scripts or runtime dependencies. Install it into a virtual environment and register it with your host:
 
 ```bash
 python3 -m venv .venv
