@@ -49,7 +49,7 @@ function frozen(file) {
   );
   return c;
 }
-const abstains = (f) => f.proposal.trim().toUpperCase() === "NO CHANGE";
+const abstains = (f) => /^NO CHANGE(?:$|\s*[-—:.])/i.test(f.proposal.trim());
 function parseForecast(raw) {
   const f = JSON.parse(raw);
   check(
@@ -207,7 +207,7 @@ export function report(file, dir, evidence) {
     );
   }
   const result = score(forecast.forecast, !!patch.noChange, evidence);
-  if (evidence && abstains(forecast) !== Boolean(patch.noChange)) {
+  if (abstains(forecast) !== Boolean(patch.noChange)) {
     Object.assign(result, {
       status: "proposal-mismatch",
       bonus: 0,

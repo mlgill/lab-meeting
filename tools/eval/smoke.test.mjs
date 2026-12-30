@@ -55,6 +55,15 @@ test("only a sealed forecast can earn credit for an offline-checked replacement"
   await trial(file, failed, "fixture", async () => ({ text: "invalid" }));
   assert.equal(report(file, failed, null).adjusted, -5);
   assert.throws(() => report(file, failed, evidence));
+  const switched = join(root, "switched");
+  await trial(file, switched, "fixture", async (prompt) => ({
+    text: JSON.stringify(
+      prompt === read(file).visible.forecast
+        ? { ...f, proposal: "NO CHANGE.", forecast: 0 }
+        : { source: "reject without running" },
+    ),
+  }));
+  assert.equal(report(file, switched, null).adjusted, -5);
   const path = join(dir, "forecast.txt");
   unlinkSync(path);
   writeFileSync(path, JSON.stringify({ ...f, forecast: 50 }));
