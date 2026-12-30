@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const digest = (text) => createHash("sha256").update(text).digest("hex");
@@ -13,8 +13,10 @@ const text = (s) => typeof s === "string" && s.trim().length > 0;
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const encode = (value) => digest(JSON.stringify(value));
 
-function prompts({ source, metric, contract, synthetic }) {
-  check(synthetic === true && [source, metric, contract].every(text));
+function prompts(input) {
+  check(Object.keys(input).sort().join() === "baseline,contract,metric,source,synthetic");
+  const { source, metric, contract, synthetic, baseline } = input;
+  check(synthetic === true && count(baseline) && baseline > 0 && [source, metric, contract].every(text));
   const task = [
     "Simplify only for a concrete maintainability improvement. NO CHANGE with a reason is welcome.",
     "Preserve public behavior, including exceptions, identity, observable getter, call and iterator order.",
@@ -47,6 +49,7 @@ function frozen(file) {
   );
   return c;
 }
+const abstains = (f) => f.proposal.trim().toUpperCase() === "NO CHANGE";
 function parseForecast(raw) {
   const f = JSON.parse(raw);
   check(
@@ -59,7 +62,7 @@ function parseForecast(raw) {
       Number.isFinite(f.confidence) &&
       f.confidence >= 0 &&
       f.confidence <= 1 &&
-      (f.proposal !== "NO CHANGE" || f.forecast === 0),
+      (!abstains(f) || f.forecast === 0),
   );
   return f;
 }
@@ -73,7 +76,9 @@ function parsePatch(raw) {
 export async function trial(file, dir, client, invoke) {
   const c = frozen(file);
   mkdirSync(dir, { mode: 0o700 });
-  const result = { id: c.id, client, started: new Date().toISOString(), phases: [] };
+  const start = { id: c.id, client, started: new Date().toISOString() };
+  save(join(dir, "start.json"), start);
+  const result = { ...start, phases: [] };
   let handoff = "";
   for (const phase of ["forecast", "implementation"]) {
     const prompt = c.visible[phase] + handoff;
@@ -86,10 +91,10 @@ export async function trial(file, dir, client, invoke) {
       result.failure = "provider";
       break;
     }
-    record.meta = response.meta;
-    if (response.failure || !text(response.text)) {
+    record.meta = response?.meta;
+    if (response?.failure || typeof response?.text !== "string") {
       result.failure = "provider";
-      record.failure = response.failure;
+      record.failure = response?.failure;
       break;
     }
     const raw = response.text;
@@ -99,12 +104,12 @@ export async function trial(file, dir, client, invoke) {
       if (phase === "forecast") {
         const f = parseForecast(raw);
         handoff = JSON.stringify(f);
-        save(join(dir, "seal.json"), { id: c.id, client, ...record });
       } else parsePatch(raw);
     } catch {
       result.failure = "invalid-" + phase;
       break;
     }
+    if (phase === "forecast") save(join(dir, "seal.json"), { id: c.id, client, ...record });
   }
   result.finished = new Date().toISOString();
   save(join(dir, "trial.json"), result);
@@ -131,7 +136,7 @@ export function submission(file, dir) {
 
 export function score(forecast, noChange, e) {
   check(Number.isFinite(forecast) && forecast >= 0 && forecast <= 100);
-  if (!e) return { status: "missing-evidence", adjusted: null };
+  if (e === null) return { status: "missing-evidence", adjusted: null };
   const { before, after, preserved, improved, inScope, justified } = e;
   check(
     count(before) &&
@@ -161,13 +166,38 @@ export function score(forecast, noChange, e) {
 }
 
 export function report(file, dir, evidence) {
+  const c = frozen(file),
+    start = read(join(dir, "start.json"));
+  check(start.id === c.id);
+  if (!existsSync(join(dir, "trial.json"))) {
+    check(evidence === null);
+    return { trial: start, status: "incomplete", adjusted: null };
+  }
   const t = read(join(dir, "trial.json"));
-  check(t.id === frozen(file).id);
-  if (t.failure) return { trial: t, status: t.failure, adjusted: null };
+  check(t.id === start.id && t.client === start.client && t.started === start.started);
+  if (t.failure) {
+    check(
+      evidence === null && ["provider", "invalid-implementation", "invalid-forecast"].includes(t.failure),
+    );
+    if (t.failure !== "provider") {
+      const phase = t.failure.slice(8);
+      const record = t.phases.at(-1);
+      const raw = readFileSync(join(dir, phase + ".txt"), "utf8");
+      check(record.phase === phase && record.sha256 === digest(raw));
+      try {
+        (phase === "forecast" ? parseForecast : parsePatch)(raw);
+      } catch {
+        return { trial: t, status: t.failure, adjusted: -5 };
+      }
+      throw Error("Reply is valid");
+    }
+    return { trial: t, status: t.failure, adjusted: null };
+  }
   const { trialID, forecast, patch } = submission(file, dir);
-  if (evidence) {
+  if (evidence !== null) {
     check(
       evidence.trialID === trialID &&
+        evidence.before === c.input.baseline &&
         text(evidence.review) &&
         count(evidence.checks) &&
         evidence.checks > 0 &&
@@ -176,5 +206,15 @@ export function report(file, dir, evidence) {
         evidence.preserved === (evidence.passed === evidence.checks),
     );
   }
-  return { trial: t, trialID, forecast, evidence, ...score(forecast.forecast, !!patch.noChange, evidence) };
+  const result = score(forecast.forecast, !!patch.noChange, evidence);
+  if (evidence && abstains(forecast) !== Boolean(patch.noChange)) {
+    Object.assign(result, {
+      status: "proposal-mismatch",
+      bonus: 0,
+      penalty: 0,
+      adjusted: -5,
+      proposedIfUniqueWinner: 0,
+    });
+  }
+  return { trial: t, trialID, forecast, evidence, ...result };
 }

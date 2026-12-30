@@ -14,6 +14,7 @@ test("only a sealed forecast can earn credit for an offline-checked replacement"
     {
       source: "function twice(n){ const x=n+n; return x; }",
       synthetic: true,
+      baseline: 2,
       contract: "Numbers only.",
       metric: "Statement count",
     },
@@ -41,6 +42,7 @@ test("only a sealed forecast can earn credit for an offline-checked replacement"
     review: "One temporary eliminated",
   };
   assert.equal(report(file, dir, evidence).adjusted, 49.25);
+  assert.throws(() => report(file, dir, { ...evidence, before: 3 }));
   assert.equal(report(file, dir, null).adjusted, null);
   assert.equal(report(file, dir, { ...evidence, passed: 0, preserved: false }).adjusted, -5);
   assert.equal(score(50, false, evidence).adjusted, 52.5);
@@ -49,6 +51,10 @@ test("only a sealed forecast can earn credit for an offline-checked replacement"
     trial(file, dir, "fixture", () => assert.fail()),
     { code: "EEXIST" },
   );
+  const failed = join(root, "malformed");
+  await trial(file, failed, "fixture", async () => ({ text: "invalid" }));
+  assert.equal(report(file, failed, null).adjusted, -5);
+  assert.throws(() => report(file, failed, evidence));
   const path = join(dir, "forecast.txt");
   unlinkSync(path);
   writeFileSync(path, JSON.stringify({ ...f, forecast: 50 }));
