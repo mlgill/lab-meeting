@@ -69,3 +69,11 @@ test("only a sealed forecast can earn credit for an offline-checked replacement"
   writeFileSync(path, JSON.stringify({ ...f, forecast: 50 }));
   assert.throws(() => report(file, dir, evidence));
 });
+
+test("fixing one of four reliability families earns 25 points before adjustment, even with just one failing", () => {
+  const e = { before: 1, after: 0, preserved: true, improved: true, inScope: true, justified: true };
+  assert.equal(score(25, false, e, "reliability").adjusted, 26.25);
+  assert.equal(score(0, true, { ...e, before: 0, improved: false }, "reliability").adjusted, 0);
+  assert.equal(score(30, false, { ...e, preserved: false }, "reliability").adjusted, -5);
+  assert.throws(() => score(100, false, { ...e, before: 5 }, "reliability"));
+});

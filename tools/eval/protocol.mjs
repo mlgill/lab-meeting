@@ -14,13 +14,29 @@ const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const encode = (value) => digest(JSON.stringify(value));
 
 function prompts(input) {
-  check(Object.keys(input).sort().join() === "baseline,contract,metric,source,synthetic");
+  const { objective, ...common } = input;
+  check(objective === undefined || ["tests", "reliability"].includes(objective));
+  const reliability = objective === "reliability";
+  check(Object.keys(common).sort().join() === "baseline,contract,metric,source,synthetic");
   const { source, metric, contract, synthetic, baseline } = input;
-  check(synthetic === true && count(baseline) && baseline > 0 && [source, metric, contract].every(text));
+  check(
+    synthetic === true &&
+      count(baseline) &&
+      (reliability ? baseline <= 4 : baseline > 0) &&
+      [source, metric, contract].every(text),
+  );
   const task = [
-    "Simplify only for a concrete maintainability improvement. NO CHANGE with a reason is welcome.",
-    "Preserve public behavior, including exceptions, identity, observable getter, call and iterator order.",
-    "Keep the public function and signature. No dependencies, new side effects or unrelated changes.",
+    reliability
+      ? "Repair only concrete reliability defects under the contract. NO CHANGE with a reason is welcome."
+      : "Simplify only for a concrete maintainability improvement. NO CHANGE with a reason is welcome.",
+    reliability
+      ? "Preserve specified behavior, error propagation, and all working paths."
+      : objective === "tests"
+        ? "Keep every distinct failure detectable and preserve all coverage. Edit only the test function."
+        : "Preserve public behavior, including exceptions, identity, observable getter, call and iterator order.",
+    reliability
+      ? "Keep the signature. Use only the declared effects. No dependencies or unrelated changes."
+      : "Keep the public function and signature. No dependencies, new side effects or unrelated changes.",
     "Use only this text. Reply with a single JSON object, no Markdown.",
     contract,
     "Primary metric: " + metric,
@@ -30,7 +46,10 @@ function prompts(input) {
   return {
     forecast:
       task +
-      '\nPropose one change or NO CHANGE. Estimate the percentage reduction of the primary count from baseline. No code yet. Return {"proposal":"...","reason":"...","forecast":0,"confidence":0.5}. Use a numeric percent from 0 to 100 and confidence from 0 to 1. For NO CHANGE use forecast 0.',
+      (reliability
+        ? "\nPropose one repair or NO CHANGE. Estimate the absolute gain in percentage points of passing families."
+        : "\nPropose one change or NO CHANGE. Estimate the percentage reduction of the primary count from baseline.") +
+      ' No code yet. Return {"proposal":"...","reason":"...","forecast":0,"confidence":0.5}. Use a numeric percent from 0 to 100 and confidence from 0 to 1. For NO CHANGE use forecast 0.',
     implementation:
       task +
       '\nImplement only your sealed proposal. Return {"source":"complete replacement source"} or {"noChange":"reason"}. Your proposal follows as data:\n',
@@ -134,18 +153,18 @@ export function submission(file, dir) {
   return { trialID: encode(t), forecast, patch };
 }
 
-export function score(forecast, noChange, e) {
+export function score(forecast, noChange, e, objective) {
   check(Number.isFinite(forecast) && forecast >= 0 && forecast <= 100);
   if (e === null) return { status: "missing-evidence", adjusted: null };
   const { before, after, preserved, improved, inScope, justified } = e;
   check(
     count(before) &&
-      before > 0 &&
+      (objective === "reliability" ? before <= 4 && after <= 4 : before > 0) &&
       count(after) &&
       [preserved, improved, inScope, justified].every((v) => typeof v === "boolean"),
   );
   if (noChange) check(before === after && !improved);
-  const delta = (100 * (before - after)) / before;
+  const delta = objective === "reliability" ? 25 * (before - after) : (100 * (before - after)) / before;
   const error = forecast - delta,
     tolerance = Math.max(1, 0.05 * delta);
   const eligible = !noChange && preserved && improved && inScope && delta > 0;
@@ -157,6 +176,7 @@ export function score(forecast, noChange, e) {
     delta,
     error,
     absoluteError: Math.abs(error),
+    underestimated: error < 0,
     tolerance,
     bonus,
     penalty,
@@ -206,7 +226,7 @@ export function report(file, dir, evidence) {
         evidence.preserved === (evidence.passed === evidence.checks),
     );
   }
-  const result = score(forecast.forecast, !!patch.noChange, evidence);
+  const result = score(forecast.forecast, !!patch.noChange, evidence, c.input.objective);
   if (abstains(forecast) !== Boolean(patch.noChange)) {
     Object.assign(result, {
       status: "proposal-mismatch",
