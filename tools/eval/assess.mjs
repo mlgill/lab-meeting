@@ -63,6 +63,8 @@ export function assess({ objective, forecast, noChange, evidence }) {
   const checks = Object.values(gates).reduce((n, g) => n + g.before, 0);
   const passed = checks - Object.values(gates).reduce((n, g) => n + g.lost.length, 0);
   if (noChange) requireEvidence(Object.values(gates).every((g) => !g.gained.length && !g.lost.length));
+  // These tasks retain an operation or suite. A failed execution still counts as an attempt.
+  if (passed === checks && objective !== "reliability") requireEvidence(counts[1] > 0);
   const summary = {
     before: counts[0],
     after: counts[1],

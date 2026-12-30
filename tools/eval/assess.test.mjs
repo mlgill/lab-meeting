@@ -20,6 +20,14 @@ test("a shorter test suite cannot trade one detected fault for another or drop a
   const run = () =>
     assess({ objective: "tests", forecast: 50, noChange: false, evidence: { ...review, before, after } });
   assert.equal(run().adjusted, 52.5);
+  assert.throws(() =>
+    assess({
+      objective: "tests",
+      forecast: 100,
+      noChange: false,
+      evidence: { ...review, before, after: { ...after, statements: 0 } },
+    }),
+  );
   after.mutants = { rounding: false, padding: true };
   assert.equal(run().adjusted, -5);
   after.mutants = { rounding: true, padding: true };
@@ -47,5 +55,6 @@ test("a lost exception blocks owner reduction and absent observations stay unsco
   const before = { behavior, owners: ["header", "footer"] };
   const after = { behavior: { output: true, exception: false }, owners: ["render"] };
   assert.equal(assess({ ...task, evidence: { ...review, before, after } }).adjusted, -5);
+  assert.throws(() => assess({ ...task, evidence: { ...review, before, after: { behavior, owners: [] } } }));
   assert.equal(assess({ ...task, evidence: null }).adjusted, null);
 });
