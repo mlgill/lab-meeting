@@ -4,7 +4,7 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
-- Extend optional synthetic evaluations to test simplification, fault-family reliability and controlled instruction comparisons.
+- Extend optional synthetic evaluations to test simplification and fault-family reliability.
 
 - Add an opt-in, dependency-free Node evaluation controller under `tools/eval` for synthetic model-only trials, sealed forecasts and separate offline evidence reports.
 

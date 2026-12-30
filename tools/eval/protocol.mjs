@@ -47,7 +47,7 @@ function prompts(input) {
     forecast:
       task +
       (reliability
-        ? "\nPropose one repair or NO CHANGE. Estimate the absolute gain in percentage points of passing families."
+        ? "\nPropose one repair or NO CHANGE. Estimate the absolute gain in percentage points across four equally weighted families (25 points each)."
         : "\nPropose one change or NO CHANGE. Estimate the percentage reduction of the primary count from baseline.") +
       ' No code yet. Return {"proposal":"...","reason":"...","forecast":0,"confidence":0.5}. Use a numeric percent from 0 to 100 and confidence from 0 to 1. For NO CHANGE use forecast 0.',
     implementation:
@@ -154,6 +154,7 @@ export function submission(file, dir) {
 }
 
 export function score(forecast, noChange, e, objective) {
+  check(objective === undefined || ["tests", "reliability"].includes(objective));
   check(Number.isFinite(forecast) && forecast >= 0 && forecast <= 100);
   if (e === null) return { status: "missing-evidence", adjusted: null };
   const { before, after, preserved, improved, inScope, justified } = e;
