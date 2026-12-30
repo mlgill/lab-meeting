@@ -237,9 +237,11 @@ uvx ruff@0.17.7 check .
 uvx ruff@0.17.7 format --check .
 uv run --no-project --python 3.11 python -m unittest discover -s plugins/lab-meeting/tests -v
 node --test plugins/lab-meeting/evals/behavior/runner.test.mjs
+uv build
+uv run --no-project tools/verify-distribution.py dist
 ```
 
-The first two commands lint and check formatting; the last two run the Python and Node test suites. The same commands run on macOS and on Linux.
+The first two commands lint and check formatting; the next two run the Python and Node test suites; the last two build the wheel and source distribution into `dist/` (ignored by Git) and check that both carry the complete plugin and the manifests' version. CI runs the two test suites from the installed wheel instead of the checkout. The same commands run on macOS and on Linux.
 
 To run one module, add a pattern to the same command (`-p test_review_run.py`) or run `python -m unittest tests.test_review_run` from `plugins/lab-meeting`.
 
@@ -247,7 +249,7 @@ The Python suite needs Python 3.11, uv and Git 2.29 or later. It builds temporar
 
 Before changing the graph package pin in `plugins/lab-meeting/scripts/code-graph.py`, also run `uv run --no-project tools/graph-pin-check.py` with the new pin in place. It downloads that release and runs it through the launcher under a temporary HOME, apart from any daemon your sessions share; [future package updates](plugins/lab-meeting/references/graph-runtime.md#future-package-updates) lists what it requires. CI does not run it.
 
-A release updates `version` in [`pyproject.toml`](pyproject.toml), [`.claude-plugin/plugin.json`](plugins/lab-meeting/.claude-plugin/plugin.json), [`.codex-plugin/plugin.json`](plugins/lab-meeting/.codex-plugin/plugin.json), and [`.antigravity-plugin/plugin.json`](plugins/lab-meeting/.antigravity-plugin/plugin.json), which the test and distribution checks require to agree. A pull request that changes files under `plugins/lab-meeting/` adds its user-visible changes under `## Unreleased` at the top of [`CHANGELOG.md`](CHANGELOG.md), and the release bump moves the Unreleased entries under the new version number in the same commit. Publishing a non-prerelease `vX.Y.Z` GitHub release tagged on `main` triggers [`.github/workflows/publish.yml`](.github/workflows/publish.yml) to verify and publish that version to PyPI (manual `workflow_dispatch` runs verify without uploading).
+A release updates `version` in [`.claude-plugin/plugin.json`](plugins/lab-meeting/.claude-plugin/plugin.json), [`.codex-plugin/plugin.json`](plugins/lab-meeting/.codex-plugin/plugin.json), and [`.antigravity-plugin/plugin.json`](plugins/lab-meeting/.antigravity-plugin/plugin.json), which the test and distribution checks require to agree. [`pyproject.toml`](pyproject.toml) states no version: the build reads it from `.codex-plugin/plugin.json`, and the distribution check requires the built wheel and source distribution to report it. A pull request that changes files under `plugins/lab-meeting/` adds its user-visible changes under `## Unreleased` at the top of [`CHANGELOG.md`](CHANGELOG.md), and the release bump moves the Unreleased entries under the new version number in the same commit. Publishing a non-prerelease `vX.Y.Z` GitHub release tagged on `main` triggers [`.github/workflows/publish.yml`](.github/workflows/publish.yml) to verify and publish that version to PyPI (manual `workflow_dispatch` runs verify without uploading).
 
 ## License and origin
 
