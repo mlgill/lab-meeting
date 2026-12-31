@@ -317,7 +317,7 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(displaced.finish()["status"], "completed-with-deferrals")
         self.assertEqual(self.f.start().acquire_repair(["a"])["held_by"], [later.run_id])
 
-    def test_finished_aborted_unstarted_and_unknown_runs_are_not_resumable(self):
+    def test_finished_aborted_unstarted_retired_and_unknown_runs_are_not_resumable(self):
         finished = self.f.start()
         self.f.complete_clean(finished)
         aborted = self.f.start()
@@ -328,22 +328,56 @@ class ResumeTests(unittest.TestCase):
         receipt = json.loads((legacy.run_dir / "receipt.json").read_text())
         del receipt["progress"]  # A receipt written before progress existed, or by a failed startup.
         CYCLE.write_json(legacy.run_dir / "receipt.json", receipt)
+        unstarted_unended = self.f.start()
+        unstarted_unended.detach()
+        unstarted_receipt = json.loads((unstarted_unended.run_dir / "receipt.json").read_text())
+        del unstarted_receipt["progress"]
+        CYCLE.write_json(unstarted_unended.run_dir / "receipt.json", unstarted_receipt)
+        retired_version = self.f.start()
+        retired_version.detach()
+        retired_version_receipt = json.loads((retired_version.run_dir / "receipt.json").read_text())
+        retired_version_receipt["state_format"] = 0
+        CYCLE.write_json(retired_version.run_dir / "receipt.json", retired_version_receipt)
+        retired_absent = self.f.start()
+        retired_absent.detach()
+        retired_absent_receipt = json.loads((retired_absent.run_dir / "receipt.json").read_text())
+        del retired_absent_receipt["state_format"]
+        CYCLE.write_json(retired_absent.run_dir / "receipt.json", retired_absent_receipt)
         self.assertEqual(
             json.loads((finished.run_dir / "receipt.json").read_text())["state_format"], CYCLE.STATE_FORMAT
         )
+        # Job-wide status omits finished, explicitly aborted, unstarted and retired-format receipts.
+        self.assertEqual(self.status()["runs"], [])
+        self.f.provider.failed.clear()
+        active = self.f.start()
+        active.detach()
+        listed = self.status()["runs"]
+        self.assertEqual([run["run_id"] for run in listed], [active.run_id])
+        self.assertTrue(listed[0]["resumable"])
+        self.assertNotIn("not_resumable", listed[0])
         for cycle, reason in (
-            (finished, "already finished"),
-            (aborted, "explicitly aborted"),
-            (legacy, "never completed startup"),
+            (finished, "run already finished"),
+            (aborted, "run was explicitly aborted"),
+            (legacy, "run never completed startup"),
+            (unstarted_unended, "run never completed startup"),
+            (
+                retired_version,
+                "receipt state format 0 cannot be read by this launcher, "
+                f"which reads state format {CYCLE.STATE_FORMAT}",
+            ),
+            (
+                retired_absent,
+                "receipt state format absent cannot be read by this launcher, "
+                f"which reads state format {CYCLE.STATE_FORMAT}",
+            ),
         ):
             run = self.status(cycle.run_id)["runs"][0]
             self.assertFalse(run["resumable"])
-            self.assertIn(reason, run["not_resumable"])
+            self.assertEqual(run["not_resumable"], reason)
             before = (cycle.run_dir / "receipt.json").read_bytes()
             with self.assertRaisesRegex(CYCLE.CycleError, reason):
                 self.load(cycle.run_id)
             self.assertEqual((cycle.run_dir / "receipt.json").read_bytes(), before)
-        self.assertEqual({run["run_id"] for run in self.status()["runs"]}, {aborted.run_id, legacy.run_id})
         for run_id in ("0" * 32, "../" + finished.run_id, None):
             with self.assertRaisesRegex(CYCLE.CycleError, "unknown run|invalid run identity"):
                 self.load(run_id)
