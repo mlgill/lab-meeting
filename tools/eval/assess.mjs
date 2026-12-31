@@ -31,6 +31,8 @@ function compare(before, after) {
     after: passed(after),
     beforeRate: passed(before) / total,
     afterRate: passed(after) / total,
+    retained: ids.filter((id) => before[id] && after[id]),
+    detectionGainPP: (100 * (gained.length - lost.length)) / total,
     lost,
     gained,
   };

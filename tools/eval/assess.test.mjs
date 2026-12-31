@@ -30,7 +30,11 @@ test("a shorter test suite cannot trade one detected fault for another or drop a
   );
   after.mutants = { rounding: false, padding: true };
   assert.equal(run().adjusted, -5);
+  const swapped = run().gates.mutants;
+  assert.deepEqual([swapped.retained, swapped.lost, swapped.gained, swapped.detectionGainPP], [[], ["rounding"], ["padding"], 0]);
   after.mutants = { rounding: true, padding: true };
+  assert.deepEqual(run().gates.mutants.retained, ["rounding"]);
+  assert.equal(run().gates.mutants.detectionGainPP, 50);
   after.branches = { valid: true, invalid: false };
   assert.equal(run().adjusted, -5);
   delete after.branches.invalid;

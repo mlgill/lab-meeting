@@ -39,15 +39,16 @@ def main():
         payload[name] = (root / name).read_bytes()
     (wheel,) = args.directory.glob("*.whl")
     (source,) = args.directory.glob("*.tar.gz")
+    modules = ("__init__.py", "eval.py", "comparison.py")
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
         (metadata,) = (name for name in names if name.endswith(".dist-info/METADATA"))
         wheel_info = BytesParser().parsebytes(archive.read(metadata))
-        expected = {f"lab_meeting/{name}" for name in payload} | {"lab_meeting/__init__.py", "lab_meeting/eval.py"}
+        expected = {f"lab_meeting/{name}" for name in payload} | {f"lab_meeting/{name}" for name in modules}
         actual = {name for name in names if ".dist-info/" not in name}
         if actual != expected:
             raise SystemExit(f"Wheel files differ: missing={expected - actual}, extra={actual - expected}")
-        for name in ("__init__.py", "eval.py"):
+        for name in modules:
             if archive.read(f"lab_meeting/{name}") != (root / "src/lab_meeting" / name).read_bytes():
                 raise SystemExit(f"Wheel module differs: {name}")
         for name, content in payload.items():
@@ -60,7 +61,7 @@ def main():
         source_info = BytesParser().parsebytes(archive.extractfile(prefix + "PKG-INFO").read())
         source_payload = payload | {
             name: (root / name).read_bytes()
-            for name in ("pyproject.toml", "src/lab_meeting/__init__.py", "src/lab_meeting/eval.py", ".gitignore")
+            for name in ("pyproject.toml", *(f"src/lab_meeting/{name}" for name in modules), ".gitignore")
         }
         expected = {prefix + name for name in source_payload} | {prefix + "PKG-INFO"}
         actual = {member.name for member in archive if member.isfile()}
@@ -74,9 +75,17 @@ def main():
     if not pins:
         raise SystemExit("Empty eval dependency lock")
     expected_deps = sorted(f"{pin}; extra == 'eval'" for pin in pins)
+    constraints = (root / "tools/eval/analyzers/mutation-py311.txt").read_text().splitlines()
+    audit = [line for line in constraints if line.startswith(("mutmut==", "pytest=="))]
+    if len(audit) != 2:
+        raise SystemExit("Missing pinned mutation tools")
+    expected_deps = sorted(expected_deps + [f"{pin}; extra == 'mutation'" for pin in audit])
     for info in (wheel_info, source_info):
-        if info.get_all("Provides-Extra") != ["eval"] or sorted(info.get_all("Requires-Dist", [])) != expected_deps:
-            raise SystemExit("Expected only the locked eval extra dependencies")
+        if (
+            info.get_all("Provides-Extra") != ["eval", "mutation"]
+            or sorted(info.get_all("Requires-Dist", [])) != expected_deps
+        ):
+            raise SystemExit("Expected only the pinned evaluation and mutation dependencies")
         if info["Name"] != "lab-meeting" or info["Version"] != version:
             raise SystemExit("Unexpected distribution metadata or dependencies")
         if info["License-Expression"] != "LicenseRef-Apache-2.0-Commons-Clause-1.0":

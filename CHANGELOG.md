@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Report retained, lost and newly detected failures, signed changes in test work and paired timing. Add a separate optional Python mutation audit.
+
 - Add the Python `eval` extra and `python -m lab_meeting.eval`, isolated JavaScript and Python source metrics and static JavaScript dependency graphs to the optional evaluation CLI.
 
 - Extend optional synthetic evaluations to test simplification, fault-family reliability and simulated flat versus on-demand reference delivery.
