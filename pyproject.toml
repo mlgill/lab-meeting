@@ -13,6 +13,11 @@ license-files = ["LICENSE", "plugins/lab-meeting/LICENSE", "plugins/lab-meeting/
 authors = [{name = "Michelle Gill"}]
 dependencies = []
 
+[project.optional-dependencies]
+eval = ["radon==6.0.1", "colorama==0.4.6", "mando==0.7.1", "six==1.17.0"]
+
+mutation = ["mutmut==3.10.0", "pytest==9.2.0"]
+
 [project.urls]
 Repository = "https://github.com/mlgill/lab-meeting"
 Issues = "https://github.com/mlgill/lab-meeting/issues"
