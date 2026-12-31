@@ -18,6 +18,11 @@ source acceptance criterion and any blocker/alternatives alongside the patch usi
 the [shared acceptance contract](../../references/review-cycle.md#issue-acceptance-contract-v1).
 Approval of a bounded patch alone cannot establish whole-issue completion.
 
+When the stakes are high and expected behavior is unclear, derive a concrete
+example and its expected outcome from the public contract, a supported caller or
+an independent calculation **before reading the tests**. If those sources
+disagree, report the ambiguity. An existing assertion can preserve a defect.
+
 ## Evidence to seek
 
 - Trace the advertised entry point through installed package contents, import resolution, configuration parsing and the first useful operation. A source-checkout test is not evidence that an installed wheel, executable or plugin works. Check the artifact actually shipped when packaging changes are material.
@@ -64,11 +69,26 @@ change.
 
 Try to disprove each candidate with existing guards, clean controls, supported usage, caller guarantees and tests. Reproduce safely when feasible; label source-derived findings and unavailable environments honestly. Where removing or simplifying something does not fix the cause, recommend the smallest failing-before/passing-after fixture at the owning boundary and identify what its mocks still leave unverified. Do not demand live integration runs when a contract fixture proves the relevant property.
 
+## Check what makes the test fail
+
+If a test could pass for the wrong reason, run it first in a disposable copy.
+Remove only the setup condition that should cause the outcome. For example,
+grant access to the same existing file in a denial test. Check whether the
+intended assertion now fails. If it still passes, or setup fails first, trace
+what actually decided the result before trusting the test or proposing a cut.
+Check the expected result against the contract before treating a failing test
+as evidence of a regression.
+
 ## Excess tests
 
 Too many tests is a finding, the same as a missing one. A test earns its place by catching a real way the software could break for its user. Report, as `follow-up`, tests that pin internals (record shapes, hashes, key order, exact wording, mock call counts), validate the project's own data formats against forged input, duplicate protected behavior by changing only a constant, assert the wording of instruction files, or encode an assumption about an outside system in a mock. Use the same severity for other redundant cases, invented edge cases, unsupported legacy checks, or repeated setup that a shared fixture can simplify without hiding outcomes.
 
 For similar tests, you can compare setup effort with distinct failures caught or meaningful branches exercised. Use this comparison to guide inspection, without numeric targets or automatic deletion. For every candidate, verify callers and compatibility commitments. Name the tests and state which failure, if any, would escape without each case. Keep costly tests guarding critical contracts like restart recovery or payment idempotency even when few lines run. Remove or consolidate candidates during authorized repair only when no meaningful protection is lost.
+
+When examples exercise one rule over many inputs, compare a short table with
+a generated property check. Choose the simpler form only if it still catches
+each distinct named failure. Keep explicit boundary cases a generator could
+miss. An unchanged total can hide a lost protection.
 
 When reviewing a repair, a fix normally adds no test or one test at the level the bug was seen. If a change adds several tests, or more test than code, ask what breakage each one catches and reject those with no answer. Never request a test for a hypothetical failure that would do no serious harm.
 
