@@ -4,6 +4,8 @@ Newest first. Entries before 0.14.0 were moved here from the README; versions wi
 
 ## Unreleased
 
+- Job-wide `review-cycle.py status` now lists only unended current-format runs, omitting finished, explicitly aborted, unstarted, and retired-format receipts; `status --run-id` continues to inspect any specific receipt with its `resumable` state and `not_resumable` reason.
+
 ## 0.14.15
 
 - Reviewers now flag business rules that are hard to test in isolation and check which failures would go undetected before recommending that tests or fixtures be removed or combined.

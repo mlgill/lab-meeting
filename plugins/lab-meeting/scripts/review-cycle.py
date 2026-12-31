@@ -88,7 +88,7 @@ def acquire_lock(path):
 
 
 ABORTED = "explicit abort"
-# Format of the run state inside a receipt; op and status read only this format.
+# Format of the run state inside a receipt; op and job-wide status read only this format.
 STATE_FORMAT = 1
 # The persona that reads declared outcome sources; it runs on every cycle for a repository that configures it.
 OUTCOME_PERSONA = "operational-outcome-review"
@@ -150,12 +150,16 @@ def progress(receipt):
     return {"phase": "finish", "next": {"op": "finish"}}
 
 
-def require_state_format(receipt):
+def state_format_error(receipt):
     written = receipt["state_format"] if "state_format" in receipt else "absent"
-    require(
-        type(written) is int and written == STATE_FORMAT,
-        f"receipt state format {written} cannot be read by this launcher, which reads state format {STATE_FORMAT}",
-    )
+    if type(written) is int and written == STATE_FORMAT:
+        return None
+    return f"receipt state format {written} cannot be read by this launcher, which reads state format {STATE_FORMAT}"
+
+
+def require_state_format(receipt):
+    error = state_format_error(receipt)
+    require(error is None, error)
 
 
 def resume_blocker(receipt):
@@ -187,13 +191,14 @@ def job_state(config, job, *, plugin_root=None, resolver=None, missing_ok=False)
     return state
 
 
-def read_run(state, job, run_id):
+def read_run(state, job, run_id, *, check_format=True):
     require(type(run_id) is str and re.fullmatch(r"[0-9a-f]{32}", run_id) is not None, "invalid run identity")
     path = state / "runs" / run_id / "receipt.json"
     require(path.is_file(), "unknown run")
     receipt = json.loads(path.read_text())
     require(receipt["run_id"] == run_id and receipt["job"] == job, "run belongs to another job")
-    require_state_format(receipt)
+    if check_format:
+        require_state_format(receipt)
     return receipt
 
 
@@ -233,24 +238,43 @@ def describe_run(state, receipt):
 
 
 def run_status(config, job, run_id=None, *, plugin_root=None, resolver=None):
-    """Read-only: one named run, or every unfinished run of the job, oldest first."""
+    """Read-only: one named run, or every unended current-format run of the job, oldest first."""
     state = job_state(config, job, plugin_root=plugin_root, resolver=resolver, missing_ok=run_id is None)
     if state is None:
         return {"job": job, "runs": []}
     if run_id is not None:
-        return {"job": job, "runs": [describe_run(state, read_run(state, job, run_id))]}
+        receipt = read_run(state, job, run_id, check_format=False)
+        format_error = state_format_error(receipt)
+        if format_error is not None:
+            directory = state / "runs" / run_id
+            item = {
+                "run_id": run_id,
+                "run_directory": str(directory),
+                "receipt_path": str(directory / "receipt.json"),
+                "updated_at": datetime.fromtimestamp((directory / "receipt.json").stat().st_mtime, UTC).isoformat(),
+                "resumable": False,
+                "not_resumable": format_error,
+                "state_format": receipt.get("state_format"),
+            }
+            for key in ("mode", "status", "started_at", "ended_at", "end_reason", "host_application"):
+                if key in receipt:
+                    item[key] = receipt[key]
+            return {"job": job, "runs": [item]}
+        return {"job": job, "runs": [describe_run(state, receipt)]}
     runs = []
     for path in sorted((state / "runs").glob("*/receipt.json")):
         try:
             receipt = json.loads(path.read_text())
-            if receipt["job"] == job and receipt["status"] == "incomplete":
-                require_state_format(receipt)
+            if (
+                isinstance(receipt, dict)
+                and receipt.get("job") == job
+                and state_format_error(receipt) is None
+                and unended(receipt)
+                and resume_blocker(receipt) is None
+            ):
                 runs.append(describe_run(state, receipt))
-        except (CycleError, OSError, ValueError, KeyError, TypeError) as error:
-            reason = str(error) if type(error) is CycleError else "receipt is unreadable"
-            runs.append(
-                {"run_id": path.parent.name, "receipt_path": str(path), "resumable": False, "not_resumable": reason}
-            )
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
     return {"job": job, "runs": sorted(runs, key=lambda item: item.get("started_at", ""))}
 
 
