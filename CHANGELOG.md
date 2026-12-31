@@ -2,7 +2,9 @@
 
 Newest first. Entries before 0.14.0 were moved here from the README; versions without an entry have no written release notes.
 
-## Unreleased
+## 0.14.16
+
+- Methods Expert now checks the expected outcome independently for consequential, ambiguous changes, tests whether setup actually drives the assertion, and asks which failures a shorter suite still catches.
 
 - Job-wide `review-cycle.py status` now lists only unended current-format runs, omitting finished, explicitly aborted, unstarted, and retired-format receipts; `status --run-id` continues to inspect any specific receipt with its `resumable` state and `not_resumable` reason.
 

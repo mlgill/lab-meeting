@@ -1,7 +1,7 @@
 {
   "name": "lab-meeting",
   "displayName": "Lab Meeting",
-  "version": "0.14.15",
+  "version": "0.14.16",
   "license": "Apache License 2.0 subject to the Commons Clause v1.0",
   "description": "Composable reviews and scripted review cycles with shared configuration, explicit allowances and verified PR outcomes.",
   "author": {
